@@ -191,6 +191,7 @@ When modifying shared headers, ensure both C++ and Slang code paths remain consi
 ## Pull Requests
 
 - Squash into a single commit before submitting.
+- Write MR/PR titles and descriptions as described in `documentation/CONTRIBUTING-pull-request-descriptions.md`. Read it before creating or editing a description.
 - Limit changes to those required for the PR goal — no drive-by style fixes.
 - Do not add AI-tool attribution to commit messages, MR descriptions or code comments, including `Co-Authored-By` trailers naming AI tools.
 - Do not put email addresses or other personal information, such as names or usernames of non-contributors, local paths containing user names or machine names, in commit messages, MR descriptions, code or comments. This includes `Co-authored-by` trailers. Give only the co-author's name in them.
