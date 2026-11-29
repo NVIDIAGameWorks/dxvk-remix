@@ -850,11 +850,20 @@ DxvkMemory::DxvkMemory() { }
     // NV-DXVK start: configurable memory allocation chunk sizes
     const DxvkOptions& options = m_device->instance()->options();
     const bool isDeviceLocal = (type.propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
-    VkDeviceSize chunkSize = (isDeviceLocal ? options.deviceLocalMemoryChunkSizeMB : options.otherMemoryChunkSizeMB) << 20;
-    // NV-DXVK end
+    VkDeviceSize chunkSize = VkDeviceSize(isDeviceLocal ? options.deviceLocalMemoryChunkSizeMB : options.otherMemoryChunkSizeMB) << 20;
 
-    if (hints.test(DxvkMemoryFlag::Small))
-      chunkSize = 16 << 20;
+    // Allow host-visible device-local allocations to have their own chunk size
+    const bool hasHostVisibleOverride = isDeviceLocal && (type.propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) && options.hostVisibleDeviceLocalMemoryChunkSizeMB != 0;
+    if (hasHostVisibleOverride) {
+      chunkSize = VkDeviceSize(options.hostVisibleDeviceLocalMemoryChunkSizeMB) << 20;
+    }
+
+    // Small allocations capped at host-visible override
+    if (hints.test(DxvkMemoryFlag::Small)) {
+      const VkDeviceSize smallChunkSize = VkDeviceSize(16) << 20;
+      chunkSize = hasHostVisibleOverride ? std::min(chunkSize, smallChunkSize) : smallChunkSize;
+    }
+    // NV-DXVK end
 
     // Try to waste a bit less system memory especially in
     // 32-bit applications due to address space constraints
