@@ -138,13 +138,19 @@ namespace dxvk {
         : mappingFailure
           ? VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
           : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+
+      // Device-local-only retries need a memory type that preserves the 16 MiB starting chunk.
+      const bool deviceLocalOnly = !(flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
+      const uint32_t hostVisibleChunkSizeMB = pInstance->options().hostVisibleDeviceLocalMemoryChunkSizeMB;
       const VkPhysicalDeviceMemoryProperties properties = pAdapter->memoryProperties();
       uint32_t memoryTypeId = properties.memoryTypeCount;
       for (uint32_t typeIndex = 0; typeIndex < properties.memoryTypeCount; typeIndex++) {
         const VkMemoryType& type = properties.memoryTypes[typeIndex];
         const VkMemoryHeap& heap = properties.memoryHeaps[type.heapIndex];
         if ((type.propertyFlags & flags) == flags && heap.size >= (VkDeviceSize(16) << 20) * 15
-            && (!hostFailure || !(heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT))) {
+            && (!hostFailure || !(heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT))
+            && (!deviceLocalOnly || !(type.propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)
+                || hostVisibleChunkSizeMB == 0 || hostVisibleChunkSizeMB >= 16)) {
           memoryTypeId = typeIndex;
           break;
         }
@@ -167,11 +173,14 @@ namespace dxvk {
       DxvkMemoryAllocator allocator(pDevice.ptr());
       const uint32_t heapId = properties.memoryTypes[memoryTypeId].heapIndex;
       VkDeviceSize initialChunkSize = VkDeviceSize(16) << 20;
-      if (flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) {
+      if (!deviceLocalOnly) {
         const bool deviceLocalType = (properties.memoryTypes[memoryTypeId].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
         initialChunkSize = VkDeviceSize(deviceLocalType
           ? pInstance->options().deviceLocalMemoryChunkSizeMB
           : pInstance->options().otherMemoryChunkSizeMB) << 20;
+        if (deviceLocalType && pInstance->options().hostVisibleDeviceLocalMemoryChunkSizeMB != 0) {
+          initialChunkSize = VkDeviceSize(pInstance->options().hostVisibleDeviceLocalMemoryChunkSizeMB) << 20;
+        }
         while (initialChunkSize * 15 > properties.memoryHeaps[heapId].size) {
           initialChunkSize >>= 1;
         }

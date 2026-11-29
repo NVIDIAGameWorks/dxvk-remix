@@ -67,6 +67,8 @@ namespace dxvk {
     // NV-DXVK start: configurable memory allocation chunk sizes
     uint32_t deviceLocalMemoryChunkSizeMB;
     uint32_t otherMemoryChunkSizeMB;
+    // 0 uses deviceLocalMemoryChunkSizeMB.
+    uint32_t hostVisibleDeviceLocalMemoryChunkSizeMB;
     // NV-DXVK end
   };
 
