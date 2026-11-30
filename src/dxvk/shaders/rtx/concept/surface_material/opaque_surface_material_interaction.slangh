@@ -293,7 +293,7 @@ float3 pomCalculateTexcoord(
     float depthNminus1 = prevHeight - currDepth + layerSize;
     float depthN  = currHeight - currDepth;
     float weight = saturate(depthN / (depthN - depthNminus1));
-    return float3(currTexcoord + lerp(0..xx, step, weight), currHeight);
+    return float3(currTexcoord + lerp(0..xx, step, weight), currDepth - weight * layerSize);
   } else if (cb.pomMode == DisplacementMode::QuadtreePOM) {
 
     return pomTraceRay(
@@ -627,9 +627,10 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreateImpl<let 
     // The quadtree returns the ray's height at its hit, the raymarch the depth below the top.
     const float pomTotalHeight = opaqueSurfaceMaterial.displaceIn + opaqueSurfaceMaterial.displaceOut;
     const float pomRayHeight = cb.pomMode == DisplacementMode::RaymarchPOM ? 1.0f - pomHit.z : pomHit.z;
-    const float pomCosView = dot(minimalRayInteraction.viewDirection, surfaceInteraction.geometryNormal);
-    surfaceInteraction.pomRayDistance = pomCosView > 0.01f ?
-      sanitize((opaqueSurfaceMaterial.displaceIn - pomRayHeight * pomTotalHeight) * surfaceInteraction.rawTangentScale / pomCosView, 0.0f) :
+    // The height of the march changes at the inverse of the basis z rate and that differs from the cosine of geometryNormal when that normal is interpolated
+    const float pomHeightRate = dot(tangentCrossBitangent, viewDirection) / basisDeterminant;
+    surfaceInteraction.pomRayDistance = pomHeightRate > 0.01f ?
+      sanitize((opaqueSurfaceMaterial.displaceIn - pomRayHeight * pomTotalHeight) * surfaceInteraction.rawTangentScale / pomHeightRate, 0.0f) :
       0.0f;
 
     // WAR for REMIX-3709 - POM sometimes produces NaNs.

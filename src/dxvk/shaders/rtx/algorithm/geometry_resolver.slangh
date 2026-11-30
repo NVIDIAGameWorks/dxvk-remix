@@ -427,7 +427,31 @@ void geometryResolverWriteDlssNrControlMask(
   geometryResolverStoreDlssNrControlMask(pixelCoordinate, dlssControlMask);
 }
 
-// `projection` is projectVirtualHit(pixelCoordinate, virtualHitDistance, virtualMotion).
+// Projects the depth and motion of a POM surface at its displaced hit
+// Exception is that linearViewZ stays at the mesh hit because those passes invert it to calculate the virtual hit distance
+VirtualHitProjection geometryResolverProjectHit(
+  uvec2 pixelCoordinate,
+  float virtualHitDistance,
+  vec3 virtualMotion,
+  SurfaceInteraction surfaceInteraction,
+  PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction)
+{
+  const float displacedHitDistance = virtualHitDistance + surfaceInteraction.pomRayDistance;
+
+  if (!polymorphicSurfaceMaterialInteractionHasHeightTexture(polymorphicSurfaceMaterialInteraction) || displacedHitDistance <= 0.0f)
+  {
+    return projectVirtualHit(pixelCoordinate, virtualHitDistance, virtualMotion);
+  }
+
+  VirtualHitProjection projection = projectVirtualHit(pixelCoordinate, displacedHitDistance, virtualMotion);
+
+  const Ray originalCameraRay = rayCreatePrimaryFromPixel(cb.camera, pixelCoordinate, false);
+  projection.linearViewZ = cameraWorldPosToLinearViewZ(cb.camera, rayEvaluate(originalCameraRay, virtualHitDistance));
+
+  return projection;
+}
+
+// `projection` is geometryResolverProjectHit(pixelCoordinate, virtualHitDistance, virtualMotion, ...).
 void geometryResolverOutputSurface<
   let PRIMARY_SURFACE : bool,
   let SELECTED_INTEGRATION_SURFACE : bool>(
@@ -695,7 +719,8 @@ void geometryResolverOutputSurfaceDynamic(
 {
   // Note: Virtual hit distance and motion account for the ray traversing ray portals and PSR interactions.
   const vec3 virtualMotion = quaternionTransformVector(accumulatedRotation, surfaceInteraction.motion, true);
-  const VirtualHitProjection projection = projectVirtualHit(pixelCoordinate, virtualHitDistance, virtualMotion);
+  const VirtualHitProjection projection =
+    geometryResolverProjectHit(pixelCoordinate, virtualHitDistance, virtualMotion, surfaceInteraction, polymorphicSurfaceMaterialInteraction);
 
   if (primarySurface)
   {
@@ -2476,8 +2501,9 @@ void geometryResolverVertex(
 
   // Note: Virtual hit distance and motion account for the ray traversing ray portals and PSR interactions.
   const vec3 virtualMotion = quaternionTransformVector(geometryResolverState.accumulatedRotation, surfaceInteraction.motion, true);
-  const VirtualHitProjection projection =
-    projectVirtualHit(geometryResolverState.pixelCoordinate, geometryResolverState.accumulatedHitDistance, virtualMotion);
+  const VirtualHitProjection projection = geometryResolverProjectHit(
+    geometryResolverState.pixelCoordinate, geometryResolverState.accumulatedHitDistance, virtualMotion,
+    surfaceInteraction, polymorphicSurfaceMaterialInteraction);
 
   const bool writeFirstHitForPSRPrepare =
 #if GBUFFER_FEATURE_INLINE_PSR_SAMPLING
@@ -3323,8 +3349,9 @@ void geometryPSRResolverVertex(
     {
       // Note: Virtual hit distance and motion account for the ray traversing ray portals and PSR interactions.
       const vec3 virtualMotion = quaternionTransformVector(geometryPSRResolverState.accumulatedRotation, surfaceInteraction.motion, true);
-      const VirtualHitProjection projection =
-        projectVirtualHit(pixelCoordinate, geometryPSRResolverState.accumulatedHitDistance, virtualMotion);
+      const VirtualHitProjection projection = geometryResolverProjectHit(
+        pixelCoordinate, geometryPSRResolverState.accumulatedHitDistance, virtualMotion,
+        surfaceInteraction, polymorphicSurfaceMaterialInteraction);
 
       imageStore(PrimaryDepthDLSSRR, pixelCoordinate, projection.depth);
       PrimaryScreenSpaceMotionVectorDLSSRR[pixelCoordinate] = projection.screenSpaceMotion;
