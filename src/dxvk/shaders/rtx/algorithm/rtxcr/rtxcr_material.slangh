@@ -62,10 +62,12 @@ SssTracingResult traceSssRay(
   const uint8_t rayMask,
   const uint rayFlags)
 {
+  // Note: Hits are forced opaque, since the loop below never commits candidate hits. Without it, alpha-tested subsurface
+  // geometry (such as a surface dissolved by rtx.enableAlphaBlendDissolve) would be missed by every subsurface ray.
   RayQuery<0> rayQuery = RayQuery<0>();
   rayQuery.TraceRayInline(
       sssTLAS,
-      rayFlags, rayMask,
+      rayFlags | RAY_FLAG_FORCE_OPAQUE, rayMask,
       rayToRayDesc(sssSampleRay)
   );
 
