@@ -240,9 +240,13 @@ namespace dxvk {
 
   namespace {
     // Bounds how far the blue noise table departs from a perfect rank distribution.
-    // The worst case over every level and render extent is 0.00254, which this rounds up.
+    // A measured bound keeps the upper limit on active pixels tight, so the compacted buffers stay as small as possible.
+    // The per-cycle offset of the activity test shifts the crop the table is read through.
+    // It was measured by counting the pixels that pass the test in the actual table, for every layer, every level,
+    // every one of the 128x128 offsets and DLSS render extents 427 to 3840 pixels wide, and comparing the count with the expected share.
+    // The largest excess is 0.00325 of the pixels, which this rounds up.
     // Re-measure it if the blue noise table is replaced.
-    constexpr double kBlueNoiseDistributionBound = 0.003;
+    constexpr double kBlueNoiseDistributionBound = 0.004;
 
     // Bounds the per-frame chance that a random selection overflows the capacity.
     // An overflow only drops an evenly spread subset of the active pixels.
@@ -309,10 +313,12 @@ namespace dxvk {
     const bool blueNoise = Options::perPixelRateNoiseSource() == PerPixelRateNoiseSource::BlueNoise128x128x64x8;
     const uint32_t level = quantizeSamplingRate(calculateSamplingRate(pixelCount));
 
-    // With blue noise the rate is exact, because every pixel is tested against one level,
-    // which passes level + 1 of the 256 byte thresholds.
+    // With blue noise, a level passes floor(256 * level / 255) of the 256 noise values, so about that share of pixels is active.
+    // The actual count can run slightly higher, because the blue noise table is not perfectly even and each draw reads it at a different offset.
+    // kBlueNoiseDistributionBound adds headroom for those errors, so the capacity always fits every active pixel.
     if (blueNoise) {
-      return float(std::min(1.0, (level + 1u) / 256.0 + kBlueNoiseDistributionBound));
+      const uint32_t passingThresholds = level * 256u / 255u;
+      return float(std::min(1.0, passingThresholds / 256.0 + kBlueNoiseDistributionBound));
     }
 
     // White noise passes each pixel independently, with probability equal to its quantized rate.
