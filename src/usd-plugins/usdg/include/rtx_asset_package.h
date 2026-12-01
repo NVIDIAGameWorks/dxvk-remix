@@ -26,6 +26,7 @@
 
 #include <assert.h>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -301,6 +302,9 @@ namespace dxvk {
         if (outSize < blobDesc->size)
           return 0;
 
+        // The volume handle is shared, so the seek and the read must not interleave with another thread's.
+        std::lock_guard<std::mutex> lock(m_readMutex);
+
         if (!openFile(blobDesc->volume))
           return 0;
 
@@ -314,6 +318,8 @@ namespace dxvk {
     }
 
     size_t getDataSize() {
+      std::lock_guard<std::mutex> lock(m_readMutex);
+
       if (!openFile())
         return 0;
 
@@ -398,6 +404,7 @@ namespace dxvk {
 
     std::string m_volumeFilename[kMaxVolumes];
     FILE* m_handle[kMaxVolumes] = { nullptr };
+    std::mutex m_readMutex;
 
     std::vector<AssetDesc> m_assetDescs;
     std::vector<BlobDesc> m_blobDescs;

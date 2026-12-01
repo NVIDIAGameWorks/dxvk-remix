@@ -119,6 +119,22 @@ struct ReplacementInstance {
 
   static constexpr uint32_t kInvalidReplacementIndex = UINT32_MAX;
 
+  // The placement a skinned draw's bones give its bounding box: the box's centre and the rotation and scale of the bones.
+  // Two poses turned differently about the same centre differ only in the axes.
+  struct Pose {
+    Vector3 center = Vector3(0.f);
+    Vector3 axes[3] = { Vector3(0.f), Vector3(0.f), Vector3(0.f) };
+
+    // Ranks how far another pose is from this one.
+    // The centre distance decides, and the axes only separate poses with equal centre distances.
+    std::pair<float, float> rank(const Pose& other) const {
+      return {
+        lengthSqr(center - other.center),
+        lengthSqr(axes[0] - other.axes[0]) + lengthSqr(axes[1] - other.axes[1]) + lengthSqr(axes[2] - other.axes[2])
+      };
+    }
+  };
+
   // Bundled hash/position/transform parameters used to look up or create a
   // ReplacementInstance. Constructed by callers from whatever source they have
   // (DrawCallState, D3DLIGHT9, ExternalDrawState).
@@ -144,6 +160,10 @@ struct ReplacementInstance {
     // Only the DrawCallState overload of findOrCreateReplacementInstance sets it.
     // It is declared last with a default, so positional aggregate initializers elsewhere stay valid.
     XXH64_hash_t originalMeshHash = kEmptyHash;
+    // The pose of a skinned draw, for skinned draws that can share one transform.
+    // Bones can carry the world placement, so a match's pose centre must be within the tracking distance.
+    // Of the instances that match the draw equally well by transform and centroid, the nearest pose wins.
+    std::optional<Pose> pose;
   };
 
   ReplacementInstance() = delete;
@@ -209,6 +229,8 @@ struct ReplacementInstance {
   XXH64_hash_t vertexPositionHash = kEmptyHash;
   Vector3 centroid = Vector3(0.f);
   Vector3 prevCentroid = Vector3(0.f);
+  // See LookupKey::pose. Without one, the centroid.
+  Pose pose;
   const void* sourceVertexBufferAddress = nullptr; // Address of DXVK buffer object mapped to source D3D9 VB (L2 match key)
   uint32_t frameCreated = 0;
   uint32_t frameLastSeen = UINT32_MAX;
@@ -384,6 +406,10 @@ struct RasterGeometry {
   // Copy of the bones per vertex from SkinningState.
   // This allows replacements to have different values from the original.
   uint32_t numBonesPerVertex = 0;
+
+  // rtx.bakeRigidReplacementSkinning: static replacement geometry that follows this bone of the draw, else -1.
+  // The bone's matrix moves it in its instance transform.
+  int32_t rigidBone = -1;
 
   // Hashed values
   VkPrimitiveTopology topology = VkPrimitiveTopology(0);
@@ -616,6 +642,10 @@ struct DrawCallTransforms {
   Vector4 clipPlane{ 0.f };
   TexGenMode texgenMode = TexGenMode::None;
   std::shared_ptr<const std::vector<Matrix4>> instancesToObject;
+  // Set for a rigid replacement baked with its bone B, where objectToWorld is O * B.
+  // Skinning turns normals by B, then the instance turns them by the inverse transpose of O.
+  // The instance gets the same from this matrix, the inverse transpose of O times B, instead of the inverse transpose of O * B.
+  std::optional<Matrix3> normalObjectToWorld;
 
   void sanitize() {
     if (objectToWorld[3][3] == 0.f) objectToWorld[3][3] = 1.f;

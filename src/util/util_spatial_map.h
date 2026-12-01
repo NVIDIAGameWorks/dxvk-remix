@@ -72,7 +72,9 @@ namespace dxvk {
     }
 
     // Returns the entry closest to `centroid` that passes the `filter` and is less than `sqrt(maxDistSqr)` units from `centroid`.
-    const T* getNearestData(const Vector3& centroid, float maxDistSqr, float& nearestDistSqr, std::function<bool(const T*)> filter) const {
+    // Of entries at the same distance, the one with the smallest `tieBreak` wins if it is given, else the first one found.
+    const T* getNearestData(const Vector3& centroid, float maxDistSqr, float& nearestDistSqr, std::function<bool(const T*)> filter,
+                            std::function<std::pair<float, float>(const T*)> tieBreak = nullptr) const {
       static const std::array kOffsets{
         Vector3i{0, 0, 0},
         Vector3i{0, 0, 1},
@@ -88,6 +90,7 @@ namespace dxvk {
 
       const T* nearestData = nullptr;
       nearestDistSqr = FLT_MAX;
+      std::pair<float, float> nearestTieBreak { FLT_MAX, FLT_MAX };
       for (const Vector3i& offset : kOffsets) {
         auto cell = m_cells.find(floorPos + offset);
         if (cell == m_cells.end()) {
@@ -98,6 +101,17 @@ namespace dxvk {
             continue;
           }
           const float distSqr = lengthSqr(entry.centroid - centroid);
+          if (tieBreak) {
+            if (distSqr <= maxDistSqr && distSqr <= nearestDistSqr) {
+              const std::pair<float, float> entryTieBreak = tieBreak(entry.data);
+              if (distSqr < nearestDistSqr || entryTieBreak < nearestTieBreak) {
+                nearestDistSqr = distSqr;
+                nearestTieBreak = entryTieBreak;
+                nearestData = entry.data;
+              }
+            }
+            continue;
+          }
           if (distSqr <= maxDistSqr && distSqr < nearestDistSqr) {
               nearestDistSqr = distSqr;
             if (nearestDistSqr == 0.0f) {

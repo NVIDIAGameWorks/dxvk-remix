@@ -93,6 +93,8 @@ namespace dxvk {
       uint16_t                    mip_begin;
       uint16_t                    mip_end;
       RtxStagingRing*             stagingbuf;
+      // A texture whose data could not be read is already marked failed, and is never copied.
+      bool                        failed = false;
     };
 
     // A range of mips to copy to the 'dstTexture'.
@@ -156,7 +158,8 @@ namespace dxvk {
       for (uint32_t level = mipLevels_begin; level < mipLevels_end; ++level) {
         const void* levelData = asset.data(0, level);
         if (levelData == nullptr) {
-          return {};
+          // Thrown so that the upload fails, instead of marking a texture that received no pixels as resident
+          throw DxvkError("Texture mip data is unavailable.");
         }
 
         const VkExtent3D levelExtent = util::computeMipLevelExtent(asset.info().extent, level);
@@ -219,16 +222,28 @@ namespace dxvk {
 
       auto ready = ReadyToCopy{
         /* .dstTexture = */ tex,
-        /* .mips       = */ dmaCopyDataToStaging(stagingDst,
-                                                 *tex->m_assetData,
-                                                 mip_begin,
-                                                 mip_end),
+        /* .mips       = */ {},
         /* .mip_begin  = */ mip_begin,
         /* .mip_end    = */ mip_end,
         /* .stagingbuf = */ (RtxStagingRing*)(std::is_same_v<Allocator, RtxStagingRing> ? (void*)&allocator : nullptr),
       };
 
-      // Evict all but the tail
+      try {
+        ready.mips = dmaCopyDataToStaging(stagingDst, *tex->m_assetData, mip_begin, mip_end);
+      } catch (const DxvkError& e) {
+        // Only this texture fails, so that the textures queued behind it are still uploaded.
+        Logger::err(str::format("Unable to read texture data: ", tex->m_assetData->info().filename, ". ", e.message()));
+        tex->m_state = ManagedTexture::State::kFailed;
+
+        // Nothing will be submitted from the slice, so its temporary reference is released here.
+        if (ready.stagingbuf != nullptr) {
+          ready.stagingbuf->onSliceSubmitToCmd();
+        }
+        ready.failed = true;
+      }
+
+      // Evict all but the tail.
+      // This also runs for a failed texture, so the mips read before the failure are not kept.
       for (uint32_t level = mip_begin;
         level < std::clamp<uint32_t>(mip_end, 0, tex->m_assetData->info().tailStartLevel()); ++level) {
         tex->m_assetData->evictCache(0, level);
@@ -956,6 +971,9 @@ namespace dxvk {
     if (m_asyncThread) {
       for (const ReadyToCopy& ready : m_asyncThread->retrieveReadyToUploadTextures()) {
         const Rc<ManagedTexture>& tex = ready.dstTexture;
+        if (ready.failed) {
+          continue;
+        }
 
         tex->m_currentMipView = allocDeviceImage(m_device,
                                                  tex->m_assetData,

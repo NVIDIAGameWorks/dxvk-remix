@@ -50,6 +50,8 @@ namespace dxvk {
 
   struct MeshReplacement {
     RasterGeometry data;
+    // The parts drawn instead of this submesh when it was split (rtx.bakeRigidReplacementSkinning)
+    std::vector<std::shared_ptr<MeshReplacement>> parts;
 
     Rc<GeometryDataAsset> asset;
     uint64_t completionSyncpoint = 0;
@@ -129,6 +131,8 @@ namespace dxvk {
   // out by shared_ptr so a ReplacementInstance owns what it points at:
   struct ReplacementBucket {
     std::vector<AssetReplacement> replacements;
+    // The bones that move geometry in its instance transform (RasterGeometry::rigidBone), sorted and without duplicates
+    std::vector<uint32_t> rigidBones;
     // Indicates anything using this ReplacementBucket should stop rendering and be cleaned up
     mutable std::atomic<bool> stale { false };
   };
@@ -204,6 +208,13 @@ namespace dxvk {
                     "Only mesh and light replacements are bucketed by hash.");
       auto bucket = std::make_shared<ReplacementBucket>();
       bucket->replacements = std::move(v);
+      for (const AssetReplacement& replacement : bucket->replacements) {
+        if (replacement.geometry != nullptr && replacement.geometry->data.rigidBone >= 0) {
+          bucket->rigidBones.push_back(uint32_t(replacement.geometry->data.rigidBone));
+        }
+      }
+      std::sort(bucket->rigidBones.begin(), bucket->rigidBones.end());
+      bucket->rigidBones.erase(std::unique(bucket->rigidBones.begin(), bucket->rigidBones.end()), bucket->rigidBones.end());
 
       std::lock_guard<sync::Spinlock> lock(m_spinlock);
       auto& map = T == AssetReplacement::eMesh ? m_meshReplacers : m_lightReplacers;

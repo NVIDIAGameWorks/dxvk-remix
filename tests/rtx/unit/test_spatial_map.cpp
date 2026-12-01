@@ -82,7 +82,35 @@ namespace dxvk {
       testPoint(map, Vector3(2.5f, 2.5f, 2.51f), 3);
       // far section of next cell
       testPoint(map, Vector3(3.5f, 3.5f, 3.5f), 3);
+
+      testTieBreak();
       std::cout << "All passed\n";
+    }
+
+    // Entries at the same spot are decided by the tie break, but a nearer entry wins over it
+    void testTieBreak() {
+      SpatialMap<int> map(2.0f);
+      const Vector3 spot(5.f, 5.f, 5.f);
+      const Vector3 nearSpot(5.f, 5.f, 5.5f);
+      const int data[4] = { 10, 11, 12, 13 };
+      for (int i = 0; i < 3; ++i) {
+        map.insert(spot, translationMatrix(spot), &data[i]);
+      }
+      map.insert(nearSpot, translationMatrix(nearSpot), &data[3]);
+
+      const auto any = [](const int*) { return true; };
+      const auto check = [&](const Vector3& pos, int target, int expectedResult) {
+        float nearestDistSqr = FLT_MAX;
+        const int* result = map.getNearestData(pos, 1.f, nearestDistSqr, any,
+                                               [target](const int* value) { return std::pair<float, float>(float(std::abs(*value - target)), 0.f); });
+        if (result == nullptr || *result != expectedResult) {
+          throw DxvkError(str::format("incorrect tie break: for pos ", ToString(pos), " and target ", target, " expected [", expectedResult, "]."));
+        }
+      };
+      check(spot, 10, 10);
+      check(spot, 11, 11);
+      check(spot, 12, 12);
+      check(Vector3(5.f, 5.f, 5.4f), 10, 13);
     }
   };
 }
