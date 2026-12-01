@@ -239,12 +239,8 @@ namespace dxvk {
   }
 
   namespace {
-    // Bounds how far the blue noise table departs from a perfect rank distribution.
-    // A measured bound keeps the upper limit on active pixels tight, so the compacted buffers stay as small as possible.
-    // The per-cycle offset of the activity test shifts the crop the table is read through.
-    // It was measured by counting the pixels that pass the test in the actual table, for every layer, every level,
-    // every one of the 128x128 offsets and DLSS render extents 427 to 3840 pixels wide, and comparing the count with the expected share.
-    // The largest excess is 0.00325 of the pixels, which this rounds up.
+    // The blue noise table isn't perfectly even, so slightly more pixels can be active than the rate predicts.
+    // This adds room for them. At worst, 0.325% more pixels were active, across every case we measured.
     // Re-measure it if the blue noise table is replaced.
     constexpr double kBlueNoiseDistributionBound = 0.004;
 
