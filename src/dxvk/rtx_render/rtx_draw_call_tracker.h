@@ -59,10 +59,13 @@ public:
     const ReplacementInstance::LookupKey& key);
 
   // Wrapper for the above function that constructs the LookupKey from the DrawCallState.
+  // pRigidBones lists the bones that move parts of the draw's replacement in their instance transforms (ReplacementBucket::rigidBones).
+  // When it is not null, a skinned draw's bones decide between instances that match it equally well, such as ones sharing its objectToWorld.
   ReplacementInstance* findOrCreateReplacementInstance(
       const DrawCallState& drawCallState,
       const RayPortalManager& rayPortalManager,
-      const MaterialData* overrideMaterialData);
+      const MaterialData* overrideMaterialData,
+      const std::vector<uint32_t>* pRigidBones);
 
   // Look up an existing ReplacementInstance by L1 identity hash only. Returns
   // nullptr if no RI exists for this key. Unlike findOrCreateReplacementInstance,

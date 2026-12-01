@@ -480,8 +480,28 @@ namespace dxvk {
         }
 #endif
 
+        // Callers copy the size the asset declares, which an uncompressed blob must cover.
+        // That is the buffer's width, the loose mip's size, or the whole packed tail of mips.
+        if (blobDesc->compression == 0) {
+          size_t requiredSize;
+          if (type() == AssetType::Buffer) {
+            requiredSize = m_info.extent.width;
+          } else if (!isTail) {
+            requiredSize = getImageLayerSize(m_info.format, m_info.extent, level);
+          } else {
+            buildTailLayout();
+            requiredSize = getTailOffset(m_assetDesc->numMips);
+          }
+
+          if (blobDesc->size < requiredSize) {
+            throw DxvkError("Packaged asset data is shorter than its declared size.");
+          }
+        }
+
         std::vector<uint8_t> data(blobDesc->size);
-        m_package->readDataBlob(blobIdx, data.data(), data.size());
+        if (m_package->readDataBlob(blobIdx, data.data(), data.size()) != data.size()) {
+          throw DxvkError("Unable to read asset data from the package.");
+        }
 
 #ifdef WITH_RTXIO
         if (blobDesc->compression == RTXIO_COMPRESSION_GDEFLATE_1_0) {

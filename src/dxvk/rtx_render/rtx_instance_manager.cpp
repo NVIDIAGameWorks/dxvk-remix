@@ -319,7 +319,8 @@ namespace dxvk {
 
   void RtInstance::teleportWithHistory(const Matrix4& oldToNew) {
     surface.objectToWorld = oldToNew * surface.objectToWorld;
-    surface.normalObjectToWorld = transpose(inverse(Matrix3(surface.objectToWorld)));
+    // Composed with the existing matrix, which a rigid part of a bone-driven replacement sets to turn normals as skinning does.
+    surface.normalObjectToWorld = transpose(inverse(Matrix3(oldToNew))) * surface.normalObjectToWorld;
     surface.prevObjectToWorld = oldToNew * surface.prevObjectToWorld;
     onTransformChanged();
     m_blasDirty = true;
@@ -1363,6 +1364,11 @@ namespace dxvk {
           currentInstance.m_blasDirty = true;
         }
 
+        // A static part moved by a bone turns its normals as skinning would (see DrawCallTransforms::normalObjectToWorld)
+        if (drawCall.getTransformData().normalObjectToWorld) {
+          currentInstance.surface.normalObjectToWorld = *drawCall.getTransformData().normalObjectToWorld;
+        }
+
         currentInstance.surface.textureTransform = composeTextureTransform(drawCall.getTransformData().textureTransform,
                                                                            textureScale, textureOffset, textureRotation);
 
@@ -1624,7 +1630,7 @@ namespace dxvk {
       // Existing persistent instance — sync surface/material data from the
       // reference while preserving the corrected transform for change detection.
       viewModelInstance = it->second;
-      viewModelInstance->updateFromReference(reference);
+      viewModelInstance->updateFromReference(reference, RtxOptions::ViewModel::perspectiveCorrection());
       notifySceneChanged();
     } else {
       // First time seeing this reference — create a new persistent instance.
@@ -1660,12 +1666,14 @@ namespace dxvk {
       if (isOrdinary(corrected) && isOrdinary(prevCorrected)) {
         viewModelInstance->teleport(corrected, prevCorrected);
 
+        // The correction C turns the normals of the reference by C^-T. The reference's own normal matrix is kept,
+        // as it is not always the inverse transpose of its transform (see DrawCallTransforms::normalObjectToWorld).
+        const Matrix3 eyeBasisCorrection = transpose(inverse(Matrix3(perspectiveCorrection)));
+        viewModelInstance->surface.normalObjectToWorld = eyeBasisCorrection * reference.surface.normalObjectToWorld;
+
         if (auto& eyeParams = viewModelInstance->surface.eyeParams) {
           // Eye UVs are world-space plane projections, so move their origin with the geometry
           // and transform U/V by the inverse transpose, without normalizing away iris scale.
-          // Reuse (C * M)^-T from teleport: (C * M)^-T * M^T = C^-T.
-          const Matrix3 eyeBasisCorrection = viewModelInstance->surface.normalObjectToWorld
-                                          * transpose(Matrix3(reference.getTransform()));
           const Vector4d eyeOrigin(Vector3d(eyeParams->eyeballOrigin), 1.0);
           eyeParams->eyeballOrigin = Vector3((perspectiveCorrection * eyeOrigin).xyz());
           eyeParams->eyeRightU = eyeBasisCorrection * eyeParams->eyeRightU;
@@ -1679,6 +1687,11 @@ namespace dxvk {
         }
       } else {
         ONCE(Logger::info("[RTX-Compatibility-Info] Unexpected values in the perspective-corrected transform of a view model. Fallback to geometry modification"));
+
+        // The geometry carries the correction, so the instance follows the reference's own transforms.
+        viewModelInstance->teleport(reference.getTransform(), reference.getPrevTransform());
+        viewModelInstance->surface.normalObjectToWorld = reference.surface.normalObjectToWorld;
+
         // Only need to run this on BVH op (maybe this could be moved to geometry processing?)
         if (viewModelInstance->getBlas()->frameLastUpdated == frameId) {
           const auto worldToObject = inverse(reference.getTransform());

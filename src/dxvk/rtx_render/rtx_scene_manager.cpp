@@ -907,8 +907,12 @@ namespace dxvk {
       }
     }
 
+    // A rigid part is moved by its bone in its own instance transform (RasterGeometry::rigidBone).
+    // Its motion vectors come from that instance's previous transform, so each draw must keep its own instance.
+    // Instances of a skinned mesh can share one objectToWorld and differ only in their bones, so the bones decide between them.
+    const std::vector<uint32_t>* pRigidBones = pReplacements != nullptr && !pReplacements->rigidBones.empty() ? &pReplacements->rigidBones : nullptr;
     ReplacementInstance* replacementInstance = m_drawCallTracker.findOrCreateReplacementInstance(
-        input, m_rayPortalManager, overrideMaterialData);
+        input, m_rayPortalManager, overrideMaterialData, pRigidBones);
 
     const uint32_t currentFrameId = m_device->getCurrentFrameId();
     const bool secondSubmissionThisFrame = (replacementInstance->frameLastSeen == currentFrameId);
@@ -1171,6 +1175,104 @@ namespace dxvk {
       newDrawCallState->overrideGeometryData(
         std::shared_ptr<const RasterGeometry>(replacement.geometry, &replacement.geometry->data));
       newDrawCallState->modifyCategoryFlags() = replacement.categories.applyCategoryFlags(newDrawCallState->getCategoryFlags());
+
+      // rtx.bakeRigidReplacementSkinning: static geometry that follows one bone of a skinned draw is moved by that bone.
+      // A draw without bones already has its one bone in objectToWorld (see finalizeSkinningData).
+      // A bone the draw lacks has a zero matrix, and a bone that collapses some axes keeps the others.
+      // A bone that stays singular, such as a rank-two matrix with no short axis, is nudged to an invertible matrix that keeps its other dimensions.
+      // Skinning would flatten the part onto a plane, which a rigid transform cannot do, so the part is squeezed almost flat instead.
+      // Only a bone with non-finite axes shrinks the part to a point.
+      SkinningData& skinning = newDrawCallState->getSkinningStateMutable();
+      const int32_t rigidBone = replacement.geometry->data.rigidBone;
+      if (rigidBone >= 0 && skinning.numBones > 0) {
+        const uint32_t boneCount = std::min(skinning.numBones, uint32_t(skinning.pBoneMatrices.size()));
+        Matrix4 bone = uint32_t(rigidBone) < boneCount ? skinning.pBoneMatrices[rigidBone] : Matrix4(0.f);
+
+        // Skinning writes only the position's xyz, so the next transform sees a point with w = 1: the bone is affine, whatever its homogeneous row holds.
+        // A bone the draw lacks, or with a non-finite translation, has no translation.
+        bone[0].w = bone[1].w = bone[2].w = 0.f;
+        bone[3].w = 1.f;
+        if (!std::isfinite(bone[3].x) || !std::isfinite(bone[3].y) || !std::isfinite(bone[3].z)) {
+          bone[3] = Vector4(0.f, 0.f, 0.f, 1.f);
+        }
+
+        // A bone needs repair only when both it and the placed part fail the test.
+        // So a nearly singular bone that the placement makes up for is kept, and so is a sound bone under a thin placement.
+        // The determinant is compared to the product of the axis lengths, so a large scale of one axis does not read as a collapse.
+        const Matrix3 placement3(transforms.objectToWorld);
+        const auto isInvertible = [](const Matrix3& m) {
+          const float axisVolume = length(m[0]) * length(m[1]) * length(m[2]);
+          return std::abs(dot(cross(m[0], m[1]), m[2])) > 1e-6f * axisVolume;
+        };
+        const auto needsRepair = [&](const Matrix4& b) {
+          return !isInvertible(Matrix3(b)) && !isInvertible(placement3 * Matrix3(b));
+        };
+        const auto isFinite = [](const Matrix3& m) {
+          for (uint32_t axis = 0; axis < 3; ++axis) {
+            if (!std::isfinite(m[axis].x) || !std::isfinite(m[axis].y) || !std::isfinite(m[axis].z)) {
+              return false;
+            }
+          }
+          return true;
+        };
+
+        constexpr float kCollapsed = 1e-4f;
+        if (!isFinite(Matrix3(bone))) {
+          bone[0] = Vector4(kCollapsed, 0.f, 0.f, 0.f);
+          bone[1] = Vector4(0.f, kCollapsed, 0.f, 0.f);
+          bone[2] = Vector4(0.f, 0.f, kCollapsed, 0.f);
+        }
+
+        // Only the bone is repaired, as only it can be at fault when the placement is invertible.
+        // A singular placement, such as one that scales an object to nothing to hide it, is drawn as it is, like any draw with that placement.
+        if (needsRepair(bone) && isInvertible(placement3)) {
+          // Only the axes the bone collapses are shrunk, so the dimensions it keeps survive
+          const float maxBoneAxis = std::max({ length(bone[0].xyz()), length(bone[1].xyz()), length(bone[2].xyz()) });
+          for (uint32_t axis = 0; axis < 3; ++axis) {
+            if (length(bone[axis].xyz()) <= 1e-6f * maxBoneAxis) {
+              bone[axis] = Vector4(axis == 0 ? kCollapsed : 0.f, axis == 1 ? kCollapsed : 0.f, axis == 2 ? kCollapsed : 0.f, 0.f);
+            }
+          }
+
+          if (needsRepair(bone)) {
+            // Adding a small multiple of the identity leaves the bone's other axes almost unchanged and makes it invertible
+            const Matrix4 singularBone = bone;
+            const float singularMaxBoneAxis = std::max({ length(bone[0].xyz()), length(bone[1].xyz()), length(bone[2].xyz()) });
+            for (float nudge = kCollapsed; nudge <= 1.f && needsRepair(bone); nudge *= 4.f) {
+              bone = singularBone;
+              for (uint32_t axis = 0; axis < 3; ++axis) {
+                bone[axis][axis] += nudge * singularMaxBoneAxis;
+              }
+            }
+          }
+
+          if (needsRepair(bone)) {
+            bone[0] = Vector4(kCollapsed, 0.f, 0.f, 0.f);
+            bone[1] = Vector4(0.f, kCollapsed, 0.f, 0.f);
+            bone[2] = Vector4(0.f, 0.f, kCollapsed, 0.f);
+          }
+        }
+
+        // Normals are turned as skinning turns them: by the bone, then by the inverse transpose of the placement.
+        // That needs no inverse of the bone, which can be nearly singular.
+        // A singular placement has no inverse, so its cofactor matrix turns the normals instead.
+        // That is the inverse transpose scaled by the determinant, and it keeps the normal of a placement that flattens the object.
+        Matrix3 normalPlacement = transpose(inverse(placement3));
+        if (!isFinite(normalPlacement)) {
+          const float determinant = dot(cross(placement3[0], placement3[1]), placement3[2]);
+          normalPlacement = Matrix3(cross(placement3[1], placement3[2]), cross(placement3[2], placement3[0]), cross(placement3[0], placement3[1]));
+          normalPlacement = determinant < 0.f ? normalPlacement * -1.f : normalPlacement;
+        }
+        const Matrix3 normalObjectToWorld = normalPlacement * Matrix3(bone);
+
+        transforms.objectToWorld = transforms.objectToWorld * bone;
+        transforms.objectToView = transforms.objectToView * bone;
+        // Only a placement with non-finite axes, which no normal matrix can turn, keeps the default.
+        if (isFinite(normalObjectToWorld)) {
+          transforms.normalObjectToWorld = normalObjectToWorld;
+        }
+        skinning = SkinningData();
+      }
       return newDrawCallState;
     }
 
