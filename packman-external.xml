@@ -6,10 +6,10 @@
         <package name="rtx-remix-fonts" version="2" />
     </dependency>
     <dependency name="usd_release" linkPath="./external/usd_stock_x64/release">
-        <package name="open_usd" version="25.11+07744417-windows-x86_64-release-nopython" />
+        <package name="open_usd" version="25.11+6b50244d-windows-x86_64-release-nopython" />
     </dependency>
     <dependency name="usd_debug" linkPath="./external/usd_stock_x64/debug" tags="non-redist">
-        <package name="open_usd" version="25.11+07744417-windows-x86_64-debug-nopython" />
+        <package name="open_usd" version="25.11+6b50244d-windows-x86_64-debug-nopython" />
     </dependency>
     <dependency name="omni_core_materials" linkPath="external/omni_core_materials">
         <package name="rtx-remix-omni_core_materials" version="16" />
@@ -49,10 +49,10 @@
     </dependency>
     <!-- Windows on Arm deps -->
     <dependency name="usd_debug_arm64" linkPath="external/usd_stock_arm64/debug" tags="non-redist">
-        <package name="open_usd" version="25.11+265538d9-windows-aarch64-debug-nopython"/>
+        <package name="open_usd" version="25.11+6b50244d-windows-aarch64-debug-nopython"/>
     </dependency>
     <dependency name="usd_release_arm64" linkPath="external/usd_stock_arm64/release">
-        <package name="open_usd" version="25.11+265538d9-windows-aarch64-release-nopython"/>
+        <package name="open_usd" version="25.11+6b50244d-windows-aarch64-release-nopython"/>
     </dependency>
     <dependency name="nrc_arm64" linkPath="external/nrc_arm64">
         <package name="rtx-remix-nrc_arm64" version="0.15" />
