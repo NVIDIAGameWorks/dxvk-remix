@@ -651,7 +651,7 @@ PrimaryDemodulationSignals demodulatePrimaryPath(
   // unbiased estimate without needing further scale logic. HitT stays unscaled.
   if (cb.sparseRenderingArgs.mode != SparseRenderingMode::Off)
   {
-    const float radianceScale = calculateRadianceScaleFromSamplingRate(SparseRenderingPixelSamplingRate[pixelCoordinate]);
+    const float radianceScale = calculateRadianceScaleFromSamplingRate(SparseRenderingPixelSamplingRate[pixelCoordinate], cb.sparseRenderingArgs);
     primarySignals.directDiffuseInput.xyz *= radianceScale;
     primarySignals.directSpecularInput.xyz *= radianceScale;
     primarySignals.indirectDiffuseInput.xyz *= radianceScale;
@@ -774,7 +774,7 @@ SecondaryDemodulationSignals demodulateSecondaryPath(
     // so that the clamps act on the traced radiance. HitT (.w) stays unscaled.
     if (cb.sparseRenderingArgs.mode != SparseRenderingMode::Off)
     {
-      const float radianceScale = calculateRadianceScaleFromSamplingRate(SparseRenderingPixelSamplingRate[pixelCoordinate]);
+      const float radianceScale = calculateRadianceScaleFromSamplingRate(SparseRenderingPixelSamplingRate[pixelCoordinate], cb.sparseRenderingArgs);
       secondarySignals.combinedDiffuseInput.xyz *= radianceScale;
       secondarySignals.combinedSpecularInput.xyz *= radianceScale;
       secondarySignals.indirectRadianceHitDistanceInput.xyz *= radianceScale;

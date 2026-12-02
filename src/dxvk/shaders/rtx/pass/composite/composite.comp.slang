@@ -77,7 +77,7 @@ void preCompositeDebugView(uint2 pixelCoordinate, uint2 compactedCoordinate, boo
   case DEBUG_VIEW_SPARSE_RENDERING_ACTIVE_PIXELS_OUTPUT_SCALE:
   {
     const float rate = SparseRenderingPixelSamplingRate[pixelCoordinate];
-    storeInDebugView(pixelCoordinate, rate > 0.f ? 1.0 / rate : 0.f);
+    storeInDebugView(pixelCoordinate, rate > 0.f ? calculateRadianceScaleFromSamplingRate(rate, cb.sparseRenderingArgs) : 0.f);
     break;
   }
 
@@ -687,7 +687,7 @@ float calculateRadianceScale(uint2 pixelCoordinate, bool pixelIsActive, bool pri
     return 0.f;
   }
 
-  return calculateRadianceScaleFromSamplingRate(SparseRenderingPixelSamplingRate[pixelCoordinate]);
+  return calculateRadianceScaleFromSamplingRate(SparseRenderingPixelSamplingRate[pixelCoordinate], cb.sparseRenderingArgs);
 }
 
 // Volumetric in-scatter is integrated at active pixels independently of sparse sky composition; full-rate volumetrics need no scale.
@@ -701,7 +701,7 @@ float calculateVolumetricRadianceScale(uint2 pixelCoordinate, bool pixelIsActive
     return 1.f;
   }
 
-  return calculateRadianceScaleFromSamplingRate(SparseRenderingPixelSamplingRate[pixelCoordinate]);
+  return calculateRadianceScaleFromSamplingRate(SparseRenderingPixelSamplingRate[pixelCoordinate], cb.sparseRenderingArgs);
 }
 
 vec4 compositeResult(
