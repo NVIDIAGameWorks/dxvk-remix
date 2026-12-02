@@ -163,6 +163,8 @@ namespace dxvk {
     RTX_OPTION("rtx.io", bool, useAsyncQueue, true, "");
     RTX_OPTION_ENV("rtx.io", bool, forceCpuDecoding, false, "DXVK_RTXIO_FORCE_CPU_DECODING",
       "Force CPU decoding in RTX IO.");
+    RTX_OPTION_ENV("rtx.io", bool, disableBAR, false, "DXVK_RTXIO_DISABLE_BAR",
+      "Disable BAR memory use.");
   };
 
 #else

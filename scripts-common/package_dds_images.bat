@@ -32,7 +32,7 @@ call :normalizePath %modPath%
 set modFullPath=%RETVAL%
 
 dir /s /b "%modFullPath%\*.dds" > dds_files_list
-..\external\rtxio\bin\RtxIoResourcePackager.exe -l dds_files_list -o "%modFullPath%\mod.pkg" -b "%modFullPath%" -c 12 -v -m 8 %params%
+..\external\rtxio\bin\x64\RtxIoResourcePackager.exe -l dds_files_list -o "%modFullPath%\mod.pkg" -b "%modFullPath%" -c 12 -v -m 8 %params%
 del dds_files_list
 
 :exit

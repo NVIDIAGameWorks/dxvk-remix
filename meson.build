@@ -302,21 +302,6 @@ if lib_dbghelp.found()
   dxvk_extradep += lib_dbghelp
 endif
 
-if enable_rtxio == true
-  if dxvk_is_woa
-    rtxio_bin_path = join_paths(global_src_root_norm, 'external/rtxio_arm64/bin')
-    rtxio_lib = dxvk_compiler.find_library('rtxio', dirs : join_paths(global_src_root_norm, 'external/rtxio_arm64/lib'))
-    rtxio_include_path = include_directories('external/rtxio_arm64/include')
-  else
-    rtxio_bin_path = join_paths(global_src_root_norm, 'external/rtxio/bin')
-    rtxio_lib = dxvk_compiler.find_library('rtxio', dirs : join_paths(global_src_root_norm, 'external/rtxio/lib'))
-    rtxio_include_path = include_directories('external/rtxio/include')
-  endif
-
-  external_dll_paths += rtxio_bin_path
-  dxvk_extradep += rtxio_lib
-endif
-
 # Shader Compile Tools
 glsl_compiler = find_program('external/glslangvalidator/glslangValidator')
 slang_compiler = find_program('external/slang/slangc')
