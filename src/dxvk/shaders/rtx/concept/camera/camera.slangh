@@ -105,10 +105,38 @@ ivec2 cameraNDCToPixelCoordinate(Camera camera, vec2 ndc)
   return cameraScreenUVToPixelCoordinate(camera, screenUV);
 }
 
-// Previous-frame NDC of a world position, for reprojecting a surface point the camera has moved relative to.
-vec2 cameraWorldPosToPrevNDC(Camera camera, vec3 worldPosition)
+// Sum of three terms of which any two may be large and cancel. Each addition's rounding error is recovered
+// exactly (two-sum) and added back at the end, so the result does not depend on the order of the terms.
+// The errors are algebraically zero, so every step is precise: evaluated as written, never reassociated.
+vec3 cameraSumCancellingTerms(vec3 a, vec3 b, vec3 c)
 {
-  const vec4 prevClip = mul(camera.prevWorldToProjection, vec4(worldPosition, 1.0f));
+  precise const vec3 ab = a + b;
+  precise const vec3 abMinusA = ab - a;
+  precise const vec3 abError = (a - (ab - abMinusA)) + (b - abMinusA);
+
+  precise const vec3 abc = ab + c;
+  precise const vec3 abcMinusAb = abc - ab;
+  precise const vec3 abcError = (ab - (abc - abcMinusAb)) + (c - abcMinusAb);
+
+  precise const vec3 sum = abc + (abError + abcError);
+
+  return sum;
+}
+
+// Previous-frame NDC of a surface point given relative to the current camera position (translated world
+// space) and its world-space motion to the previous frame. Reprojecting in translated space keeps the
+// camera-sized world coordinates out of the fp32 arithmetic: with absolute positions their rounding is a
+// visible fraction of a pixel of motion on geometry close to the eye once the camera is a few hundred units
+// from the world origin.
+vec2 cameraTranslatedWorldPosToPrevNDC(Camera camera, vec3 translatedPosition, vec3 motion)
+{
+  // The previous frame's translated space is relative to the previous camera position. Any two of the three
+  // terms can be large and cancel: the motion against the camera delta for geometry attached to a fast camera,
+  // the motion against the position for a surface that came from beside the camera, the position against the
+  // camera delta for a surface beside the previous camera.
+  const vec3 previousPosition =
+    cameraSumCancellingTerms(translatedPosition, motion, -camera.previousCameraPositionDelta);
+  const vec4 prevClip = mul(camera.prevTranslatedWorldToProjection, vec4(previousPosition, 1.0f));
 
   if (prevClip.w == 0.0f)
   {
@@ -134,7 +162,7 @@ vec2 cameraCalcMotionVectorPixel(Camera camera, vec2 currentNDC, vec2 prevNDC)
 }
 
 // Primary screen-space motion vector (in pixels) with per-object/skinned (virtual) motion ignored, reprojecting
-// the current pixel NDC + depth into the previous frame rather than the imprecise absolute world hit position.
+// the current pixel NDC + depth into the previous frame rather than the hit position with its surface motion.
 vec2 cameraCalcStaticSceneMotionVectorPixel(Camera camera, vec2 currentNDC, float currentDepth)
 {
   // Note: depth is -infinity for a hit point at the camera's position, which the reprojection below would turn

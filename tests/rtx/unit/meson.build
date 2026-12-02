@@ -72,8 +72,9 @@ render_target_motion_integration_cpu = custom_target('render_target_motion_integ
   command : [slang_compiler, '@INPUT@', '-I', shader_directory,
     '-target', 'cpp', '-entry', 'testRenderTargetMotionIntegration', '-Wno-30081', '-o', '@OUTPUT@'])
 # The pinned Slang CPU prelude omits U16_min; unsigned promotion preserves min for 16-bit operands.
+# Slang's C++ target emits the HLSL precise modifier verbatim; C++ without fast-math already keeps the operations as written.
 exe = executable('test_render_target_motion_integration', files('test_render_target_motion_integration.cpp'), render_target_motion_integration_cpu,
-  cpp_args : ['-DU16_min=U32_min'],
+  cpp_args : ['-DU16_min=U32_min', '-Dprecise='],
   win_subsystem : 'console', override_options : ['cpp_std='+dxvk_cpp_std])
 test('test_render_target_motion_integration', exe, env : test_env)
 tests += exe

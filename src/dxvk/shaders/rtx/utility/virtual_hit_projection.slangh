@@ -40,14 +40,15 @@ VirtualHitProjection projectVirtualHit(uvec2 pixelCoordinate, float virtualHitDi
   projection.depth = projectionSpacePosition.z / projectionSpacePosition.w;
   projection.linearViewZ = cameraWorldPosToLinearViewZ(cb.camera, virtualHitPosition);
 
-  // Forced static-scene motion reprojects the precise NDC and depth rather than the imprecise world position.
+  // Forced static-scene motion reprojects the pixel's NDC and depth with the camera alone, leaving surface motion out.
   if (cb.forceStaticSceneMotionVectors)
   {
     projection.screenSpaceMotion = cameraCalcStaticSceneMotionVectorPixel(cb.camera, ndc, projection.depth);
   }
   else
   {
-    const vec2 prevNDC = cameraWorldPosToPrevNDC(cb.camera, virtualHitPosition + virtualMotion);
+    // The primary ray starts at the camera, so direction * distance is the camera-relative hit position.
+    const vec2 prevNDC = cameraTranslatedWorldPosToPrevNDC(cb.camera, originalCameraRay.direction * virtualHitDistance, virtualMotion);
     projection.screenSpaceMotion = cameraCalcMotionVectorPixel(cb.camera, ndc, prevNDC);
   }
 
