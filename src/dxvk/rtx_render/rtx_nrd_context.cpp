@@ -584,6 +584,15 @@ namespace dxvk {
       throw DxvkError("Dxvk: Failed to create meta clear compute pipeline");
     }
 
+    // Name the pipeline so GPU captures show it by name. Debug names are only available when VK_EXT_debug_utils is enabled.
+    if (m_vkd->vkSetDebugUtilsObjectNameEXT) {
+      VkDebugUtilsObjectNameInfoEXT nameInfo = { VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT };
+      nameInfo.objectType = VK_OBJECT_TYPE_PIPELINE;
+      nameInfo.objectHandle = (uint64_t) result;
+      nameInfo.pObjectName = nrdPipelineDesc.shaderFileName;
+      m_vkd->vkSetDebugUtilsObjectNameEXT(m_vkd->device(), &nameInfo);
+    }
+
     return result;
   }
 

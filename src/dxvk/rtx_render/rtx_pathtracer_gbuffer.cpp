@@ -1004,10 +1004,15 @@ namespace dxvk {
     const uint32_t rayGenBaseKey = getGbufferVariantKey(featureVariant, isPSRPass, nrcEnabled, sharcEnabled, wboitEnabled);
     const uint32_t passKey = getGbufferPassVariantKey(isPSRPass, nrcEnabled, sharcEnabled, wboitEnabled);
     DxvkRaytracingPipelineShaders shaders;
+    static ShaderVariantNameCache s_names;
 
+    // The name suffix is the generated axis ordinal of the feature variant, not a bit mask.
+    // The ray query raygen does not depend on SER or portals, so only the TraceRay branch tags them.
     if (useRayQuery) {
       shaders.addGeneralShader(getGbufferRayQueryRayGenShader(rayGenBaseKey));
-      shaders.debugName = isPSRPass ? "GBuffer PSR RayQuery (RGS)" : "GBuffer RayQuery (RGS)";
+      shaders.debugName = s_names.get(
+        isPSRPass ? "GBuffer PSR RayQuery (RGS)" : "GBuffer RayQuery (RGS)",
+        {{"omm", ommEnabled}, {"nrc", nrcEnabled}, {"sharc", sharcEnabled}, {"wboit", wboitEnabled}}, featureVariant);
     } else {
       const uint32_t rayGenKey = rayGenBaseKey | (serEnabled ? kGbufferVariantSER : 0u);
       const uint32_t closestHitKey = passKey | (includePortals ? kGbufferVariantPortals : 0u);
@@ -1015,7 +1020,10 @@ namespace dxvk {
       shaders.addGeneralShader(getGbufferTraceRayGenShader(rayGenKey));
       shaders.addGeneralShader(getGbufferMissShader(passKey));
       shaders.addHitGroup(getGbufferClosestHitShader(closestHitKey), nullptr, nullptr);
-      shaders.debugName = isPSRPass ? "GBuffer PSR TraceRay (RGS)" : "GBuffer TraceRay (RGS)";
+      shaders.debugName = s_names.get(
+        isPSRPass ? "GBuffer PSR TraceRay (RGS)" : "GBuffer TraceRay (RGS)",
+        {{"ser", serEnabled}, {"omm", ommEnabled}, {"portals", includePortals}, {"nrc", nrcEnabled}, {"sharc", sharcEnabled}, {"wboit", wboitEnabled}},
+        featureVariant);
     }
 
     if (ommEnabled) {

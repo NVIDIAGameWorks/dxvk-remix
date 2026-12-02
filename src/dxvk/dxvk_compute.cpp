@@ -202,6 +202,17 @@ namespace dxvk {
       Logger::debug(str::format("DxvkComputePipeline: Finished in ", td.count(), " ms"));
     }
 
+    // NV-DXVK start: Name compute pipelines so GPU captures show them by name
+    if (m_vkd->vkSetDebugUtilsObjectNameEXT) {
+      const std::string debugName = m_shaders.cs->debugName();
+      VkDebugUtilsObjectNameInfoEXT nameInfo = { VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT };
+      nameInfo.objectType = VK_OBJECT_TYPE_PIPELINE;
+      nameInfo.objectHandle = (uint64_t) pipeline;
+      nameInfo.pObjectName = debugName.c_str();
+      m_vkd->vkSetDebugUtilsObjectNameEXT(m_vkd->device(), &nameInfo);
+    }
+    // NV-DXVK end
+
     return pipeline;
   }
 

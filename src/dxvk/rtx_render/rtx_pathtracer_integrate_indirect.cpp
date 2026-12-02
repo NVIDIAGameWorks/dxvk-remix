@@ -846,7 +846,6 @@ namespace dxvk {
             shaders.addGeneralShader(GET_SHADER_VARIANT(VK_SHADER_STAGE_RAYGEN_BIT_KHR, IntegrateIndirectRayGenShader, integrate_indirect_rayquery_raygen_wboit));
           }
         }
-        shaders.debugName = "Integrate Indirect RayQuery (RGS)";
       } else {
         if (nrcEnabled) {
           if (serEnabled) {
@@ -1104,7 +1103,6 @@ namespace dxvk {
           }
         }
       }
-      shaders.debugName = "Integrate Indirect TraceRay (RGS)";
     } else {
       if (useRayQuery) {
         if (nrcEnabled) {
@@ -1138,7 +1136,6 @@ namespace dxvk {
             shaders.addGeneralShader(GET_SHADER_VARIANT(VK_SHADER_STAGE_RAYGEN_BIT_KHR, IntegrateIndirectRayGenShader, integrate_indirect_rayquery_raygen));
           }
         }
-        shaders.debugName = "Integrate Indirect RayQuery (RGS)";
       } else {
         if (nrcEnabled) {
           if (serEnabled) {
@@ -1395,13 +1392,24 @@ namespace dxvk {
             }
           }
         }
-
-        shaders.debugName = "Integrate Indirect TraceRay (RGS)";
       }
     }
 
-    if (ommEnabled)
+    if (ommEnabled) {
       shaders.pipelineFlags |= VK_PIPELINE_CREATE_RAY_TRACING_OPACITY_MICROMAP_BIT_EXT;
+    }
+
+    // The ray query raygen does not depend on SER, portals or POM, so only the TraceRay branch tags them.
+    static ShaderVariantNameCache s_names;
+    if (useRayQuery) {
+      shaders.debugName = s_names.get("Integrate Indirect RayQuery (RGS)", {
+        {"omm", ommEnabled}, {"neeCache", useNeeCache}, {"nrc", nrcEnabled},
+        {"sharcUpdate", sharcUpdateEnabled}, {"sharcQuery", sharcQueryEnabled}, {"wboit", wboitEnabled}});
+    } else {
+      shaders.debugName = s_names.get("Integrate Indirect TraceRay (RGS)", {
+        {"ser", serEnabled}, {"omm", ommEnabled}, {"neeCache", useNeeCache}, {"portals", includePortals}, {"pom", pomEnabled},
+        {"nrc", nrcEnabled}, {"sharcUpdate", sharcUpdateEnabled}, {"sharcQuery", sharcQueryEnabled}, {"wboit", wboitEnabled}});
+    }
 
     return shaders;
   }

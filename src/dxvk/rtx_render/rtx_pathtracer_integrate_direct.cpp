@@ -243,9 +243,11 @@ namespace dxvk {
     const bool useRayQuery,
     const bool ommEnabled) {
 
+    static ShaderVariantNameCache s_names;
+
     DxvkRaytracingPipelineShaders shaders;
     if (useRayQuery) {
-      shaders.debugName = "Integrate Direct RayQuery (RGS)";
+      shaders.debugName = s_names.get("Integrate Direct RayQuery (RGS)", {{"omm", ommEnabled}});
       shaders.addGeneralShader(GET_SHADER_VARIANT(VK_SHADER_STAGE_RAYGEN_BIT_KHR, IntegrateDirectRayGenShader, integrate_direct_rayquery_raygen));
     } else {
       assert(!"TraceRay versions of the Integrate Direct pass are not implemented.");
