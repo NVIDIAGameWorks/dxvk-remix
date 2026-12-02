@@ -214,13 +214,6 @@ RNG createRNGAnywhere(uint temporalIdx, uint offset)
   return createRNG(pixelIdx, temporalIdx, offset);
 }
 
-// Note: Used for validating blue noise implementation. Set to 1 to use white noise for everything which should be
-// fairly purely random with full float precision. Blue noise on the other hand will be quantized to the precision of
-// unorms in the blue noise texture, but generally this does not matter even as low as 8 bits of precision.
-#ifndef WHITE_NOISE_OVERRIDE
-#define WHITE_NOISE_OVERRIDE 0
-#endif
-
 // Samples a floating point noise value from the RNG. Returned range is [0, 1)
 // Note: This is a scalar (1D) sample value, ideally it should only be used for uncorrelated 1D scalar samples, not samples
 // within 2 or 3 dimensional space (e.g. direction vectors, BSDF sample inputs, etc). Currently we have no way to actually
@@ -231,9 +224,6 @@ float getNextSampleBlueNoise(inout RNG rng)
 {
   const uint oldSeed = rng.seed++;
 
-#if WHITE_NOISE_OVERRIDE
-  return whiteNoise(rng.pixelIdx, rng.temporalIdx, oldSeed);
-#else
   // Note: Increment the seed once per sample to let each sample be distinct within the current blue noise
   // temporal layer.
   uvec2 seedOffset = uvec2(R2(oldSeed) * uvec2(128, 128));
@@ -245,5 +235,4 @@ float getNextSampleBlueNoise(inout RNG rng)
   // unorm blue noise texture returns values in the range [0, 1], make sure to never return 1.0 exactly
   // as a number of sampling strategies use a [0, 1) range.
   return min(value, 1.0f - quantum);
-#endif
 }
