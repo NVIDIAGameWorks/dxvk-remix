@@ -267,13 +267,17 @@ namespace dxvk {
         info.m_shader.push_back(shader);
 
         m_shaderMapLock.lock();
+        // Another thread may have added the same variant while this one was creating it. The shader that is in the map is
+        // the one to use, because pipelines are matched by the identity of their shaders and a second copy would make a duplicate pipeline.
         pShaderPair = m_shaderMap.find(shaderName);
         if (pShaderPair == m_shaderMap.end()) {
           m_shaderMap[shaderName] = info;
+          pShaderPair = m_shaderMap.find(shaderName);
         }
 
+        Rc<DxvkShader> mappedShader = pShaderPair->second.m_shader.back();
         m_shaderMapLock.unlock();
-        return info.m_shader.back();
+        return mappedShader;
       } else {
         m_shaderMapLock.unlock();
         return pShaderPair->second.m_shader.back();

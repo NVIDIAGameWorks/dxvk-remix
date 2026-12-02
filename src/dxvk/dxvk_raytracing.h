@@ -1,5 +1,12 @@
 #pragma once
 
+#include <cstdint>
+#include <initializer_list>
+#include <map>
+#include <mutex>
+#include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "dxvk_pipelayout.h"
@@ -31,6 +38,50 @@ namespace dxvk {
     return !(a == b);
   }
 
+  // Builds pipeline debug names such as "Name [sharcQuery neeCache] f2" once per distinct option set.
+  // A pass must list only the options that select different shaders or flags in the branch it names,
+  // because the debug name is not part of the pipeline cache key and the first request names a shared pipeline.
+  class ShaderVariantNameCache {
+  public:
+    // Returns a name that stays valid for the lifetime of the cache.
+    // A negative ordinal adds no numeric suffix.
+    const char* get(const char* base, std::initializer_list<std::pair<const char*, bool>> options, const int64_t ordinal = -1) {
+      uint64_t bits = 0;
+      uint32_t index = 0;
+      for (const auto& option : options) {
+        bits |= uint64_t(option.second) << index++;
+      }
+
+      const Key key { base, bits, ordinal };
+      std::lock_guard<std::mutex> lock(m_mutex);
+      auto it = m_names.find(key);
+      if (it == m_names.end()) {
+        std::string names;
+        for (const auto& option : options) {
+          if (option.second) {
+            names += (names.empty() ? "" : " ") + std::string(option.first);
+          }
+        }
+
+        std::string name = base;
+        if (!names.empty()) {
+          name += " [" + names + "]";
+        }
+        if (ordinal >= 0) {
+          name += " f" + std::to_string(ordinal);
+        }
+        it = m_names.emplace(key, std::move(name)).first;
+      }
+      return it->second.c_str();
+    }
+
+  private:
+    using Key = std::tuple<const char*, uint64_t, int64_t>;
+
+    std::mutex m_mutex;
+    std::map<Key, std::string> m_names;
+  };
+
   /**
    * \brief Shaders used in raytracing pipelines
    */
@@ -50,6 +101,7 @@ namespace dxvk {
     std::vector<DxvkRaytracingShaderGroup> groups;
     VkPipelineCreateFlags pipelineFlags = 0;
 
+    // Must point to storage that outlives the pipeline, such as a literal or a ShaderVariantNameCache entry.
     const char* debugName = nullptr;
 
     bool eq(const DxvkRaytracingPipelineShaders& other) const {

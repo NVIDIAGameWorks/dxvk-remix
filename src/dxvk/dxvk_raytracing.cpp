@@ -177,6 +177,17 @@ namespace dxvk {
       }
 
       createPipeline();
+
+      // Name the pipeline so GPU captures show it by name. Debug names are only available when VK_EXT_debug_utils is enabled.
+      // The pipeline handle is only usable once a deferred creation has completed.
+      if (m_shaders.debugName != nullptr && m_vkd->vkSetDebugUtilsObjectNameEXT) {
+        VkDebugUtilsObjectNameInfoEXT nameInfo = { VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT };
+        nameInfo.objectType = VK_OBJECT_TYPE_PIPELINE;
+        nameInfo.objectHandle = (uint64_t) m_pipeline;
+        nameInfo.pObjectName = m_shaders.debugName;
+        m_vkd->vkSetDebugUtilsObjectNameEXT(m_vkd->device(), &nameInfo);
+      }
+
       createShaderBindingTable();
       releaseTmpResources();
 
@@ -299,12 +310,12 @@ namespace dxvk {
   }
 
   void DxvkRaytracingPipeline::createPipeline() {
-    Logger::debug(str::format("Compiling raytracing pipeline: ", m_shaders.debugName ? m_shaders.debugName : "<debug name missing>"));
+    Logger::debug(str::format("Compiling raytracing pipeline: ", m_shaders.debugName == nullptr ? "<debug name missing>" : m_shaders.debugName));
 
     assert(m_layout != nullptr);
 
     // Capture the whole pipeline so we include any deferred ops
-    Metrics::ShaderCompileScope compileScope(m_shaders.debugName ? m_shaders.debugName : "<rt pipeline debug name missing>");
+    Metrics::ShaderCompileScope compileScope(m_shaders.debugName == nullptr ? "<rt pipeline debug name missing>" : m_shaders.debugName);
 
     // Assemble the shader stages and recursion depth info into the ray tracing pipeline
     VkRayTracingPipelineCreateInfoKHR rayPipelineInfo{ VK_STRUCTURE_TYPE_RAY_TRACING_PIPELINE_CREATE_INFO_KHR };
