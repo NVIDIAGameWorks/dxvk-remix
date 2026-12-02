@@ -26,6 +26,9 @@
 
 #include <rtxio/rtxioVulkan.h>
 
+// Hidden debug flag to disable BAR memory
+#define RTXIO_DISABLE_BAR 0x2000000
+
 namespace dxvk {
   RtxIoExtensionProvider RtxIoExtensionProvider::s_instance;
 
@@ -239,6 +242,10 @@ namespace dxvk {
     instanceDesc.memoryBudget = memoryBudgetMB() * 1024 * 1024;
     instanceDesc.queueCapacity = 2048;
     instanceDesc.shareDevice = &vkDevice;
+
+    if (disableBAR()) {
+      instanceDesc.flags |= RTXIO_DISABLE_BAR;
+    }
 
     if (forceCpuDecoding()) {
       Logger::info("Forcing RTX IO decoding on CPU.");

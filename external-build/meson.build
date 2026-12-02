@@ -116,9 +116,15 @@ usd_include_paths = [nv_usd_include_path]
 # ============================================================================
 # RTX IO
 # ============================================================================
-# rtxio_bin_path / rtxio_lib / rtxio_include_path are configured in the root meson.build
-# (they carry Windows-on-Arm specific handling); we only expose the dependency object here.
 if enable_rtxio == true
+  rtxio_platform = dxvk_is_woa ? 'arm64' : 'x64'
+  rtxio_bin_path = join_paths(global_src_root_norm, 'external/rtxio/bin/' + rtxio_platform)
+  rtxio_lib = dxvk_compiler.find_library('rtxio', dirs : join_paths(global_src_root_norm, 'external/rtxio/lib/' + rtxio_platform))
+  rtxio_include_path = include_directories('../external/rtxio/include')
+
+  external_dll_paths += rtxio_bin_path
+  dxvk_extradep += rtxio_lib
+
   rtxio_dep = declare_dependency(
     dependencies : [ rtxio_lib ],
     include_directories : rtxio_include_path

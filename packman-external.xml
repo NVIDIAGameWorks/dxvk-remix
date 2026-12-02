@@ -18,7 +18,7 @@
         <package name="rtx-remix-reflex" version="1" />
     </dependency>
     <dependency name="rtxio" linkPath="external/rtxio">
-        <package name="rtx-remix-rtxio" version="7" />
+        <package name="rtx-remix-rtxio" version="0.6.39557084" />
     </dependency>
     <dependency name="glslangvalidator" linkPath="external/glslangvalidator">
         <package name="rtx-remix-glslangvalidator" version="main-tot-2bfc7ca" />
@@ -62,9 +62,6 @@
     </dependency>
     <dependency name="reflex_arm64" linkPath="external/reflex_arm64">
         <package name="rtx-remix-reflex_arm64" version="1.8" />
-    </dependency>
-    <dependency name="rtxio_arm64" linkPath="external/rtxio_arm64">
-        <package name="rtx-remix-rtxio_arm64" version="3" />
     </dependency>
     <dependency name="sentry-native_arm64" linkPath="external/sentry-native_arm64">
         <package name="rtx-remix-sentry-native_arm64" version="0.15.3" />
