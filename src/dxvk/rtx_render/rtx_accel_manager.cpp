@@ -19,6 +19,7 @@
 * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 * DEALINGS IN THE SOFTWARE.
 */
+#include <algorithm>
 #include <assert.h>
 #include <cstring>
 #include <mutex>
@@ -63,7 +64,7 @@ namespace dxvk {
     , m_scratchAlignment(device->properties().khrDeviceAccelerationStructureProperties.minAccelerationStructureScratchOffsetAlignment) {
   }
 
-  void AccelManager::clear() {
+  void AccelManager::clear(DxvkContext* ctx) {
     m_gpuCrashRecorder.clear();
     m_blasPool.clear();
 
@@ -74,6 +75,59 @@ namespace dxvk {
     resetUniqueDynamicBlasGroups();
     m_lastProcessedGeneration = UINT64_MAX;
     m_ommBindPending = false;
+
+    // The context may still bind these, so keep them until releaseClearedBindings() can unbind the matching slots.
+    // Without a context, that happens once the render context calls it.
+    if (m_vkInstanceBuffer != nullptr) {
+      m_clearedBuffers.push_back(std::move(m_vkInstanceBuffer));
+    }
+    if (m_surfaceBuffer != nullptr) {
+      m_clearedBuffers.push_back(std::move(m_surfaceBuffer));
+    }
+    m_vkInstanceBuffer = nullptr;
+    m_surfaceBuffer = nullptr;
+    for (uint32_t type = 0; type < Tlas::Count; ++type) {
+      Tlas& tlas = m_device->getCommon()->getResources().getTLAS(Tlas::Type(type));
+      for (Rc<DxvkAccelStructure>* pAccelStructure : { &tlas.accelStructure, &tlas.previousAccelStructure }) {
+        if (*pAccelStructure != nullptr) {
+          m_clearedAccelStructures.push_back(std::move(*pAccelStructure));
+        }
+        *pAccelStructure = nullptr;
+      }
+    }
+
+    if (ctx != nullptr) {
+      releaseClearedBindings(*ctx);
+    }
+  }
+
+  void AccelManager::releaseClearedBindings(DxvkContext& ctx) {
+    if (m_clearedBuffers.empty() && m_clearedAccelStructures.empty()) {
+      return;
+    }
+
+    const auto isClearedBuffer = [this](const DxvkBuffer* pBuffer) {
+      return std::any_of(m_clearedBuffers.begin(), m_clearedBuffers.end(), [pBuffer](const Rc<DxvkBuffer>& cleared) { return cleared.ptr() == pBuffer; });
+    };
+    const auto isClearedAccelStructure = [this](const DxvkAccelStructure* pAccelStructure) {
+      return std::any_of(m_clearedAccelStructures.begin(), m_clearedAccelStructures.end(),
+                         [pAccelStructure](const Rc<DxvkAccelStructure>& cleared) { return cleared.ptr() == pAccelStructure; });
+    };
+
+    // Passes share slot numbers, so unbind only the slots that still hold a cleared object.
+    // Command lists track their own references, so work in flight is not affected.
+    for (uint32_t slot = 0; slot < MaxNumResourceSlots; ++slot) {
+      const DxvkShaderResourceSlot& binding = ctx.getShaderResourceSlot(slot);
+      if (binding.accelStructure != nullptr && isClearedAccelStructure(binding.accelStructure.ptr())) {
+        ctx.bindAccelerationStructure(slot, nullptr);
+      }
+      if (binding.bufferSlice.defined() && isClearedBuffer(binding.bufferSlice.buffer().ptr())) {
+        ctx.bindResourceBuffer(slot, DxvkBufferSlice());
+      }
+    }
+
+    m_clearedBuffers.clear();
+    m_clearedAccelStructures.clear();
   }
 
   void AccelManager::resetUniqueDynamicBlasGroups() {
@@ -368,20 +422,23 @@ namespace dxvk {
       VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
       VK_ACCESS_SHADER_READ_BIT);
 
+    // No other build may have allocated the scratch buffer this frame, so allocate it before the barrier uses it.
+    const size_t requiredScratchAllocSize = sizeInfo.buildScratchSize + m_scratchAlignment;
+    const Rc<DxvkBuffer> scratchBuffer = getScratchMemory(requiredScratchAllocSize);
+
     execBarriers.accessBuffer(
-      m_scratchBuffer->getSliceHandle(),
+      scratchBuffer->getSliceHandle(),
       VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
       VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_NV,
       VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
       VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_NV);
 
     execBarriers.recordCommands(ctx->getCommandList());
-    ctx->getCommandList()->trackResource<DxvkAccess::Write>(m_scratchBuffer);
+    ctx->getCommandList()->trackResource<DxvkAccess::Write>(scratchBuffer);
 
     geometry.geometry.aabbs.data.deviceAddress = m_aabbBuffer->getDeviceAddress();
 
-    const size_t requiredScratchAllocSize = sizeInfo.buildScratchSize + m_scratchAlignment;
-    buildInfo.scratchData.deviceAddress = getScratchMemory(requiredScratchAllocSize)->getDeviceAddress();
+    buildInfo.scratchData.deviceAddress = scratchBuffer->getDeviceAddress();
     assert(buildInfo.scratchData.deviceAddress % m_scratchAlignment == 0); // Note: Required by the Vulkan specification.
 
     VkAccelerationStructureBuildRangeInfoKHR buildRange {};
@@ -1455,7 +1512,7 @@ namespace dxvk {
       }
     }
 
-    if (!haveInstances && instanceManager.getBillboards().empty()) {
+    if (!haveInstances && m_pointInstancerBatches.empty() && instanceManager.getBillboards().empty()) {
       return;
     }
 
@@ -1932,8 +1989,19 @@ namespace dxvk {
     }
   }
 
+  void AccelManager::releaseScratchMemory(Rc<DxvkContext> ctx) {
+    m_scratchBuffer = nullptr;
+
+    OpacityMicromapManager* opacityMicromapManager = ctx->getCommonObjects()->getSceneManager().getOpacityMicromapManager();
+    if (opacityMicromapManager) {
+      opacityMicromapManager->onFinishedBuilding();
+    }
+  }
+
   void AccelManager::buildTlas(Rc<DxvkContext> ctx) {
+    // BLAS and opacity micromap builds can run on frames without TLAS instances.
     if (m_vkInstanceBuffer == nullptr) {
+      releaseScratchMemory(ctx);
       return;
     }
 
@@ -1977,13 +2045,7 @@ namespace dxvk {
       VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
       VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
 
-    // Release the scratch memory so it can be reused by rest of the frame.
-    m_scratchBuffer = nullptr;
-
-    OpacityMicromapManager* opacityMicromapManager = ctx->getCommonObjects()->getSceneManager().getOpacityMicromapManager();
-    if (opacityMicromapManager) {
-      opacityMicromapManager->onFinishedBuilding();
-    }
+    releaseScratchMemory(ctx);
   }
 
   template<Tlas::Type type>

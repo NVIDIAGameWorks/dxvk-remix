@@ -139,7 +139,10 @@ public:
   const Rc<DxvkBuffer> getBillboardsBuffer() const { return m_billboardsBuffer; }
 
   // Clear all instances currently tracked by manager
-  void clear();
+  void clear(DxvkContext* ctx);
+
+  // Unbinds every context slot that still holds a resource released by clear().
+  void releaseClearedBindings(DxvkContext& ctx);
 
   // Clean up instances which are deemed as no longer required
   void garbageCollection();
@@ -252,6 +255,10 @@ private:
   // dirty on the next incremental rebuild so tryBindOpacityMicromap runs.
   bool m_ommBindPending = false;
 
+  // Resources released by clear() that are kept until releaseClearedBindings() unbinds them from the context.
+  std::vector<Rc<DxvkBuffer>> m_clearedBuffers;
+  std::vector<Rc<DxvkAccelStructure>> m_clearedAccelStructures;
+
   // Number of non-billboard entries in m_mergedInstances per TLAS type.
   // prepareSceneData() truncates to this baseline before appending fresh billboard instances.
   uint32_t m_mergedInstancesBaselineCount[Tlas::Count] = {};
@@ -312,6 +319,8 @@ private:
   void createAndBuildIntersectionBlas(Rc<DxvkContext> ctx, class DxvkBarrierSet& execBarriers);
   
   Rc<DxvkBuffer> getScratchMemory(const size_t requiredScratchAllocSize);
+  // Releases this frame's BLAS, TLAS and opacity micromap build scratch so the rest of the frame can reuse it.
+  void releaseScratchMemory(Rc<DxvkContext> ctx);
   Rc<PooledBlas> createPooledBlas(size_t bufferSize, const char* name) const;
 
   // The recorder currently lives here because it only captures acceleration
