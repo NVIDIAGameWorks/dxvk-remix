@@ -23,6 +23,7 @@
 
 #include <mutex>
 #include <vector>
+#include <tuple>
 #include <unordered_set>
 #include <unordered_map>
 #include "../util/rc/util_rc_ptr.h"
@@ -30,6 +31,7 @@
 #include "rtx_common_object.h"
 #include "rtx_gpu_crash_recorder.h"
 #include "rtx_staging.h"
+#include "rtx_option.h"
 #include "rtx_point_instancer_system.h"
 #include "../util/util_vector.h"
 #include "../util/util_matrix.h"
@@ -122,6 +124,15 @@ public:
   AccelManager& operator=(AccelManager const&) = delete;
 
   explicit AccelManager(DxvkDevice* device);
+
+  // Static BLASes: a large mesh whose vertices do not change gets a BLAS of its own, built once for trace speed and then compacted.
+  // Skinned meshes do not get one, since they need BLAS updates when they animate.
+  struct StaticBlasOptions {
+    RTX_OPTION("rtx.staticBlas", bool, enable, true, "Builds the ray tracing data of large unchanging meshes only once, and stores it compactly. This lowers memory use and avoids stutters when such meshes come into view. Has no effect while rtx.forceMergeAllMeshes is on.");
+    RTX_OPTION("rtx.staticBlas", uint32_t, minPrims, 10000, "The minimum number of triangles a mesh needs to get its own compact ray tracing data.");
+    RTX_OPTION("rtx.staticBlas", uint32_t, minStaticFrames, 60, "The number of frames a mesh must go without changes to its vertices before it gets its own compact ray tracing data. Values below 1 count as 1.");
+    RTX_OPTION("rtx.staticBlas", uint32_t, compactionBudgetMB, 32, "The maximum size in MB of the ray tracing data that one frame compacts, counting its size before compaction. The rest is compacted in later frames. Data larger than this limit is compacted alone in a frame. 0 removes the limit.");
+  };
 
   // Returns a GPU buffer containing the surface data for active instances
   const Rc<DxvkBuffer> getSurfaceBuffer() const { return m_surfaceBuffer; }
@@ -304,6 +315,23 @@ private:
 
   void resetUniqueDynamicBlasGroups();
 
+  // Decides BlasEntry::staticBlas for the geometries of the instances that mergeInstancesIntoBlas routes.
+  // Returns whether any decision changed.
+  bool decideStaticBlasRouting(const std::vector<RtInstance*>& instances, uint32_t currentFrame);
+  // Returns whether the geometry gets a static BLAS in this scene pass.
+  // A decision from an earlier pass is stale, so a pass that skips deciding leaves every geometry without one.
+  bool isStaticBlas(const BlasEntry& blasEntry) const { return blasEntry.staticBlas && blasEntry.staticBlasPass == m_scenePass; }
+  // Counts the scene passes, so that decideStaticBlasRouting can tell a geometry's first instance in a pass.
+  // The GPU crash recorder keys its scene snapshot with it, since a pass can change BLASes without a scene change.
+  uint32_t m_scenePass = 0;
+  // Holds the geometries decideStaticBlasRouting visited in this pass, with their decision from the previous pass.
+  std::vector<std::pair<BlasEntry*, bool>> m_routedBlasEntries;
+  // Holds the frame when the next geometry has gone unchanged long enough for a static BLAS.
+  // Going unchanged does not change the scene, so mergeInstancesIntoBlas forces a scene pass at that frame.
+  uint32_t m_nextStaticBlasFrame = kInvalidFrameIndex;
+  // Holds the static BLAS options of the last scene pass, so that changing one forces a pass.
+  std::tuple<bool, uint32_t, uint32_t> m_staticBlasSettings;
+
   Rc<DxvkBuffer> m_vkInstanceBuffer; // Note: Holds Vulkan AS Instances, not RtInstances
   Rc<DxvkBuffer> m_surfaceBuffer;
   Rc<DxvkBuffer> m_surfaceMappingBuffer;
@@ -322,6 +350,21 @@ private:
   // Releases this frame's BLAS, TLAS and opacity micromap build scratch so the rest of the frame can reuse it.
   void releaseScratchMemory(Rc<DxvkContext> ctx);
   Rc<PooledBlas> createPooledBlas(size_t bufferSize, const char* name) const;
+
+  // Holds one frame's compacted-size queries. The command list tracks it, so the pool lives until the GPU writes it.
+  struct BlasCompactionQueries : public DxvkResource {
+    Rc<vk::DeviceFn> vkd;
+    VkQueryPool pool = VK_NULL_HANDLE;
+    uint32_t frame = 0;
+    std::vector<Rc<PooledBlas>> blases;
+    ~BlasCompactionQueries() { vkd->vkDestroyQueryPool(vkd->device(), pool, nullptr); }
+  };
+  std::vector<Rc<PooledBlas>> m_compactionWrites;              // Holds this frame's builds for compaction until buildTlas queries their sizes.
+  std::vector<Rc<BlasCompactionQueries>> m_compactionQueries;  // Holds earlier frames' queries until their command lists finish.
+  std::vector<std::pair<Rc<DxvkAccelStructure>, uint32_t>> m_retiredBlas;  // Holds the originals of compacted BLASes, with the frame of the copy.
+  void onBlasBuild(PooledBlas& blas, VkBuildAccelerationStructureFlagsKHR flags);
+  void queryCompactedSizes(Rc<DxvkContext> ctx);
+  bool compactBlas(Rc<DxvkContext> ctx, PooledBlas& blas, size_t& copiedBytes);
 
   // The recorder currently lives here because it only captures acceleration
   // structure state. Move it higher if crash recording expands beyond AS data.

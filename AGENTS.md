@@ -69,6 +69,7 @@ Full guide: `documentation/CONTRIBUTING-style-guide.md`
 - **Comments**:
   - Be as concise as you reasonably can. Most comments should fit into a single line.
   - Write proper sentences, even when that costs a few words. Do not join clauses with semicolons, and do not use noun-phrase fragments or shorthand that leaves the reader to guess what is meant, such as "Flags at every pixel." or "omitted, it is looked up".
+  - Keep each sentence simple enough to read in one pass. One simple condition or subordinate clause is fine. When a sentence stacks several conditions, qualifiers or clauses, or its one clause is itself complex, split it into shorter sentences.
   - A comment directly above or next to the function, variable or member it describes may leave that subject implied: "Returns the tile's active count.", not "This function returns the tile's active count."
   - When a comment lists alternate results or cases, give each its own sentence on its own line, like a list: "Returns the slot.", then "Returns the sentinel when the pixel is inactive." on the next line.
   - When a comment describes a group of declarations or statements inside a longer run of code, put an empty line above the comment and below the group, so the comment's scope is visible.
@@ -122,6 +123,7 @@ See [the full rule](documentation/CONTRIBUTING-style-guide.md#changes-to-upstrea
 - Use categorized string names: `RTX_OPTION("rtx.category", type, name, default, "Description.")`.
 - Use `RTX_ENV_VAR` (not `DXVK_ENV_VAR`) for RTX-related environment variables.
 - Enumerate enum values in descriptions: `0: First, 1: Second, ...`.
+- Write descriptions so that modders and game developers can understand them. Start with what the option does and what it changes for the user, such as quality, performance, memory or stutters. Technical details that engine engineers need may follow, but keep them brief. Internal implementation details belong in code comments.
 - Regenerate `RtxOptions.md` by running with `DXVK_DOCUMENTATION_WRITE_RTX_OPTIONS_MD=1`.
 
 ## Shader Code

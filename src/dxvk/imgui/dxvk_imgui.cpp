@@ -59,6 +59,7 @@
 #include "../util/util_math.h"
 #include "../util/util_global_time.h"
 #include "rtx_render/rtx_opacity_micromap_manager.h"
+#include "rtx_render/rtx_accel_manager.h"
 #include "rtx_render/rtx_bridge_message_channel.h"
 #include "dxvk_imgui_about.h"
 #include "dxvk_imgui_first_use_guide.h"
@@ -3543,6 +3544,10 @@ namespace dxvk {
       RemixGui::DragInt("Max Prims in Merged BLAS", &RtxOptions::maxPrimsInMergedBLASObject(), 1.f, 100, 0);
       RemixGui::Checkbox("Force Merge All Meshes", &RtxOptions::forceMergeAllMeshesObject());
       RemixGui::Checkbox("Minimize BLAS Merging", &RtxOptions::minimizeBlasMergingObject());
+      RemixGui::Checkbox("Static BLASes", &AccelManager::StaticBlasOptions::enableObject());
+      RemixGui::DragInt("Min Prims in Static BLAS", &AccelManager::StaticBlasOptions::minPrimsObject(), 100.f, 0, 1000000);
+      RemixGui::DragInt("Min Static Frames for Static BLAS", &AccelManager::StaticBlasOptions::minStaticFramesObject(), 1.f, 1, 1000);
+      RemixGui::DragInt("Static BLAS Compaction Budget (MB)", &AccelManager::StaticBlasOptions::compactionBudgetMBObject(), 1.f, 0, 4096);
       RemixGui::Separator();
       RemixGui::Checkbox("Portals: Virtual Instance Matching", &RtxOptions::useRayPortalVirtualInstanceMatchingObject());
       RemixGui::Checkbox("Portals: Fade In Effect", &RtxOptions::enablePortalFadeInEffectObject());
