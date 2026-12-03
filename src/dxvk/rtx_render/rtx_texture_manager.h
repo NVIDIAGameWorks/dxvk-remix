@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include <memory>
 #include <mutex>
 #include <queue>
 #include <unordered_map>
@@ -32,30 +33,25 @@
 #include "../../util/sync/sync_signal.h"
 #include "rtx_sparse_unique_cache.h"
 #include "rtx_common_object.h"
+#include "rtx_texture_streaming.h"
 
 namespace dxvk {
   class DxvkContext;
   struct ManagedTexture;
   struct AsyncRunner;
   struct AsyncRunner_RTXIO;
-  struct FeedbackAccum;
 
   struct SamplerFeedback {
     dxvk::mutex                     m_idToTexture_mutex{};
     std::vector<Rc<ManagedTexture>> m_idToTexture{};
-    uint16_t*                       m_related{};
-    uint8_t*                        m_noisyMipcount{};
-    FeedbackAccum*                  m_accumulatedMipcount{};
+    std::unique_ptr<uint16_t[]>     m_related;         // by stamp, the related stamps its feedback also reaches
+    std::unique_ptr<uint32_t[]>     m_levelSums;       // by stamp and feedback level, see decodeLevelSums
 
     // Variables needed for optimization
     std::atomic_uint16_t  m_idToTexture_count{ 0 };
-    uint8_t*              m_cachedAssetMipcount{};
-    uint32_t              m_cachedAssetMipcount_length{ 0 };
-    uint32_t*             m_cachedGpubuf{ 0 };
 
-    bool associate(uint16_t stampWithList, uint16_t stampToAdd);
-    uint32_t fetchNoisyMipCounts(const uint32_t* src_gpubuf);
-    void accumulateMipCounts(uint32_t len, uint32_t curframe, bool canReset);
+    bool shareSampledNeed(uint16_t sampledStamp, uint16_t relatedStamp);
+    uint32_t decodeLevelSums(const uint32_t* feedbackBuffer);
   };
 
   class RtxTextureManager : public CommonDeviceObject {
@@ -98,10 +94,11 @@ namespace dxvk {
       * \brief Adds a texture to the resource manager.
       * \param [in] inputTexture The texture to be added.
       * \param [in] associatedFeedbackStamp A sampler feedback stamp from which to inherit a sampled mip count (written on GPU).
-      * \param [in] async If a texture is allowed to be loaded asynchronously.
+      * \param [in] withFeedback False for a pass no shader reports sampler feedback for (sky, particle birth masks):
+      *             until the next streaming update the texture is in the scene and needs all its mips.
       * \param [out] textureIndexOut Index of the added texture in resource table.
       */
-    void addTexture(const TextureRef&  inputTexture, uint16_t associatedFeedbackStamp, bool async, uint32_t& textureIndexOut);
+    void addTexture(const TextureRef&  inputTexture, uint16_t associatedFeedbackStamp, bool withFeedback, uint32_t& textureIndexOut);
 
     /**
       * \brief Submit staging-to-device texture uploads, that are currently ready from async thread.
@@ -110,8 +107,6 @@ namespace dxvk {
 
     /**
       * \brief Clears texture cache when scene is absent.
-      * Textures are only demoted if VRAM usage exceeds budget, preventing
-      * blur pop when returning from full-screen menus.
       */
     void clear();
 
@@ -122,24 +117,13 @@ namespace dxvk {
     }
 
     void prepareSamplerFeedback(DxvkContext* ctx);
-    // Retain non-rendering consumers through garbage collection and seed LOD-zero feedback after the frame reset.
-    void requestFullDetailFeedback(uint32_t textureIndex, uint16_t stamp);
-    void releaseFullDetailFeedback();
     void copySamplerFeedbackToHost(DxvkContext* ctx);
 
     /**
-      * \brief Performs garbage collection on the resource manager.
+      * \brief Runs the texture streaming policy on a frame's sampler feedback and applies its mip requests.
+      * \param [in] feedbackBuffer The previous frame's sampler feedback, or null without one.
       */
-    void garbageCollection(const uint32_t* gpuAccessedMips);
-    
-    /**
-      * \brief Manages texture VRAM budget by demoting textures when over budget.
-      *
-      * Demotes textures with m_refCount > 0 (active in the scene).
-      * Newly loaded textures (m_refCount == 0) are preserved since they
-      * haven't been bound to any instance yet and are needed for the incoming scene.
-      */
-    void manageBudgetWithPriority();
+    void updateStreaming(const uint32_t* feedbackBuffer);
 
     /**
       * \brief Returns a unique hash key for the resource manager.
@@ -195,8 +179,9 @@ namespace dxvk {
     dxvk::mutex m_assetHashToTextures_mutex;
 
     SamplerFeedback m_sf = {};
-    std::unordered_map<uint32_t, uint16_t> m_fullDetailFeedbackTextures;
-    bool m_wasTextureBudgetPressure = false;
+    uint32_t m_feedbackReadFrame = 0; // the frame after the last sampler feedback copy to the host: it reads the copy
+    TextureStreaming m_streaming;
+    bool m_streamingWithFeedback = true; // the sampler feedback option the policy's records were made with
 
     RTX_OPTION("rtx.texturemanager", bool, showProgress, false, "Show texture loading progress in the HUD.");
 

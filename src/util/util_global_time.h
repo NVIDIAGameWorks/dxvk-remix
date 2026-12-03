@@ -53,6 +53,9 @@ namespace dxvk {
     // whole milliseconds since startup
     uint64_t absoluteTimeMs() const;
 
+    // seconds since startup, to the micro-second
+    double absoluteTimeSeconds() const;
+
     // Seconds of animation time for shaders, wrapped at 2^24 ms.
     // The wrap keeps the value within float precision, and keeps it within 32 bits after the GPU multiplies it by an 8-bit frame rate.
     float animationTimeSeconds() const;

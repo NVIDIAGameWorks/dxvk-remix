@@ -443,8 +443,8 @@ void storeColorOverlayedWithTextureResolutionCheckersInDebugView(vec3 colorValue
 
 uint8_t calcMipLevelAccessedForSamplerFeedback(SurfaceInteraction surfaceInteraction)
 {
-  // assume fixed 4k size to report stable accessed mip for differently sized textures
-  const uint2 fullBoxSize = uint2(4096, 4096);
+  // assume a fixed reference size to report stable accessed mip for differently sized textures
+  const uint2 fullBoxSize = uint2(1u << SAMPLER_FEEDBACK_REFERENCE_SIZE_LOG2);
 
   vec2 ddx_tex = surfaceInteraction.textureGradientX * cb.upscaleFactor;
   vec2 ddy_tex = surfaceInteraction.textureGradientY * cb.upscaleFactor;
@@ -459,10 +459,12 @@ void storeSamplerFeedback(uint32_t samplerFeedbackStamp, SurfaceInteraction surf
 {
   if (samplerFeedbackStamp != SAMPLER_FEEDBACK_INVALID)
   {
-    uint32_t oldvalue;
-    InterlockedMin(
-      SamplerFeedbackBuffer[samplerFeedbackStamp],
-      uint32_t(calcMipLevelAccessedForSamplerFeedback(surfaceInteraction)),
+    // Counts the sample at its level. Levels past the last need only the smallest mip, so they count there.
+    uint32_t level = min(uint32_t(calcMipLevelAccessedForSamplerFeedback(surfaceInteraction)), uint32_t(SAMPLER_FEEDBACK_LEVEL_COUNT - 1));
+    uint32_t oldvalue = 0;
+    InterlockedAdd(
+      SamplerFeedbackBuffer[samplerFeedbackStamp * uint32_t(SAMPLER_FEEDBACK_LEVEL_COUNT) + level],
+      1u,
       oldvalue);
   }
 }

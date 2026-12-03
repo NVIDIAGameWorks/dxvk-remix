@@ -429,7 +429,6 @@ namespace dxvk {
       assert(false && "SceneManager::clear: thin-opaque count non-zero after instance destruction");
       m_thinOpaqueCount = 0;
     }
-    textureManager.releaseFullDetailFeedback();
     textureManager.assertAllRefCountsZero();
 
     // Now safe to clear material caches; all ref counts have been released.
@@ -1607,6 +1606,15 @@ namespace dxvk {
         surfaceMatIdx < m_surfaceMaterialCache.getTotalCount()) {
       const RtSurfaceMaterial& surfaceMaterial = m_surfaceMaterialCache.getObjectTable()[surfaceMatIdx];
       if (surfaceMaterial.getType() == RtSurfaceMaterialType::RayPortal) {
+        // The masks decide where the portal is and have no sampler feedback: track them every frame it is drawn
+        const RtRayPortalSurfaceMaterial& portal = surfaceMaterial.getRayPortalSurfaceMaterial();
+        const std::vector<TextureRef>& textures = m_device->getCommon()->getTextureManager().getTextureTable();
+        for (uint32_t maskIndex : { portal.getMaskTextureIndex(), portal.getMaskTextureIndex2() }) {
+          if (maskIndex < textures.size()) {
+            const TextureRef mask = textures[maskIndex];
+            trackTexture(mask, maskIndex, true, false);
+          }
+        }
         m_rayPortalManager.processRayPortalData(instance, surfaceMaterial);
       }
     }
@@ -1894,7 +1902,7 @@ namespace dxvk {
   void SceneManager::trackTexture(const TextureRef& inputTexture,
                                   uint32_t& textureIndex,
                                   bool hasTexcoords,
-                                  bool async,
+                                  bool withFeedback,
                                   uint16_t* inout_samplerFeedbackStamp) {
     if (!hasTexcoords) {
       ONCE(Logger::info(str::format("[RTX-Compatibility-Info] Trying to bind a texture to a mesh without UVs.  Was this intended?")));
@@ -1907,7 +1915,7 @@ namespace dxvk {
 
     const uint16_t stamp = inout_samplerFeedbackStamp != nullptr ? *inout_samplerFeedbackStamp : SAMPLER_FEEDBACK_INVALID;
     auto& textureManager = m_device->getCommon()->getTextureManager();
-    textureManager.addTexture(inputTexture, stamp, async, textureIndex);
+    textureManager.addTexture(inputTexture, stamp, withFeedback, textureIndex);
   }
 
   RtInstance* SceneManager::processDrawCallState(const Rc<DxvkContext>& ctx, const DrawCallState& drawCallState, const MaterialData& renderMaterialData, ReplacementInstance& replacementInstance, RtInstance* existingInstance, const RtxParticleSystemDesc* pParticleSystemDesc) {

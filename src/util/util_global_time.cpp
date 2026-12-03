@@ -98,6 +98,11 @@ namespace dxvk {
     return m_currentUs / 1000;
   }
 
+  // seconds since startup, to the micro-second
+  double GlobalTime::absoluteTimeSeconds() const {
+    return m_currentUs / 1e6;
+  }
+
   float GlobalTime::animationTimeSeconds() const {
     return (static_cast<uint32_t>(absoluteTimeMs()) & ((1U << 24U) - 1U)) / 1000.f;
   }

@@ -143,7 +143,7 @@ namespace dxvk {
     // Ensures a texture stays in VidMem
     auto trackAndFinalizeTexture = [&](TextureRef& texture) {
       uint32_t unusedTextureIndex;
-      sceneManager.trackTexture(texture, unusedTextureIndex, hasTexcoords);
+      sceneManager.trackTexture(texture, unusedTextureIndex, hasTexcoords, false);
     };
 
     // Track the source albedo opacity texture to keep it in VidMem as it's needed for baking

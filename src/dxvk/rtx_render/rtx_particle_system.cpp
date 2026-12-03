@@ -618,6 +618,19 @@ namespace dxvk {
       return;
     }
 
+    const bool spawnMaskSupported = desc.spawnMaskSource != uint(ParticleSpawnMaskSource::Off) &&
+                                    renderMaterialData.getType() == MaterialDataType::Opaque &&
+                                    !drawCallState.isUsingRaytracedRenderTarget;
+    uint32_t spawnMaskTextureIndex = BINDING_INDEX_INVALID;
+    if (spawnMaskSupported) {
+      // Resolve the birth source independently of white-material rendering overrides.
+      // It has no sampler feedback: track it every frame the emitter is drawn, not only when it spawns, so streaming sees it
+      const TextureRef& spawnMask = renderMaterialData.getOpaqueMaterialData().getAlbedoOpacityTexture();
+      if (spawnMask.isValid()) {
+        m_device->getCommon()->getSceneManager().trackTexture(spawnMask, spawnMaskTextureIndex, true, false);
+      }
+    }
+
     uint32_t numParticles = 0;
 
     const bool isNumParticlesConstant = particleSystem->context.desc.spawnRatePerSecond >= particleSystem->context.desc.maxNumParticles;
@@ -642,22 +655,12 @@ namespace dxvk {
     spawnCtx.instanceIdentity = instance.getCacheIdentity();
     spawnCtx.particleSystemHash = particleSystem->getLookupHash();
     spawnCtx.emitterObjectPickingValue = drawCallState.getParticleObjectPickingValue();
-    if (desc.spawnMaskSource != uint(ParticleSpawnMaskSource::Off) && renderMaterialData.getType() == MaterialDataType::Opaque && !drawCallState.isUsingRaytracedRenderTarget) {
+    if (spawnMaskSupported) {
       const auto& source = renderMaterialData.getOpaqueMaterialData();
       spawnCtx.spawnMaskSupported = true;
       spawnCtx.spawnMaskHasTexture = source.getAlbedoOpacityTexture().isValid();
       spawnCtx.spawnMaskConstant = vec4(vec3(source.getAlbedoConstant()), source.getOpacityConstant());
-      if (spawnCtx.spawnMaskHasTexture) {
-        const auto& texture = source.getAlbedoOpacityTexture();
-        auto& textureManager = m_device->getCommon()->getTextureManager();
-        uint16_t feedbackStamp = SAMPLER_FEEDBACK_INVALID;
-        if (texture.getManagedTexture() != nullptr) {
-          feedbackStamp = texture.getManagedTexture()->m_samplerFeedbackStamp;
-        }
-        // Resolve the birth source independently of white-material rendering overrides.
-        textureManager.addTexture(texture, feedbackStamp, true, spawnCtx.spawnMaskTextureIndex);
-        textureManager.requestFullDetailFeedback(spawnCtx.spawnMaskTextureIndex, feedbackStamp);
-      }
+      spawnCtx.spawnMaskTextureIndex = spawnMaskTextureIndex;
     }
 
     // Update material specific counters

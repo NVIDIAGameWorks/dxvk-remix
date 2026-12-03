@@ -261,7 +261,7 @@ public:
   void trackTexture(const TextureRef& inputTexture,
                     uint32_t& textureIndex,
                     bool hasTexcoords,
-                    bool async = true,
+                    bool withFeedback = true,
                     uint16_t* inout_samplerFeedbackStamp = nullptr);
   [[nodiscard]] SamplerIndex trackSampler(Rc<DxvkSampler> sampler);
 

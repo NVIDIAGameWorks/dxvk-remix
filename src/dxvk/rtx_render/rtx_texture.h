@@ -81,6 +81,7 @@ namespace dxvk {
     uint16_t            m_samplerFeedbackStamp = 0; // unique linear index of this asset; required to keep
                                                     // the data structure access simple (i.e. with a linear index, it's just an offset in array)
     int32_t             m_refCount = 0;  // number of live RtInstances whose bound surface material references this texture; negative values indicate a retain/release bug
+    uint32_t            m_lastUsedWithoutFeedbackFrame = kInvalidFrameIndex; // the frame id of the last use by a pass without sampler feedback
 
   public:
     void setAssetData(const Rc<AssetData>& assetData);
@@ -159,23 +160,6 @@ namespace dxvk {
     // Checks to see if theres a valid texture by checking the key
     bool isValid() const {
       return (m_uniqueKey != kInvalidTextureKey);
-    }
-
-    void tryRequestMips(uint32_t requiredMips) {
-      if (m_managedTexture.ptr()) {
-        assert(!m_imageView.ptr());
-        m_managedTexture->requestMips(requiredMips);
-      }
-    }
-
-    void demote() {
-      assert((m_imageView.ptr() && !m_managedTexture.ptr()) || (!m_imageView.ptr() && m_managedTexture.ptr()));
-
-      if (m_imageView.ptr()) {
-        m_imageView = nullptr;
-      } else if (m_managedTexture.ptr()) {
-        m_managedTexture->requestMips(0);
-      }
     }
 
   private:
