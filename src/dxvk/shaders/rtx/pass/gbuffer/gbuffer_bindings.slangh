@@ -27,6 +27,13 @@
 
 #include "rtxdi/RtxdiParameters.h"
 
+layout(r32ui, binding = GBUFFER_BINDING_PRIMARY_SKY_ATTENUATION_OUTPUT)
+RWTexture2D<uint> PrimarySkyAttenuation;
+
+// Foreground radiance in front of the first surface, for the smooth view-distance fade.
+layout(r32ui, binding = GBUFFER_BINDING_VIEW_DISTANCE_FOREGROUND_OUTPUT)
+RWTexture2D<uint> ViewDistanceForeground;
+
 // Inputs
 
 layout(binding = GBUFFER_BINDING_LINEAR_WRAP_SAMPLER)

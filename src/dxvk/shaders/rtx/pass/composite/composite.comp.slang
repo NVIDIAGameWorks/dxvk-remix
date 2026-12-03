@@ -791,20 +791,30 @@ vec4 compositeResult(
   radianceOutput += sharedRadiance;
 
   // Add sky radiance
-  applySkyContribution(pixelCoordinate, primaryRayDirections, primaryMiss, radianceScale, volumeAttenuation, radianceOutput);
+  // Foreground particles transmit only part of the sky behind them.
+  const vec3 skyAttenuation = primaryMiss ? volumeAttenuation * unpackAttenuation(PrimarySkyAttenuation[pixelCoordinate]) : volumeAttenuation;
+  applySkyContribution(pixelCoordinate, primaryRayDirections, primaryMiss, radianceScale, skyAttenuation, radianceOutput);
 
   // Blend distant primary surfaces into the sky, keeping the volumetric inscattering in front of them
   // WARN: 'rtx.sparseRendering.enableSparsePrimaryRayMissComposition' ON makes the fade end shimmer against the sky
   if (cb.viewDistanceArgs.distanceMode == viewDistanceModeCoherentNoiseSmoothPrimary && !primaryMiss)
   {
     const vec3 worldPosition = cameraGetWorldPosition(cb.camera) + primaryRayDirections.worldDirection * viewDistance;
-    vec3 skyRadiance = volumetricPreintegratedRadiance * volumetricRadianceScale;
-    // The sky is attenuated as infinitely distant, as at primary misses.
-    const VolumeDefinitionCamera volumeCamera = cb.volumeArgs.cameras[froxelVolumeMain];
-    const vec3 skyVolumeAttenuation = volumeAttenuation * calcVolumetricAttenuation(
-      cb.volumeArgs, volumeCamera, true, 0.0f, worldToTranslatedWorld(volumeCamera, worldPosition), primaryRayDirections.worldDirection);
-    applySkyContribution(pixelCoordinate, primaryRayDirections, true, radianceScale, skyVolumeAttenuation, skyRadiance);
-    radianceOutput = lerp(radianceOutput, skyRadiance, calcViewDistanceFade(cb.viewDistanceArgs, cb.isZUp, cb.camera, worldPosition));
+    const float fade = calcViewDistanceFade(cb.viewDistanceArgs, cb.isZUp, cb.camera, worldPosition);
+    if (fade > 0.0f)
+    {
+      // Only the distant surface fades. Particles in front of it keep their emission and transmission.
+      // PrimarySkyAttenuation holds the sky's transmission through the layers in front of the first surface, saved before PSR.
+      const vec3 foregroundRadiance = unpackSharedExponent(ViewDistanceForeground[pixelCoordinate]);
+      const vec3 foregroundTransmission = unpackAttenuation(PrimarySkyAttenuation[pixelCoordinate]);
+      vec3 skyRadiance = foregroundRadiance + volumetricPreintegratedRadiance * volumetricRadianceScale;
+      // The sky is attenuated as infinitely distant, as at primary misses.
+      const VolumeDefinitionCamera volumeCamera = cb.volumeArgs.cameras[froxelVolumeMain];
+      const vec3 skyVolumeAttenuation = volumeAttenuation * calcVolumetricAttenuation(
+        cb.volumeArgs, volumeCamera, true, 0.0f, worldToTranslatedWorld(volumeCamera, worldPosition), primaryRayDirections.worldDirection);
+      applySkyContribution(pixelCoordinate, primaryRayDirections, true, radianceScale, skyVolumeAttenuation * foregroundTransmission, skyRadiance);
+      radianceOutput = lerp(radianceOutput, skyRadiance, fade);
+    }
   }
 
   // Apply fog

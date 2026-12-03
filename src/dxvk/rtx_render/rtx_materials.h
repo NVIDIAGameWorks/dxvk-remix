@@ -63,6 +63,18 @@ static bool isBlendTypeEmissive(const BlendType type) {
   }
 }
 
+// Returns whether a blend type adds its source to an unattenuated destination.
+static bool isBlendTypeAdditive(const BlendType type) {
+  switch (type) {
+  default:
+    return false;
+  case BlendType::kAlphaEmissive:
+  case BlendType::kColorEmissive:
+  case BlendType::kEmissive:
+    return true;
+  }
+}
+
 static BlendType tryConvertToEmissive(const BlendType type) {
   switch (type) {
   case BlendType::kAlpha:
@@ -366,7 +378,8 @@ struct RtSurface {
     textureFlags |= ((static_cast<uint32_t>(texgenMode) & 0x3) << 17);
     textureFlags |= (static_cast<uint32_t>(alphaBlendDissolve) & alphaBlendDissolveMask) << alphaBlendDissolveShift;
     textureFlags |= isViewModel ? (1 << 22) : 0;
-    // textureFlags bits 23-30 unused
+    textureFlags |= alphaState.additiveBlend ? (1 << 23) : 0;
+    // textureFlags bits 24-30 unused
 
     writeGPUHelper(data, offset, textureFlags);
 
@@ -562,13 +575,15 @@ struct RtSurface {
     bool emissiveBlend = false;
     bool isParticle = false;
     bool isDecal = false;
+    // Premultiplied alpha translates to an emissive blend type too, but attenuates its destination.
+    bool additiveBlend = false;
   } alphaState;
 
   // Original draw call state
   DxvkBlendMode blendModeState;
 
   // Static validation to detect any changes that require an alignment re-check
-  static_assert(sizeof(AlphaState) == 9);
+  static_assert(sizeof(AlphaState) == 10);
 
   Matrix4 objectToWorld;
   Matrix4 prevObjectToWorld;

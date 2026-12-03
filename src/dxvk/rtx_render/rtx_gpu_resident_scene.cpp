@@ -297,6 +297,7 @@ namespace dxvk {
 
       const auto& opaque = material.getOpaqueMaterialData();
       bool blending = false;
+      bool attenuatesDestination = false;
       if (surface.categories.test(InstanceCategories::AlphaBlendToCutout)) {
         state.alphaTestType = AlphaTestType::kGreater;
         state.alphaTestReferenceValue =
@@ -311,6 +312,7 @@ namespace dxvk {
             state.blendType = blend->type;
             state.invertedBlend = blend->inverted;
             blending = true;
+            attenuatesDestination = VkBlendFactor(surface.blend.dstColorBlendFactor) != VK_BLEND_FACTOR_ONE;
           }
         }
       } else {
@@ -325,6 +327,7 @@ namespace dxvk {
       state.isFullyOpaque = !blending
         && state.alphaTestType == AlphaTestType::kAlways;
       state.emissiveBlend = blending && isBlendTypeEmissive(state.blendType);
+      state.additiveBlend = blending && isBlendTypeAdditive(state.blendType) && !attenuatesDestination;
       state.isParticle = blending
         && surface.categories.test(InstanceCategories::Particle);
       state.isDecal = blending

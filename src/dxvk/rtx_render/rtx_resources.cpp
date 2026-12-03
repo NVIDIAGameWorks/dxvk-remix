@@ -563,31 +563,32 @@ namespace dxvk {
     m_coverageAovRequested = coverage;
   }
 
-  void Resources::updateOptionalAovResources(Rc<DxvkContext>& ctx) {
-    struct OptionalAov {
+  void Resources::updateOptionalResources(Rc<DxvkContext>& ctx) {
+    struct OptionalResource {
       Resource& resource;
       const char* name;
       VkFormat format;
       bool enabled;
     };
-    OptionalAov aovs[] = {
+    OptionalResource resources[] = {
       { m_raytracingOutput.m_primaryWorldPositionRaw, "primary world position raw", VK_FORMAT_R32G32B32A32_SFLOAT, rawAovEnabled(kRawAovWorldPosition) },
       { m_raytracingOutput.m_primaryTexcoordsRaw, "primary texcoords raw", VK_FORMAT_R32G32B32A32_SFLOAT, rawAovEnabled(kRawAovTexcoords) },
       { m_raytracingOutput.m_primaryNormalF32, "primary normal F32", VK_FORMAT_R32G32B32A32_SFLOAT, rawAovEnabled(kRawAovNormal) },
       { m_raytracingOutput.m_primaryCoverage, "primary coverage", VK_FORMAT_R32_SFLOAT, coverageAovEnabled() },
+      { m_raytracingOutput.m_viewDistanceForeground, "view distance foreground", VK_FORMAT_R32_UINT, ViewDistanceOptions::distanceMode() == ViewDistanceMode::CoherentNoiseSmoothPrimary },
     };
-    const auto needsUpdate = [&](const OptionalAov& aov) {
-      return aov.enabled ? !aov.resource.isValid() || aov.resource.image->info().extent != m_downscaledExtent
-                         : aov.resource.isValid();
+    const auto needsUpdate = [&](const OptionalResource& entry) {
+      return entry.enabled ? !entry.resource.isValid() || entry.resource.image->info().extent != m_downscaledExtent
+                           : entry.resource.isValid();
     };
-    if (std::none_of(std::begin(aovs), std::end(aovs), needsUpdate)) {
+    if (std::none_of(std::begin(resources), std::end(resources), needsUpdate)) {
       return;
     }
 
     ctx->getDevice()->waitForIdle();
-    for (auto& aov : aovs) {
-      if (needsUpdate(aov)) {
-        aov.resource = aov.enabled ? createImageResource(ctx, aov.name, m_downscaledExtent, aov.format) : Resource{};
+    for (auto& entry : resources) {
+      if (needsUpdate(entry)) {
+        entry.resource = entry.enabled ? createImageResource(ctx, entry.name, m_downscaledExtent, entry.format) : Resource{};
       }
     }
   }
@@ -600,7 +601,7 @@ namespace dxvk {
     const VkExtent3D& targetExtent,
     bool resetHistory,
     bool isCameraCut) {
-    updateOptionalAovResources(ctx);
+    updateOptionalResources(ctx);
 
     FrameBeginContext frameBeginCtx;
     frameBeginCtx.downscaledExtent = downscaledExtent;
@@ -1334,6 +1335,7 @@ namespace dxvk {
     // Addressed by pixel in every mode, so emissives refresh at every pixel each frame.
     m_raytracingOutput.m_sharedRadianceRG = createImageResource(ctx, "shared radiance RG", m_downscaledExtent, VK_FORMAT_R16G16_SFLOAT);
     m_raytracingOutput.m_sharedRadianceB = createImageResource(ctx, "shared radiance B", m_downscaledExtent, VK_FORMAT_R16_SFLOAT);
+    m_raytracingOutput.m_primarySkyAttenuation = createImageResource(ctx, "primary sky attenuation", m_downscaledExtent, VK_FORMAT_R32_UINT);
     m_raytracingOutput.m_sharedMaterialData0 = createImageResource(ctx, "shared material data 0", compactedExtent, VK_FORMAT_R32_UINT);
     m_raytracingOutput.m_sharedMaterialData1 = createImageResource(ctx, "shared material data 1", compactedExtent, VK_FORMAT_R32_UINT);
     // Note: This value is isolated rather than being packed with other data (such as the alpha channel combined with the Shared Radiance RGB) so that

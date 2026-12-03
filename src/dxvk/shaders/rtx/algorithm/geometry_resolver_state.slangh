@@ -49,10 +49,12 @@ struct GeometryResolverState : IBasePayloadState
   
   f16vec3 _direction;
   f16vec3 attenuation;
-  uint8_t _rayMask;
+  // Transmission of the sky behind the resolved segments, which additive layers do not attenuate.
+  f16vec3 skyAttenuation;
   u16vec2 _compactedCoordinate;
-  float _waterSurfaceDistance;
+  uint8_t _rayMask;
   uint8_t _waterFlags;
+  float _waterSurfaceDistance;
   uint8_t _resolveFlags;
 
   // Property to get pixel coordinate

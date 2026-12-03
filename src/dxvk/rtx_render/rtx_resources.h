@@ -289,6 +289,8 @@ namespace dxvk
 
       Resource m_sharedRadianceRG;
       Resource m_sharedRadianceB;
+      Resource m_viewDistanceForeground;
+      Resource m_primarySkyAttenuation;
       AliasedResource m_sharedIntegrationSurfacePdf;
       Resource m_sharedMaterialData0;
       Resource m_sharedMaterialData1;
@@ -604,7 +606,7 @@ namespace dxvk
     Resources(Resources const&) = delete;
     Resources& operator=(Resources const&) = delete;
 
-    void updateOptionalAovResources(Rc<DxvkContext>& ctx);
+    void updateOptionalResources(Rc<DxvkContext>& ctx);
 
     uint32_t m_rawAovRequests = 0;
     bool m_coverageAovRequested = false;
