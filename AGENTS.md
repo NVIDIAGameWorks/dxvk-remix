@@ -33,6 +33,12 @@ Some additional image/capture test instructions are in `tests/rtx/dxvk_rt_testin
 
 For exact current build/test command lines and build-dir names, prefer `tools/ci/gitlab/*.yml`; for example, unit-test CI currently uses `_CompUnitTest_x64`.
 
+## Approach
+
+- Solve a problem the way the codebase already solves similar ones, as closely as is reasonable. Depart from that only for a strong reason, and state it.
+- Derive new values from the existing constants they depend on, so they follow changes.
+- Do not replace a simple convention with a search, tuned value or bespoke scheme unless its benefit has been shown to matter.
+
 ## C++ Coding Standards
 
 Full guide: `documentation/CONTRIBUTING-style-guide.md`
@@ -173,6 +179,7 @@ When modifying shared headers, ensure both C++ and Slang code paths remain consi
 
 - Squash into a single commit before submitting.
 - Limit changes to those required for the PR goal — no drive-by style fixes.
+- Do not add AI-tool attribution to commit messages, MR descriptions or code comments, including `Co-Authored-By` trailers naming AI tools.
 - Credit contributors in `src/dxvk/imgui/dxvk_imgui_about.cpp` under the appropriate category (A-Z by last name). NVIDIA employees belong in their respective category, such as "Engineering", "Art", or "Production", not "Github Contributors". Check existing credits before adding a name to avoid duplicates.
 
 

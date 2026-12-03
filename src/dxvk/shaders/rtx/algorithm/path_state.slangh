@@ -29,18 +29,8 @@
 // NV-DXVK end
 #include "rtx/algorithm/resolve_expanded.slangh"
 #include "rtx/external/NRC.slangh"
+#include "rtx/algorithm/rng_offsets.slangh"
 
-// RNG state is not carried via PathState from RayGen to Hit shader, 
-// but instead it is reconstructed using following explicit constants.
-// Hit shaders reuse the RNG state within its scope
-// Direction sample takes 3 samples - 1 for a lobe selection and 2 for a 2D uv sample
-static const uint kRNGOffsetSampleFirstBounceDirection = 0;
-// Russian roulette on first bounce takes the sampleOffset 4 (carried over as live RNG state)
-// RNG state is not carried between Raygen and closest hit shaders (CHS), so RNG state is recreated
-// at CHS start with a following explicit offset
-static const uint kRNGOffsetSampleClosestHitShader = 4;
-// Approximate number of rng samples per bounce
-static const uint kApproxRNGSamplesPerBounce = 16;
 // The maximum value to use in throughput-related division operations to prevent an overflow to infinity.
 // This effectively will clamp any throughput values higher than this value to this value during any division
 // operations as well. Set similarly to the materialMaximum value just below the limit of 16 bit floats.

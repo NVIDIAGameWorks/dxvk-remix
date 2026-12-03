@@ -275,7 +275,6 @@ namespace dxvk
       Resource m_sharedFlags;
       // Holds every pixel's geometry flags when the GBuffer is compacted, because m_sharedFlags only has slots for active pixels.
       // The PSR and decal passes run at every pixel, and the RTXDI gradients pass reads flags at any pixel.
-      // The DLSS-RR hit distance reuses this texture's memory later in the frame.
       AliasedResource m_sharedFlagsDense;
 
       // These textures hold reflection PSR data slots 1 and 2 for every pixel when the GBuffer is compacted,
