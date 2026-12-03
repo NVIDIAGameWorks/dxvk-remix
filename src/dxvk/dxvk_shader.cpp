@@ -401,12 +401,12 @@ namespace dxvk {
   }
 
 
-  void DxvkShader::generateShaderKey()
+  // NV-DXVK start: Hash the uncompressed SPIR-V, since the compressed payload does not keep word boundaries
+  void DxvkShader::generateShaderKey(const SpirvCodeBuffer& code)
   {
-    const std::vector<uint64_t>& code = m_code.getCode();
-    size_t sizeInBytes = 8 * code.size();
-    Sha1Hash hash = Sha1Hash::compute(code.data(), sizeInBytes);
+    Sha1Hash hash = Sha1Hash::compute(code.data(), code.size());
     setShaderKey(DxvkShaderKey{ m_stage , hash });
   }
+  // NV-DXVK end
   
 }

@@ -294,11 +294,14 @@ namespace dxvk {
       return shader != nullptr ? shader->getHash() : 0;
     }
 
+    // NV-DXVK start: Hash the uncompressed SPIR-V, since the compressed payload does not keep word boundaries
     /**
-     * \brief Generates a shader key
+     * \brief Generates a shader key from the SPIR-V the shader was created from
      *
+     * \param [in] code Uncompressed SPIR-V code
      */
-    void generateShaderKey();
+    void generateShaderKey(const SpirvCodeBuffer& code);
+    // NV-DXVK end
 
   private:
     

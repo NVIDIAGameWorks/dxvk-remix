@@ -570,6 +570,9 @@ namespace dxvk {
 
     bool allShaderRecreationSuccessful = true;
 
+    // Other threads look up and add shaders during the reload.
+    std::lock_guard lock(m_shaderMapLock);
+
     for (auto& [name, info] : m_shaderMap) {
       const auto shaderSPIRVBinaryPath = (std::filesystem::path{ spirvBinaryOutputPath } / (std::string { info.m_name } + ".spv")).u8string();
 
@@ -581,7 +584,7 @@ namespace dxvk {
 
         if (code.size()) {
           info.m_staticCode = code; // Update the code
-          info.m_shader.emplace_back(createShader(info));
+          info.m_shader.push_back(findOrRegisterShader(createShader(info), info));
 
           recreationSuccessful = true;
         }
