@@ -1,0 +1,128 @@
+/*
+* Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+*
+* Permission is hereby granted, free of charge, to any person obtaining a
+* copy of this software and associated documentation files (the "Software"),
+* to deal in the Software without restriction, including without limitation
+* the rights to use, copy, modify, merge, publish, distribute, sublicense,
+* and/or sell copies of the Software, and to permit persons to whom the
+* Software is furnished to do so, subject to the following conditions:
+*
+* The above copyright notice and this permission notice shall be included in
+* all copies or substantial portions of the Software.
+*
+* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+* IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+* FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+* THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+* LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+* FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+* DEALINGS IN THE SOFTWARE.
+*/
+#pragma once
+
+#include "sharc_cell_filter_math.slangh"
+
+namespace Sharc
+{
+uint calculatePrimaryQueryLevel(float3 position, HashGridParameters grid, float width, float random)
+{
+  // Match the position bias applied by the SDK before calculating the training key's LOD.
+  const float3 biasedPosition = position + float3(HASH_GRID_POSITION_BIAS);
+  if (width <= 0.0f)
+  {
+    return HashGridGetLevel(biasedPosition, grid);
+  }
+
+  const float3 cameraOffset = grid.cameraPosition - biasedPosition;
+  const float distanceSquared = max(dot(cameraOffset, cameraOffset), 1e-10f);
+  const float level = 0.5f * HashGridLogBase(distanceSquared, grid.logarithmBase) + grid.levelBias;
+  // Dither symmetrically around the original integer transition, without a coarser-level bias.
+  return uint(clamp(level + saturate(width) * (random - 0.5f), 1.0f, float(HASH_GRID_LEVEL_BIT_MASK)));
+}
+
+float3 jitterPrimaryQueryPosition(float3 position, float3 normal, float voxelSize, float radius, float2 random)
+{
+  if (radius <= 0.0f)
+  {
+    return position;
+  }
+
+  const float3 unitNormal = normalize(normal);
+  const float3 axis = abs(unitNormal.z) < 0.999f ? float3(0.0f, 0.0f, 1.0f) : float3(1.0f, 0.0f, 0.0f);
+  const float3 tangent = normalize(cross(axis, unitNormal));
+  const float3 bitangent = cross(unitNormal, tangent);
+  const float angle = 6.28318530718f * random.y;
+  const float distance = voxelSize * saturate(radius) * sqrt(random.x);
+  // Stay on the surface plane instead of moving the lookup through the leaf.
+  return position + distance * (cos(angle) * tangent + sin(angle) * bitangent);
+}
+
+HashGridKey primaryQueryHash(float3 position, float3 normal, HashGridParameters grid, uint level)
+{
+  const float voxelSize = HashGridGetVoxelSize(level, grid);
+  const int3 cell = int3(floor((position + float3(HASH_GRID_POSITION_BIAS)) * rcp(voxelSize)));
+  return HashGridComputeSpatialHashFromGridPosition(uint4(int4(cell, int(level))), normal);
+}
+
+bool queryPrimaryRadianceFromHash(SharcParameters params, SharcHitData hitData,
+  HashGridKey key, out float3 radiance)
+{
+  if (!SharcGetCachedRadianceFromHash(params, hitData, key, radiance, false))
+  {
+    return false;
+  }
+#if SHARC_QUERY && defined(INTEGRATE_INDIRECT)
+  if (cb.sharcArgs.cellFilterMode != 0)
+  {
+    HashGridIndex index;
+    uint bucketOffset;
+    if (HashGridFind(params.hashGridData, key, HashGridGetBaseSlot(key, params.hashGridData.capacity),
+        HASH_GRID_HASH_MAP_BUCKET_SIZE, index, bucketOffset))
+    {
+      const uint2 packedKey = uint2(uint(key), uint(key >> 32));
+      const uint4 guidance = SharcCellGuidance[index];
+      const uint4 filtered = SharcCellFiltered[index];
+      if (cellGuidanceValid(guidance, packedKey) && filteredCellValid(filtered, packedKey) &&
+          dot(unpackCellNormal(guidance.z), normalize(hitData.normalWorld)) >= cb.sharcArgs.cellFilterNormalCosine)
+      {
+        radiance = unpackFilteredCell(filtered) + hitData.emissive;
+      }
+    }
+  }
+#endif
+  return true;
+}
+
+bool queryPrimaryRadiance(
+  SharcParameters params, SharcHitData hitData, float spatialRadius, float lodWidth,
+  float3 random, out float3 radiance)
+{
+  const HashGridParameters grid = params.hashGridParameters;
+  const HashGridKey baseKey = HashGridComputeSpatialHash(hitData.positionWorld, hitData.normalWorld, grid);
+  const uint level = calculatePrimaryQueryLevel(hitData.positionWorld, grid, lodWidth, random.z);
+  const float3 position = jitterPrimaryQueryPosition(hitData.positionWorld, hitData.normalWorld,
+    HashGridGetVoxelSize(level, grid), spatialRadius, random.xy);
+  const HashGridKey queryKey = primaryQueryHash(position, hitData.normalWorld, grid, level);
+  if (queryPrimaryRadianceFromHash(params, hitData, queryKey, radiance))
+  {
+    return true;
+  }
+
+  // The sparse grid need not contain a jittered neighbor or the adjacent LOD yet.
+  const HashGridKey levelKey = primaryQueryHash(hitData.positionWorld, hitData.normalWorld, grid, level);
+  if (levelKey != queryKey && queryPrimaryRadianceFromHash(params, hitData, levelKey, radiance))
+  {
+    return true;
+  }
+  if (baseKey != queryKey && baseKey != levelKey &&
+      queryPrimaryRadianceFromHash(params, hitData, baseKey, radiance))
+  {
+    return true;
+  }
+
+  radiance = float3(0.0f);
+  return false;
+}
+
+} // namespace Sharc

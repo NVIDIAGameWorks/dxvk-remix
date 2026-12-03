@@ -128,6 +128,23 @@ namespace dxvk {
                  "This is strongly recommended to leave enabled as otherwise the scene bounds would have to cover all geometry\n"
                  "across all camera cuts (i.e. when loading into a new level), which can be prohibitively expensive requiring\n"
                  "very large scene bounding box to cover geometry that can be loaded in from any level.\n");
+      RTX_OPTION("rtx.neuralRadianceCache", float, sceneBoundsResetDistanceThreshold, 0.75f,
+                 "Resets and recenters the NRC scene bounds when the camera moves this many scene-bounds half extents\n"
+                 "away from the current scene-bounds center. For example, 0.75 with a 200-meter half extent resets after 150 meters.\n"
+                 "Resets can cause a couple of frames of shimmering while NRC catches up, so tune this threshold together with\n"
+                 "the scene-bounds width to avoid frequent resets during gameplay.\n"
+                 "0: Disables distance-based scene-bounds resets.");
+      RTX_OPTION("rtx.neuralRadianceCache", bool, wrapPositionsToSceneBounds, false,
+                 "Wraps every path-vertex position into the scene bounds (modulo the box extent) before it is encoded for the cache,\n"
+                 "so the bounds never move and camera travel never resets the cache.\n"
+                 "Intended for open worlds that stream geometry around the camera. The box must be wider than twice the largest\n"
+                 "distance between any two simultaneously loaded surfaces, otherwise distant surfaces alias onto each other.\n"
+                 "Disables the camera-cut and distance-based scene-bounds resets.");
+      RTX_OPTION_FLAG("rtx.neuralRadianceCache", bool, queryForThinOpaquePrimaryView, false, RtxOptionFlags::UserSetting,
+                 "Queries NRC at directly visible thin-opaque surfaces independently of secondary-ray thin-opaque simplification.\n"
+                 "Requires Include Direct Lighting to be disabled.\n"
+                 "Primary direct lighting remains path traced; NRC replaces only indirect lighting.\n"
+                 "NRC training paths continue to evaluate full thin-opaque transport.");
       RTX_OPTION_FLAG("rtx.neuralRadianceCache", float, terminationHeuristicThreshold, 0.1f, RtxOptionFlags::UserSetting, "");
       RTX_OPTION("rtx.neuralRadianceCache", float, trainingTerminationHeuristicThreshold, 0.25f, "");
       RTX_OPTION("rtx.neuralRadianceCache", float, proportionPrimarySegmentsToTrainOn, 0.02f, "");
@@ -184,6 +201,9 @@ namespace dxvk {
     bool isActive() const { return RtxPass::isActive() && !m_hasContextFailed; }
 
     void prewarmShaders(DxvkPipelineManager& pipelineManager) const;
+
+    // Runs after GBuffer and sparse-pixel compaction, before direct integration consumes GBuffer aliases.
+    void dispatchPrimaryQueries(RtxContext& ctx, const Resources::RaytracingOutput& rtOutput);
 
     // To be called after both query and training PT passes completed to get a resolved radiance output
     void dispatchTrainingAndResolve(RtxContext& ctx,  const Resources::RaytracingOutput& rtOutput);
@@ -275,10 +295,9 @@ namespace dxvk {
 
     Resources::Resource    m_trainingQueryReservoir;
 
-    // Query path data 0 is only allocated when include direct lighting is disabled,
-    // which is not the default behavior, so there's no real need to have to alias it.
+    // Query path data 0 is only allocated when include direct lighting is disabled.
     Resources::Resource           m_queryPathData0;
-    Resources::AliasedResource    m_queryPathData1;
+    Resources::Resource           m_queryPathData1;
     Resources::AliasedResource    m_trainingPathData1;
 
     nrc_uint2              m_activeTrainingDimensions = nrc_uint2 { UINT32_MAX, UINT32_MAX };

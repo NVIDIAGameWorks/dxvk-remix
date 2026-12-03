@@ -246,6 +246,7 @@ void integrate_indirect_pass(uvec2 threadIndex)
   const vec4 throughputConeRadius = ThroughputConeRadius[compactedCoordinate];
   IndirectSampleData indirectSampleData;
   indirectSampleData.load(compactedCoordinate, FirstSampledLobeData);
+  const float firstBounceNeePdf = asfloat(NeeCacheThreadTask[compactedCoordinate].x);
 
   const vec3 rayOrigin = rayOriginDirection.xyz;
   const vec3 rayDirection = signedOctahedralToSphereDirection(snorm2x16ToFloat2x32(floatBitsToUint(rayOriginDirection.w)));
@@ -281,7 +282,8 @@ void integrate_indirect_pass(uvec2 threadIndex)
     INTEGRATE_INDIRECT_SBT_OFFSET_STANDARD, indirectPathTextures,
     geometryFlags, mediumMaterialIndex, rayOrigin, rayDirection,
     throughput, coneRadius, firstHitPerceptualRoughness,
-    firstSampledLobePdf, firstSampledSolidAnglePdf, indirectSampleData.firstSampledLobeIsOpacityTransmission,
+    firstSampledLobePdf, firstSampledSolidAnglePdf, firstBounceNeePdf,
+    indirectSampleData.firstSampledLobeIsOpacityTransmission,
     // NV-DXVK start: Pass first-sample camera visibility for query and training paths.
     isSpecularVisibilityPath,
     // NV-DXVK end

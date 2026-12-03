@@ -57,6 +57,25 @@ PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteractionCreat
   return polymorphicSurfaceMaterialInteraction;
 }
 
+PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteractionWithoutThinOpaque(
+  PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction)
+{
+  if (polymorphicSurfaceMaterialInteractionGetTypeHelper(polymorphicSurfaceMaterialInteraction) != surfaceMaterialTypeOpaque)
+  {
+    return polymorphicSurfaceMaterialInteraction;
+  }
+
+  OpaqueSurfaceMaterialInteraction opaqueInteraction =
+    opaqueSurfaceMaterialInteractionCreate(polymorphicSurfaceMaterialInteraction);
+  if (isThinOpaqueSubsurfaceMaterial(opaqueInteraction))
+  {
+    opaqueInteraction.subsurfaceMaterialInteraction.measurementDistance = float16_t(0.0f);
+    return polymorphicSurfaceMaterialInteractionCreateInternal(opaqueInteraction);
+  }
+
+  return polymorphicSurfaceMaterialInteraction;
+}
+
 PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteractionCreateInternal(TranslucentSurfaceMaterialInteraction translucentSurfaceMaterialInteraction)
 {
   // Encode the Translucent Surface Material Interaction into its polymorphic representation

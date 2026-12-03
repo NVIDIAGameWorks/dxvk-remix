@@ -913,6 +913,11 @@ namespace dxvk {
       friend class ImGUI;
 
       RTX_OPTION("rtx.subsurface", bool, enableThinOpaque, true, "Enable thin opaque material. The materials withthin opaque properties will fallback to normal opaque material.");
+      RTX_OPTION("rtx.subsurface", bool, disableThinOpaqueInSecondaryRays, false,
+                 "Treat thin-opaque materials as ordinary opaque materials in secondary paths. "
+                 "This can stabilize projects whose thin-opaque indirect transport is too noisy.\n"
+                 "NRC and SHaRC primary cache queries do not require this option. "
+                 "SHaRC's shared first BSDF sample retains thin-opaque transport for training regardless of this setting.");
       RTX_OPTION("rtx.subsurface", bool, enableTextureMaps, true, "Enable texture maps such as thickness map or scattering albedo map. The corresponding subsurface properties will fallback to per-material constants if this is disabled.");
       RTX_OPTION("rtx.subsurface", float, surfaceThicknessScale, 1.0f, "Scalar of the subsurface thickness.");
       RTX_OPTION("rtx.subsurface", bool, enableDiffusionProfile, true, "Enable subsurface material. Solve subsurface rendering equation with (burley/SOTO) diffusion profile.");

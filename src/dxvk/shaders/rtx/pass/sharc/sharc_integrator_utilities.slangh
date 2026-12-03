@@ -24,6 +24,7 @@
 // Defines SHaRC related utilities for integrator's usage
 
 #include "sharc.slangh"
+#include "sharc_query_jitter.slangh"
 
 namespace Sharc
 {
@@ -49,6 +50,45 @@ SharcParameters createSharcParameters(SharcArgs args)
 
   return params;
 }
+
+// Returns the parameters of the lobe a hash grid key belongs to.
+SharcParameters createSharcParametersForKey(SharcArgs args, HashGridKey hashGridKey)
+{
+  SharcParameters params = createSharcParameters(args);
+  params.hashGridParameters = getLobeGridParameters(params.hashGridParameters, getLobeIndexFromKey(hashGridKey));
+
+  return params;
+}
+
+SharcResolveParameters createSharcResolveParameters(SharcArgs args, uint frameIdx)
+{
+  SharcResolveParameters resolveParameters;
+  resolveParameters.accumulationFrameNum = args.accumulationFrameNum;
+  resolveParameters.responsiveFrameNum = args.accumulationFrameNum;
+  resolveParameters.staleFrameNumMax = args.staleFrameNum;
+  resolveParameters.cameraPositionPrev = args.cameraPositionPrev;
+  resolveParameters.frameIndex = frameIdx;
+
+  return resolveParameters;
+}
+
+#if SHARC_QUERY
+bool queryThinOpaquePrimaryRadiance(
+  SharcArgs args, SharcHitData hitData, uint lobeIndex, uvec2 pixelCoordinate,
+  out vec3 radiance)
+{
+  // A separate stream keeps query filtering independent of BSDF and training samples.
+  RNG rng = createRNG(pixelCoordinate, cb.frameIdx, 113u);
+  const float spatialSampleX = getNextSampleBlueNoise(rng);
+  const float spatialSampleY = getNextSampleBlueNoise(rng);
+  const float levelSample = getNextSampleBlueNoise(rng);
+  SharcParameters params = createSharcParameters(args);
+  params.hashGridParameters = getLobeGridParameters(params.hashGridParameters, lobeIndex);
+  return queryPrimaryRadiance(params, hitData,
+    args.primaryQuerySpatialJitterRadius, args.primaryQueryLodJitterWidth,
+    vec3(spatialSampleX, spatialSampleY, levelSample), radiance);
+}
+#endif
 
 #if SHARC_UPDATE
 vec3 clampUpdateRadiance(SharcParameters params, HashGridIndex cacheIndex, vec3 radiance, vec3 sampleWeight, float multiplier)
@@ -117,11 +157,40 @@ void incrementUpdateCounters(bool isPrimaryVertex)
     }
   }
 }
+
+void observeCellSurface(SharcParameters params, SharcHitData hitData, bool isThinOpaque)
+{
+  const HashGridKey key = HashGridComputeSpatialHash(hitData.positionWorld, hitData.normalWorld, params.hashGridParameters);
+  HashGridIndex index;
+  uint bucketOffset;
+  if (!HashGridFind(params.hashGridData, key, HashGridGetBaseSlot(key, params.hashGridData.capacity),
+      HASH_GRID_HASH_MAP_BUCKET_SIZE, index, bucketOffset))
+  {
+    return;
+  }
+  // Observed cells must rebuild their guidance in sharc_cell_resolve.
+  SharcCellState[index] = uint8_t(0);
+  if (!isThinOpaque)
+  {
+    InterlockedOr(SharcCellObservations[index].w, kObservationMixed);
+    return;
+  }
+  uint previousCount;
+  InterlockedAdd(SharcCellObservations[index].w, 1u, previousCount);
+  // Bound the signed sums even when thousands of paths share one cell.
+  if ((previousCount & kObservationCountMask) < kMaxNormalObservations)
+  {
+    const int3 normal = int3(round(normalize(hitData.normalWorld) * 1023.0f));
+    InterlockedAdd(SharcCellObservations[index].x, uint(normal.x));
+    InterlockedAdd(SharcCellObservations[index].y, uint(normal.y));
+    InterlockedAdd(SharcCellObservations[index].z, uint(normal.z));
+  }
+}
 #endif
 
-// Returns true if the path should continue after the hit, false if it should terminate
-// Note: this does nothing for SHARC_QUERY on primary hit and thus should be only called for secondary hits.
-// Same for SHARC_UPDATE, since the primary hits are aliased for query and update paths and query paths' roughness shouldn't be modified.
+// Returns true if the path should continue after the hit, false if it should terminate.
+// Only call this for secondary hits, since primary hits are aliased for query and update paths
+// and the query paths' roughness must not be modified.
 // Clamps the roughness of the surface material interaction to a minimum during SHaRC updates.
 bool onHitBeforeDirectLighting(
   inout PathState pathState,
@@ -150,49 +219,55 @@ bool onHitBeforeDirectLighting(
   unused(polymorphicSurfaceMaterialInteraction);
 #endif // SHARC_UPDATE
 
-#if SHARC_QUERY
-  if (!pathState.isSharcUpdate)
-  {
-    SharcParameters params = createSharcParameters(args);
-
-    // Construct SharcHitData structure needed for creating a query point at this hit location
-    SharcHitData hitData;
-    hitData.positionWorld = surfaceInteraction.position;
-    hitData.normalWorld = surfaceInteraction.geometryNormal;
-    hitData.emissive = vec3(0.0f);
-
-    uint gridLevel = HashGridGetLevel(surfaceInteraction.position, params.hashGridParameters);
-    float voxelSize = HashGridGetVoxelSize(gridLevel, params.hashGridParameters);
-    bool isValidHit = pathState.segmentHitDistance > voxelSize * sqrt(3.0f);
-
-    // Clamp the perceptual roughness to avoid numerical issues in the sqrt below
-    pathState.prevPerceptualRoughness = min(pathState.prevPerceptualRoughness, 0.99f);
-    float alpha = pathState.prevPerceptualRoughness * pathState.prevPerceptualRoughness;
-    float footprint = pathState.segmentHitDistance * sqrt(0.5f * alpha * alpha / (1.0f - alpha * alpha));
-    isValidHit &= footprint > voxelSize;
-
-    vec3 sharcRadiance;
-    if (isValidHit && SharcGetCachedRadiance(params, hitData, sharcRadiance, false))
-    {
-      pathState.radiance += sharcRadiance * pathState.throughput;
-
-      if (cb.debugView == DEBUG_VIEW_SHARC_QUERIED_RADIANCE)
-      {
-        storeInDebugView(pathState.pixelCoordinate, sharcRadiance * pathState.throughput);
-      }
-      if (cb.debugView == DEBUG_VIEW_SHARC_QUERIED_THROUGHPUT)
-      {
-        storeInDebugView(pathState.pixelCoordinate, pathState.throughput);
-      }
-
-      return false; // Terminate the path once we have looked up into the cache
-    }
-  }
-#elif !SHARC_UPDATE
+#if !SHARC_UPDATE
   unused(pathState);
+  unused(args);
 #endif
+  unused(surfaceInteraction);
 
   return true; // Continue the path
+}
+
+// Queries cached radiance at a secondary hit.
+// The cached radiance excludes the hit's local lighting, so it is added after direct lighting.
+bool queryIndirectRadiance(
+  PathState pathState,
+  SharcArgs args,
+  SurfaceInteraction surfaceInteraction,
+  out vec3 radiance)
+{
+  radiance = vec3(0.0f);
+#if SHARC_QUERY
+  if (pathState.isSharcUpdate)
+  {
+    return false;
+  }
+
+  SharcParameters params = createSharcParameters(args);
+
+  // Construct SharcHitData structure needed for creating a query point at this hit location
+  SharcHitData hitData;
+  hitData.positionWorld = surfaceInteraction.position;
+  hitData.normalWorld = surfaceInteraction.geometryNormal;
+  hitData.emissive = vec3(0.0f);
+
+  uint gridLevel = HashGridGetLevel(surfaceInteraction.position, params.hashGridParameters);
+  float voxelSize = HashGridGetVoxelSize(gridLevel, params.hashGridParameters);
+  bool isValidHit = pathState.segmentHitDistance > voxelSize * sqrt(3.0f);
+
+  // Clamp the perceptual roughness to avoid numerical issues in the sqrt below
+  float perceptualRoughness = min(pathState.prevPerceptualRoughness, 0.99f);
+  float alpha = perceptualRoughness * perceptualRoughness;
+  float footprint = pathState.segmentHitDistance * sqrt(0.5f * alpha * alpha / (1.0f - alpha * alpha));
+  isValidHit &= footprint > voxelSize;
+
+  return isValidHit && SharcGetCachedRadiance(params, hitData, radiance, false);
+#else
+  unused(pathState);
+  unused(args);
+  unused(surfaceInteraction);
+  return false;
+#endif
 }
 
 // Returns true if the path should continue after the hit, false if it should terminate
@@ -202,29 +277,27 @@ bool onHitAfterDirectLighting(
   vec3 position,
   f16vec3 triangleNormal,
   vec3 localRadiance,
+  bool isThinOpaque,
+  uint lobeIndex,
   inout RNG randomState)
 {
 #if SHARC_UPDATE
   if (pathState.isSharcUpdate)
   {
     SharcParameters params = createSharcParameters(args);
+    params.hashGridParameters = getLobeGridParameters(params.hashGridParameters, lobeIndex);
 
     SharcHitData hitData;
     hitData.positionWorld = position;
     hitData.normalWorld = triangleNormal;
-    hitData.emissive = vec3(0.0f);
 
-    if (args.fireflyClampMultiplier > 0.0f)
+    // Local lighting reaches only the previous vertices, so it is clamped against the nearest of them.
+    if (pathState.sharcState.pathLength > 0)
     {
-      HashGridKey hashGridKey = HashGridComputeSpatialHash(hitData.positionWorld, hitData.normalWorld, params.hashGridParameters);
-      uint baseSlot = HashGridGetBaseSlot(hashGridKey, params.hashGridData.capacity);
-      HashGridIndex cacheIndex;
-      uint bucketOffset;
-      if (HashGridFind(params.hashGridData, hashGridKey, baseSlot, HASH_GRID_HASH_MAP_BUCKET_SIZE, cacheIndex, bucketOffset))
-      {
-        localRadiance = clampUpdateRadiance(params, cacheIndex, localRadiance, vec3(1.0f), args.fireflyClampMultiplier);
-      }
+      localRadiance = clampUpdateRadiance(params, pathState.sharcState.cacheIndices[0], localRadiance,
+        vec3(pathState.sharcState.sampleWeights[0]), args.fireflyClampMultiplier);
     }
+    hitData.emissive = localRadiance;
 
     if (cb.debugView == DEBUG_VIEW_SHARC_UPDATE_RADIANCE && (round(cb.debugKnob.x) == pathState.bounceIteration))
     {
@@ -234,8 +307,14 @@ bool onHitAfterDirectLighting(
     // initSharc processes the primary vertex as bounce 0, and the bounce loop starts at 1.
     incrementUpdateCounters(pathState.bounceIteration == 0);
 
-    // Update SHaRC state with the hit information
-    if (!SharcUpdateHit(params, pathState.sharcState, hitData, localRadiance, getNextSampleBlueNoise(randomState)))
+    // SHaRC propagates emissive to previous vertices without storing it in this cell.
+    const bool continueTracing = SharcUpdateHit(params, pathState.sharcState, hitData, vec3(0.0f), getNextSampleBlueNoise(randomState));
+    if (args.cellFilterMode)
+    {
+      observeCellSurface(params, hitData, isThinOpaque);
+    }
+
+    if (!continueTracing)
     {
       return false;
     }
@@ -243,6 +322,8 @@ bool onHitAfterDirectLighting(
 #else
   unused(pathState);
   unused(randomState);
+  unused(isThinOpaque);
+  unused(lobeIndex);
 #endif
 
   return true; // Continue the path

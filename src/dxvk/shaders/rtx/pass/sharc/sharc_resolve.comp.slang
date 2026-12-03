@@ -44,14 +44,10 @@ RWStructuredBuffer<SharcPackedData> SharcResolvedBuffer;
 [numthreads(SHARC_COMPUTE_LINEAR_BLOCK_SIZE, 1, 1)]
 void main(uint2 threadId : SV_DispatchThreadID)
 {
-  SharcParameters sharcParameters = Sharc::createSharcParameters(cb.sharcArgs);
+  const HashGridKey hashGridKey = threadId.x < uint(cb.sharcArgs.entriesNum)
+    ? SharcHashEntriesBuffer[threadId.x]
+    : HASH_GRID_INVALID_HASH_KEY;
 
-  SharcResolveParameters resolveParameters;
-  resolveParameters.accumulationFrameNum = cb.sharcArgs.accumulationFrameNum;
-  resolveParameters.responsiveFrameNum = cb.sharcArgs.accumulationFrameNum;
-  resolveParameters.staleFrameNumMax = cb.sharcArgs.staleFrameNum;
-  resolveParameters.cameraPositionPrev = cb.sharcArgs.cameraPositionPrev;
-  resolveParameters.frameIndex = cb.frameIdx;
-
-  SharcResolveEntry(threadId.x, sharcParameters, resolveParameters);
+  SharcResolveEntry(threadId.x, Sharc::createSharcParametersForKey(cb.sharcArgs, hashGridKey),
+    Sharc::createSharcResolveParameters(cb.sharcArgs, cb.frameIdx));
 }

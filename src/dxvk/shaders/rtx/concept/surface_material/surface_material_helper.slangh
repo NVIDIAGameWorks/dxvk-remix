@@ -117,6 +117,19 @@ void adjustProbabilityValue(inout float value, float zeroThreshold, float minPro
   value = max(value, minProbability);
 }
 
+// Zeroes the probability only when the support is at or below the threshold as well.
+void adjustProbabilityValue(inout float value, float support, float zeroThreshold, float minProbability)
+{
+  if (max(value, support) <= zeroThreshold)
+  {
+    value = 0.0f;
+
+    return;
+  }
+
+  value = max(value, minProbability);
+}
+
 bool isSubsurfaceDiffusionProfileMaterial(OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction)
 {
   return opaqueSurfaceMaterialInteraction.subsurfaceMaterialInteraction.maxSampleRadius > 0.0h;

@@ -3237,6 +3237,36 @@ namespace dxvk {
             RemixGui::Checkbox("Enable PT Update Pass", &SharcOptions::enableUpdateObject());
             RemixGui::Checkbox("Enable Resolve", &SharcOptions::enableResolveObject());
             RemixGui::Checkbox("Combine Update and Query Dispatches", &SharcOptions::combineUpdateAndQueryObject());
+            RemixGui::Checkbox(
+              "Query SHaRC for Thin Opaque in Primary View",
+              &SharcOptions::queryForThinOpaquePrimaryViewObject());
+            // NV-DXVK start: Query-only filtering for primary thin-opaque surfaces.
+            ImGui::BeginDisabled(!SharcOptions::queryForThinOpaquePrimaryView());
+            ImGui::Indent();
+            RemixGui::Checkbox("Primary Query Spatial Jitter", &SharcOptions::primaryQuerySpatialJitterObject());
+            ImGui::BeginDisabled(!SharcOptions::primaryQuerySpatialJitter());
+            RemixGui::SliderFloat("Spatial Jitter Radius (Voxels)", &SharcOptions::primaryQuerySpatialJitterRadiusObject(), 0.f, 1.f, "%.2f", sliderFlags);
+            ImGui::EndDisabled();
+            RemixGui::Checkbox("Primary Query LOD Jitter", &SharcOptions::primaryQueryLodJitterObject());
+            ImGui::BeginDisabled(!SharcOptions::primaryQueryLodJitter());
+            RemixGui::SliderFloat("LOD Transition Width", &SharcOptions::primaryQueryLodJitterWidthObject(), 0.f, 1.f, "%.2f", sliderFlags);
+            ImGui::EndDisabled();
+            ImGui::BeginDisabled(!SharcOptions::enableResolve());
+            RemixGui::Combo("Primary Cell Filter", &SharcOptions::cellFilterModeObject(), "Off\0Spatial\0Spatiotemporal\0");
+            ImGui::BeginDisabled(!SharcOptions::cellFilterMode());
+            RemixGui::SliderFloat("Cell Spatial Strength", &SharcOptions::cellFilterSpatialStrengthObject(), 0.f, 1.f, "%.2f", sliderFlags);
+            ImGui::BeginDisabled(SharcOptions::cellFilterMode() != 2);
+            RemixGui::SliderFloat("Cell Temporal Feedback", &SharcOptions::cellFilterFeedbackObject(), 0.f, 0.95f, "%.2f", sliderFlags);
+            ImGui::EndDisabled();
+            ImGui::TextWrapped("Experimental: thin-opaque primary queries only. Filtering leaves the raw cache unchanged. Incompatible or mixed cells are skipped. Allocates about 262 MiB.");
+            ImGui::EndDisabled();
+            ImGui::BeginDisabled(!SharcOptions::cellFilterMode());
+            RemixGui::SliderFloat("Cell Normal Cosine", &SharcOptions::cellFilterNormalCosineObject(), 0.f, 0.99f, "%.2f", sliderFlags);
+            ImGui::EndDisabled();
+            ImGui::EndDisabled();
+            ImGui::Unindent();
+            ImGui::EndDisabled();
+            // NV-DXVK end
 
             SpatiallyHashedRadianceCache& sharc = common->metaSpatiallyHashedRadianceCache();
             const uint32_t numberOfUpdateRecords = sharc.getNumberOfUpdateRecords();
@@ -3292,10 +3322,10 @@ namespace dxvk {
             ImGui::Text("Update Dimension Height Active (Max): %u (%u)", activeUpdateDimensions.height, maxUpdateDimensions.height);
 
             RemixGui::DragFloat("Voxel Size", &SharcOptions::voxelSizeObject(), 0.001f, 0.0001f, 10.f, "%.4f", sliderFlags);
-            RemixGui::DragInt("Max Frames to Accumulate", &SharcOptions::maxNumFramesToAccumulateObject(), 1.f, 1, 100, "%d", sliderFlags);
-            RemixGui::DragInt("Stale Frame Number", &SharcOptions::staleFrameNumberObject(), 1.f, 8, 100, "%d", sliderFlags);
+            RemixGui::DragInt("Max Frames to Accumulate", &SharcOptions::maxNumFramesToAccumulateObject(), 1.f, 1, 1000, "%d", sliderFlags);
+            RemixGui::DragInt("Stale Frame Number", &SharcOptions::staleFrameNumberObject(), 1.f, 8, 1000, "%d", sliderFlags);
             RemixGui::DragFloat("Perceptual Roughness Threshold", &SharcOptions::perceptualRoughnessThresholdObject(), 0.01f, 0.f, 1.f, "%.3f", sliderFlags);
-            RemixGui::DragFloat("Firefly Clamp Multiplier", &SharcOptions::fireflyClampMultiplierObject(), 0.1f, 0.f, 100.f, "%.1f", sliderFlags);
+            RemixGui::DragFloat("Firefly Clamp Multiplier", &SharcOptions::fireflyClampMultiplierObject(), 0.1f, 0.f, 1000.f, "%.1f", sliderFlags);
             RemixGui::DragInt("Jitter Sequence Length", &SharcOptions::jitterSequenceLengthObject(), 1.f, 0, 1024, "%d", sliderFlags);
             ImGui::PopID();
             ImGui::Unindent();
@@ -3340,6 +3370,11 @@ namespace dxvk {
       ImGui::Indent();
 
       RemixGui::Checkbox("Enable Thin Opaque", &RtxOptions::SubsurfaceScattering::enableThinOpaqueObject());
+      ImGui::BeginDisabled(!RtxOptions::SubsurfaceScattering::enableThinOpaque());
+      RemixGui::Checkbox(
+        "Disable Thin Opaque in Secondary Rays",
+        &RtxOptions::SubsurfaceScattering::disableThinOpaqueInSecondaryRaysObject());
+      ImGui::EndDisabled();
       RemixGui::Checkbox("Enable Texture Maps", &RtxOptions::SubsurfaceScattering::enableTextureMapsObject());
 
       RemixGui::Checkbox("Enable Diffusion Profile SSS", &RtxOptions::SubsurfaceScattering::enableDiffusionProfileObject());

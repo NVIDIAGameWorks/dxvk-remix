@@ -377,7 +377,7 @@ void geometryResolverOutputMiss<
   }
 
 #if ENABLE_NRC
-  if (storesGBuffer)
+  if (storesGBuffer && SELECTED_INTEGRATION_SURFACE)
   {
     Nrc::invalidateNrcQueryData(pixelCoordinate, compactedCoordinate);
   }
