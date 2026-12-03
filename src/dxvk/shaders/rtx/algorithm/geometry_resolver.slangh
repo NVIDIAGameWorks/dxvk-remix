@@ -106,6 +106,7 @@ GeometryResolverState geometryResolverStateCreateEmpty(u16vec2 pixelCoordinate, 
 
   geometryResolverState.radiance = vec3(0.0f, 0.0f, 0.0f);
   geometryResolverState.attenuation = f16vec3(1.0f, 1.0f, 1.0f);
+  geometryResolverState.skyAttenuation = f16vec3(1.0f, 1.0f, 1.0f);
   geometryResolverState.segmentHitDistance = 0.0f;
   geometryResolverState.accumulatedHitDistance = 0.0f;
   geometryResolverState.rayMask = uint8_t(0x0);
@@ -2135,6 +2136,7 @@ void geometryResolverVertex(
     geometryResolverState.decalCandidateSeen ||
     geometryResolverState.accumulatedHitDistance > 0.0f;
 
+  float backgroundTransmittance;
   float opacityTransmittance = resolveVertexUnorderedParticles<
     GBUFFER_RAY_FLAGS>(
     resolveMode, unorderedResolveRay,
@@ -2143,7 +2145,7 @@ void geometryResolverVertex(
     geometryResolverState.pixelCoordinate,
     geometryResolverState.accumulatedRotation, geometryResolverState.accumulatedHitDistance, 1.0f,
     radianceAttenuation, emissiveRadiance,
-    numUnorderedInteractions, surfaceIndex, decalCandidateSeen);
+    numUnorderedInteractions, surfaceIndex, decalCandidateSeen, backgroundTransmittance);
 
   geometryResolverState.decalCandidateSeen = decalCandidateSeen;
 
@@ -2181,19 +2183,25 @@ void geometryResolverVertex(
   const float pendingWaterSurfaceDistance = geometryResolverState.waterSurfaceDistance;
   geometryResolverState.waterSurfaceDistance = min(pendingWaterSurfaceDistance, 0.0f);
 
-  opacityTransmittance *= resolveVertex<GeometryResolverState>(
+  // The vertex starts from unit attenuation, so that the sky can take its attenuation without that of the unordered layers.
+  vec3 vertexAttenuation = vec3(1.0f);
+  vec3 vertexEmissiveRadiance = vec3(0.0f);
+  const float approximationTransmittance = resolveVertex<GeometryResolverState>(
     resolveMode,
     rayHitInfo, geometryResolverState,
     ray, rayInteraction,
     surface, surfaceInteraction,
     polymorphicSurfaceMaterialInteraction,
-    radianceAttenuation, emissiveRadiance,
+    vertexAttenuation, vertexEmissiveRadiance,
     decalMemory, decalEmissiveRadiance, 
     cb.screenSpacePixelSpreadHalfAngle,
     isStochasticAlphaBlend, firstRayPortal,
     geometryResolverState.pomOpaqueSurfaceEncountered,
     isRaytracedRenderTarget,
-    false, true);
+    false, true, false, radianceAttenuation);
+  opacityTransmittance *= approximationTransmittance;
+  emissiveRadiance += vertexEmissiveRadiance * radianceAttenuation;
+  radianceAttenuation *= vertexAttenuation;
 
   if (cb.enableCoverageAov != 0) {
     PrimaryCoverage[geometryResolverState.pixelCoordinate] *= opacityTransmittance;
@@ -2249,6 +2257,9 @@ void geometryResolverVertex(
     }
 
     geometryResolverState.attenuation *= volumeTransmittance;
+    // The sky is infinitely distant, also behind a surface that fades into it.
+    geometryResolverState.skyAttenuation *= translucentSurfaceMaterialEvalInfiniteVolumeTransmittance(
+      translucentSurfaceMaterial);
 
   }
 
@@ -2281,6 +2292,12 @@ void geometryResolverVertex(
   geometryResolverState.radiance += emissiveRadiance * geometryResolverState.attenuation;
   geometryResolverState.attenuation *= radianceAttenuation;
 
+  // The sky sees this segment without the attenuation of its additive layers.
+  // An approximated layer's transmittance is above zero, because more opaque layers resolve as hits.
+  const bool additiveApproximation = approximationTransmittance < 1.0f && surface.isAdditiveBlend;
+  geometryResolverState.skyAttenuation *= backgroundTransmittance *
+    (additiveApproximation ? vertexAttenuation / approximationTransmittance : vertexAttenuation);
+
   // Record alpha blend surface when stochastic alpha blend is enabled
   if (GBUFFER_FEATURE_STOCHASTIC_ALPHA && cb.enableStochasticAlphaBlend && isStochasticAlphaBlend)
   {
@@ -2311,6 +2328,9 @@ void geometryResolverVertex(
   {
     return;
   }
+
+  // Stored once the resolve ends, before the first hit's PSR rays.
+  PrimarySkyAttenuation[geometryResolverState.pixelCoordinate] = packAttenuation(geometryResolverState.skyAttenuation);
 
   // Output a miss
   if (!rayInteractionHasHit(rayInteraction))
@@ -2347,6 +2367,13 @@ void geometryResolverVertex(
     }
 
     return;
+  }
+
+  // Keep the foreground before adding the first surface's own emission or following its PSR rays.
+  if (cb.viewDistanceArgs.distanceMode == viewDistanceModeCoherentNoiseSmoothPrimary)
+  {
+    const vec3 foreground = geometryResolverState.radiance;
+    ViewDistanceForeground[geometryResolverState.pixelCoordinate] = packSharedExponent(foreground.r, foreground.g, foreground.b);
   }
 
   // Coverage follows the initial camera hit, before PSR replaces its geometry.
@@ -3489,6 +3516,8 @@ void geometryResolver(ivec2 pixelCoordinate) {
   // resolve logic.
   GeometryResolverState geometryResolverState =
     geometryResolverStateCreateEmpty(u16vec2(pixelCoordinate), u16vec2(compactedCoordinate));
+
+  PrimarySkyAttenuation[pixelCoordinate] = packAttenuation(vec3(1.f));
 
   // Keep opacity dense; compacted lighting attenuation also includes fog and transmission.
   if (cb.enableCoverageAov != 0) {

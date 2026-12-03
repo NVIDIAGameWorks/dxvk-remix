@@ -201,12 +201,17 @@ uint32_t packAttenuation(vec3 attenuation)
   return packSharedExponent(attenuation.r, attenuation.g, attenuation.b);
 }
 
-vec3 unpackAttenuation(uint32_t packedAttenuation)
+vec3 unpackSharedExponent(uint32_t packed)
 {
   return vec3(
-    unpackSharedExponentComponent(packedAttenuation, 0),
-    unpackSharedExponentComponent(packedAttenuation, 9),
-    unpackSharedExponentComponent(packedAttenuation, 18));
+    unpackSharedExponentComponent(packed, 0),
+    unpackSharedExponentComponent(packed, 9),
+    unpackSharedExponentComponent(packed, 18));
+}
+
+vec3 unpackAttenuation(uint32_t packedAttenuation)
+{
+  return unpackSharedExponent(packedAttenuation);
 }
 // NV-DXVK end
 

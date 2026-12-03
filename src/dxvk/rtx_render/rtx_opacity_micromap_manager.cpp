@@ -300,6 +300,8 @@ namespace dxvk {
     {
       hashSourceData.materialHash = instance.getMaterialHash();
       hashSourceData.alphaState = instance.surface.alphaState;
+      // The flag only affects the sky behind the surface, not its opacity, so it must not split identical bakes.
+      hashSourceData.alphaState.additiveBlend = false;
       hashSourceData.textureColorArg1Source = instance.surface.textureColorArg1Source;
       hashSourceData.textureColorArg2Source = instance.surface.textureColorArg2Source;
       hashSourceData.textureColorOperation = instance.surface.textureColorOperation;

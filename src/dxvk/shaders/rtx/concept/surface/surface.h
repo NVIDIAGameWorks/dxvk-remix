@@ -496,6 +496,13 @@ struct Surface
     set { data13.z = newValue ? packedFlagSet(data13.z, 1 << 22) : packedFlagUnset(data13.z, 1 << 22); }
   }
 
+  // Note: Indicates a blend whose destination factor is one, unlike premultiplied alpha, which shares its emissive blend type.
+  property bool isAdditiveBlend
+  {
+    get { return packedFlagGet(data13.z, 1 << 23); }
+    set { data13.z = newValue ? packedFlagSet(data13.z, 1 << 23) : packedFlagUnset(data13.z, 1 << 23); }
+  }
+
   property uint tFactor
   {
     get { return data13.y; }

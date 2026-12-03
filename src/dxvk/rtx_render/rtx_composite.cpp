@@ -97,6 +97,8 @@ namespace dxvk {
         RW_TEXTURE2D_READONLY(COMPOSITE_SHARED_FLAGS_INPUT)
         TEXTURE2D(COMPOSITE_SHARED_RADIANCE_RG_INPUT)
         TEXTURE2D(COMPOSITE_SHARED_RADIANCE_B_INPUT)
+        TEXTURE2D(COMPOSITE_PRIMARY_SKY_ATTENUATION_INPUT)
+        TEXTURE2D(COMPOSITE_VIEW_DISTANCE_FOREGROUND_INPUT)
         RW_TEXTURE2D_READONLY(COMPOSITE_PRIMARY_ATTENUATION_INPUT)
         TEXTURE2D(COMPOSITE_PRIMARY_SPECULAR_ALBEDO_INPUT)
         TEXTURE2D(COMPOSITE_PRIMARY_LINEAR_VIEW_Z_INPUT)
@@ -322,6 +324,8 @@ namespace dxvk {
     ctx->bindResourceView(COMPOSITE_SHARED_FLAGS_INPUT, rtOutput.m_sharedFlags.view, nullptr);
     ctx->bindResourceView(COMPOSITE_SHARED_RADIANCE_RG_INPUT, rtOutput.m_sharedRadianceRG.view, nullptr);
     ctx->bindResourceView(COMPOSITE_SHARED_RADIANCE_B_INPUT, rtOutput.m_sharedRadianceB.view, nullptr);
+    ctx->bindResourceView(COMPOSITE_PRIMARY_SKY_ATTENUATION_INPUT, rtOutput.m_primarySkyAttenuation.view, nullptr);
+    ctx->bindResourceView(COMPOSITE_VIEW_DISTANCE_FOREGROUND_INPUT, rtOutput.m_viewDistanceForeground.view, nullptr);
     
     ctx->bindResourceView(COMPOSITE_PRIMARY_ATTENUATION_INPUT, rtOutput.m_primaryAttenuation.view, nullptr);
     

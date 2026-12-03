@@ -331,7 +331,9 @@ float resolveVertex<T: IBasePayloadState>(
   // Visibility rays are expected not to start from RayPortal surfaces, and thus only RayPortal path is force enabled
   const bool forceEnableResolveRayPortal = false,
   const bool useStochasticAlphaBlend = false,
-  const bool computeRenderTargetMotion = false)
+  const bool computeRenderTargetMotion = false,
+  // Attenuation in front of the vertex that the caller keeps out of radianceAttenuation. Only the portal ring's opacity test reads it.
+  const vec3 precedingAttenuation = vec3(1.0f))
 {
   const Camera camera = cb.camera;
   bool teleport = false;
@@ -704,7 +706,7 @@ float resolveVertex<T: IBasePayloadState>(
 
     // Assume the portal ring is opaque
     const float opaqueThreshold = 0.02;
-    if (calcBt709Luminance(radianceAttenuation) < opaqueThreshold)
+    if (calcBt709Luminance(precedingAttenuation * radianceAttenuation) < opaqueThreshold)
     {
       resolveVertexFinalHit(resolveVertexState);
     }
@@ -907,9 +909,13 @@ float resolveVertexUnorderedParticles<
   inout vec3 radianceAttenuation, inout vec3 emissiveRadiance,
   out uint numInteractions,
   out int surfaceIndex,
-  inout bool decalCandidateSeen)
+  inout bool decalCandidateSeen,
+  out float backgroundTransmittance)
 {
   surfaceIndex = -1;
+
+  // Additive layers add light without blocking the background, so they are left out of this product.
+  backgroundTransmittance = 1.0f;
 
   float opacityTransmittance = 1.0f;
 
@@ -1142,6 +1148,10 @@ float resolveVertexUnorderedParticles<
 
     currentRadianceAttenuation = mix(1.0f, currentRadianceAttenuation, blendFactor);
     opacityTransmittance *= currentRadianceAttenuation;
+    if (!surface.isAdditiveBlend)
+    {
+      backgroundTransmittance *= saturate(currentRadianceAttenuation);
+    }
     currentEmissiveRadiance = mix(vec3(0.0f), currentEmissiveRadiance, blendFactor);
 
     if (any(currentEmissiveRadiance > 0.0f))

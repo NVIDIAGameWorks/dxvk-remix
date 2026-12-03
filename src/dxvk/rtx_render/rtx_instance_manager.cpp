@@ -860,6 +860,7 @@ namespace dxvk {
     bool blendEnabled = false;
     BlendType blendType = BlendType::kColor;
     bool invertedBlend = false;
+    bool attenuatesDestination = false;
 
     // Note: Use the Opaque Material Data's blend state information directly if requested,
     // otherwise derive the alpha blend state from the drawcall (via its legacy material data).
@@ -875,6 +876,7 @@ namespace dxvk {
       const auto colorBlendOp = drawCall.getMaterialData().blendMode.colorBlendOp;
 
       blendEnabled = true; // Note: Set to false later for cases which don't need it
+      attenuatesDestination = dstColorBlendFactor != VkBlendFactor::VK_BLEND_FACTOR_ONE;
 
       if (colorBlendOp == VkBlendOp::VK_BLEND_OP_ADD) {
         if (srcColorBlendFactor == VkBlendFactor::VK_BLEND_FACTOR_ONE && dstColorBlendFactor == VkBlendFactor::VK_BLEND_FACTOR_ZERO) {
@@ -996,6 +998,7 @@ namespace dxvk {
       out.invertedBlend = invertedBlend;
       // Note: Emissive blend flag must match which blend types are expected to use emissive override in the shader to appear emissive.
       out.emissiveBlend = isBlendTypeEmissive(blendType);
+      out.additiveBlend = isBlendTypeAdditive(blendType) && !attenuatesDestination;
 
       // Handle Particle/Decal Flags
       // Note: Particles/Decals currently require blending be enabled, be it through the game's original draw call (if legacy alpha state is used),
