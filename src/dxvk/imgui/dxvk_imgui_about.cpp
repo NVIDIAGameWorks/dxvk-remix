@@ -120,6 +120,7 @@ namespace dxvk {
           "Nicholas Freybler",
           "Shona Gillard",
           "Mark Henderson",
+          "Jeremy Ingham",
           "Alexander Jaus",
           "Nicolas Kendall-Bar",
           "Emanuel Kozerski",
