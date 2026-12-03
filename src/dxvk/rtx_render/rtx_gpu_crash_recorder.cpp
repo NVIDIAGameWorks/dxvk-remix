@@ -227,7 +227,9 @@ struct TlasBuildRecord {
 
 struct SceneRecord {
   uint32_t snapshotFrameId = 0;
-  uint64_t sceneGeneration = 0;
+  // The AccelManager scene pass that produced this snapshot.
+  // Static BLAS promotion and compaction change surfaces and BLAS addresses without changing the instance manager's scene generation.
+  uint32_t scenePass = 0;
   size_t metadataBytes = sizeof(SceneRecord);
   size_t retainedSourceBytes = 0;
   bool truncated = false;
@@ -757,7 +759,7 @@ void RtxGpuCrashRecorder::clear() {
 
 void RtxGpuCrashRecorder::recordScene(
   uint32_t frameId,
-  uint64_t sceneGeneration,
+  uint32_t scenePass,
   const std::vector<RtInstance*>& instances,
   const std::vector<Rc<PooledBlas>>& pooledBlases,
   const std::vector<Rc<PooledBlas>>& activeDynamicBlases) {
@@ -767,14 +769,14 @@ void RtxGpuCrashRecorder::recordScene(
 
   std::lock_guard lock(m_state->mutex);
   FrameRecord& frame = getFrame(*m_state, frameId);
-  if (frame.scene != nullptr && frame.scene->sceneGeneration == sceneGeneration) {
+  if (frame.scene != nullptr && frame.scene->scenePass == scenePass) {
     // getFrame carries the immutable prior snapshot forward on static scenes.
     return;
   }
 
   auto scene = std::make_shared<SceneRecord>();
   scene->snapshotFrameId = frameId;
-  scene->sceneGeneration = sceneGeneration;
+  scene->scenePass = scenePass;
 
   // Capture the instance-to-geometry mapping used to assemble the TLAS.
   for (size_t i = 0; i < instances.size(); i++) {
@@ -977,7 +979,7 @@ void RtxGpuCrashRecorder::dump(const char* reason) const {
     const bool hasScene = frame.scene != nullptr;
     const SceneRecord& scene = hasScene ? *frame.scene : emptyScene;
     stateFile << "[frame] id=" << frame.frameId
-              << " sceneGeneration=" << scene.sceneGeneration
+              << " scenePass=" << scene.scenePass
               << " sceneSnapshotFrame=";
     if (hasScene) {
       stateFile << scene.snapshotFrameId;

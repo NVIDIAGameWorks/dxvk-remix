@@ -1023,7 +1023,7 @@ struct PooledBlas : public RcObject {
   uint32_t frameLastTouched = kInvalidFrameIndex;
 
   // Hash of a bound opacity micromap
-  // Note: only used for tracking of OMMs for static BLASes
+  // Note: only used for tracking of OMMs for BLASes that belong to one geometry
   XXH64_hash_t opacityMicromapSourceHash = kEmptyHash;
   // Attachment presence from the actual last build, including dynamic BLASes returned to the pool.
   bool hasOmmAttachments = false;
@@ -1041,6 +1041,10 @@ struct PooledBlas : public RcObject {
   // unchanged, the GPU build can be skipped entirely.
   XXH64_hash_t contentHash = kEmptyHash;
 
+  // The frame of the last build, and the compacted size the GPU reported for it. The size is 0 until the report arrives.
+  uint32_t frameLastBuilt = kInvalidFrameIndex;
+  VkDeviceSize compactedSize = 0;
+
   explicit PooledBlas();
   ~PooledBlas();
 
@@ -1055,7 +1059,7 @@ private:
   std::vector<Rc<DxvkOpacityMicromap>> m_boundOmms;
 };
 
-// Information about a geometry, such as vertex buffers, and possibly a static BLAS for that geometry
+// Information about a geometry, such as vertex buffers, and possibly a BLAS of its own for that geometry
 struct BlasEntry {
   // input contains legacy or replacements (the data can be on CPU or GPU)
   //  - Data on CPU is guaranteed to be alive during draw call's submission.
@@ -1079,10 +1083,34 @@ struct BlasEntry {
   // Frame when the vertex data of this geometry was last updated, used to detect static geometries
   uint32_t frameLastUpdated = kInvalidFrameIndex;
 
+  // Holds a BLAS of this geometry alone, when it is not merged with others.
+  // This also holds a static BLAS, despite the name.
   Rc<PooledBlas> dynamicBlas = nullptr;
+  // Holds the frameLastUpdated that dynamicBlas was last built or updated with.
+  // A geometry can change while all its instances are hidden, and this tells that its BLAS misses the change.
+  uint32_t dynamicBlasGeometryFrame = kInvalidFrameIndex;
+
+  // Is true when this geometry gets a static BLAS under rtx.staticBlas: a BLAS of its own, built once for trace speed and compacted. Skinned geometries do not get one.
+  // AccelManager decides it once per scene pass for all instances of the geometry, so that they all take the same route.
+  // It only holds for the scene pass in staticBlasPass, so use AccelManager::isStaticBlas to read it.
+  bool staticBlas = false;
+  // Holds the scene pass that last decided staticBlas.
+  uint32_t staticBlasPass = 0;
+  // Records whether that pass changed staticBlas.
+  bool staticBlasChanged = false;
+  // Holds the geometry flags of this geometry's first draw in the scene pass that is not point-instanced, which its other such draws are compared with.
+  VkGeometryFlagsKHR staticBlasGeometryFlags = 0;
+  // Records whether staticBlasGeometryFlags holds a draw of the current scene pass.
+  bool staticBlasGeometryFlagsRecorded = false;
+  // Is set once instances of this geometry have had different geometry flags, which then keeps it out of a static BLAS.
+  // This stops the geometry from switching back and forth, and recompacting each time, while an instance with other flags enters and leaves the scene.
+  // Such a geometry also goes to merged BLASes, which keep each instance's flags, except for point instancers, which always get a BLAS of their own.
+  bool hasMixedGeometryFlags = false;
 
   std::vector<VkAccelerationStructureGeometryKHR> buildGeometries;
   std::vector<VkAccelerationStructureBuildRangeInfoKHR> buildRanges;
+  // Holds the frameLastUpdated that buildGeometries and buildRanges were filled with.
+  uint32_t buildGeometriesFrame = kInvalidFrameIndex;
 
   BlasEntry() = default;
 

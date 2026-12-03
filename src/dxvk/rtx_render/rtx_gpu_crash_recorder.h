@@ -50,7 +50,7 @@ public:
 
   void recordScene(
     uint32_t frameId,
-    uint64_t sceneGeneration,
+    uint32_t scenePass,
     const std::vector<RtInstance*>& instances,
     const std::vector<Rc<PooledBlas>>& pooledBlases,
     const std::vector<Rc<PooledBlas>>& activeDynamicBlases);

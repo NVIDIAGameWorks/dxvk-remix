@@ -2591,7 +2591,7 @@ namespace dxvk {
 
       // If there are enough vertices left in the strip to fit one more beam, after the separator pair,
       // skip the separator and load the first two indices of the next beam.
-      if (index <= geometryData.indexCount - 8) {
+      if (geometryData.indexCount - static_cast<uint32_t>(index) >= 8) {
         index += 4;
         indices[0] = bufferData.getIndex(index);
         indices[1] = bufferData.getIndex(index + 1);
