@@ -3572,9 +3572,8 @@ namespace dxvk {
         ImGui::TextColored(ImVec4{ 250 / 255.F, 176 / 255.F, 50 / 255.F, 1.F }, "Hot-reloading active.");
         ImGui::Dummy({ 0, 2 });
       }
-      ImGui::BeginDisabled(!RtxOptions::TextureManager::samplerFeedbackEnable());
       {
-        if (RtxOptions::TextureManager::fixedBudgetEnable() && RtxOptions::TextureManager::samplerFeedbackEnable()) {
+        if (RtxOptions::TextureManager::fixedBudgetEnable()) {
           if (RemixGui::DragFloatMB_showGB("Texture Budget##1",
                                         &RtxOptions::TextureManager::fixedBudgetMiBObject(),
                                         0.5f, 1.f, 32.f, "%.1f GB", ImGuiSliderFlags_NoRoundToFormat)) {
@@ -3583,20 +3582,24 @@ namespace dxvk {
         } else {
           // always disabled drag float just to show the available texture cache budget
           ImGui::BeginDisabled(true);
-          const char* formatstr = RtxOptions::TextureManager::samplerFeedbackEnable()
-            ? "%.1f GB"
-            : "UNB%0.0fUND";
           static float s_dummy{};
-          s_dummy = RtxOptions::TextureManager::samplerFeedbackEnable()
-            ? float(g_streamedTextures_budgetBytes) / 1024.F / 1024.F / 1024.F
-            : 0.F;
-          RemixGui::DragFloat("Texture Cache##2", &s_dummy, 0.5f, 1.f, 32.f, formatstr, ImGuiSliderFlags_NoRoundToFormat);
+          s_dummy = float(g_streamedTextures_budgetBytes) / 1024.F / 1024.F / 1024.F;
+          RemixGui::DragFloat("Texture Cache##2", &s_dummy, 0.5f, 1.f, 32.f, "%.1f GB", ImGuiSliderFlags_NoRoundToFormat);
           ImGui::EndDisabled();
         }
       }
-      {
-        ImGui::BeginDisabled(RtxOptions::TextureManager::fixedBudgetEnable());
-        if (RemixGui::DragInt("of VRAM is dedicated to Textures",
+      // The budget controls, strongest first: a fixed budget overrides the other two,
+      // and the GPU memory limit caps the VRAM percentage (the lower of the two applies)
+      if (RemixGui::Checkbox("Force Fixed Texture Budget", &RtxOptions::TextureManager::fixedBudgetEnableObject())) {
+        // budgeting technique changed => ask DXVK to return unused VRAM chunks to OS to better represent consumption
+        ctx->getCommonObjects()->getSceneManager().requestVramCompaction();
+      }
+      if (!RtxOptions::TextureManager::fixedBudgetEnable()) {
+        if (RemixGui::Checkbox("Limit Texture Budget by GPU Memory",
+                               &RtxOptions::TextureManager::limitBudgetByGpuMemoryObject())) {
+          ctx->getCommonObjects()->getSceneManager().requestVramCompaction();
+        }
+        if (RemixGui::DragInt("VRAM Dedicated to Textures",
                             &RtxOptions::TextureManager::budgetPercentageOfAvailableVramObject(),
                             10.F,
                             10,
@@ -3604,18 +3607,14 @@ namespace dxvk {
                             "%d%%")) {
           ctx->getCommonObjects()->getSceneManager().requestVramCompaction();
         }
-        ImGui::EndDisabled();
       }
-      if (RemixGui::Checkbox("Force Fixed Texture Budget", &RtxOptions::TextureManager::fixedBudgetEnableObject())) {
-        // budgeting technique changed => ask DXVK to return unused VRAM chunks to OS to better represent consumption
-        ctx->getCommonObjects()->getSceneManager().requestVramCompaction();
-      }
-      ImGui::EndDisabled();
 
       ImGui::Dummy({ 0, 2 });
       if (RemixGui::CollapsingHeader("Advanced##texstream", collapsingHeaderClosedFlags)) {
         ImGui::Indent();
         ImGui::Text("Streamed Texture VRAM usage: %.1f GB", float(g_streamedTextures_usedBytes) / 1024.F / 1024.F / 1024.F);
+        RemixGui::DragInt("Max Texture Resolution", &RtxOptions::TextureManager::maxResolutionObject(),
+                          256.f, 0, 1 << 16, "%d", ImGuiSliderFlags_Logarithmic);
         ImGui::Dummy({ 0, 2 });
         RemixGui::Separator();
         ImGui::Dummy({ 0, 2 });
@@ -3627,7 +3626,7 @@ namespace dxvk {
         ImGui::Dummy({ 0, 2 });
         RemixGui::Separator();
         ImGui::Dummy({ 0, 2 });
-        if (ImGui::Button("Demote All Textures")) {
+        if (ImGui::Button("Clear Texture Cache")) {
           ctx->getCommonObjects()->getSceneManager().requestTextureVramFree();
         }
         RemixGui::Checkbox("Reload Textures on Window Resize", &RtxOptions::reloadTextureWhenResolutionChangedObject());

@@ -1627,7 +1627,7 @@ namespace {
 
         // Ensures a texture stays in VidMem
         uint32_t unused;
-        ctx->getCommonObjects()->getSceneManager().trackTexture(domeLight.texture, unused, true, true);
+        ctx->getCommonObjects()->getSceneManager().trackTexture(domeLight.texture, unused, true, false);
 
         auto& lightMgr = ctx->getCommonObjects()->getSceneManager().getLightManager();
         lightMgr.addExternalDomeLight(cHandle, domeLight);

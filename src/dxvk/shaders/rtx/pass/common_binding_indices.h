@@ -66,6 +66,8 @@
 
 #define SAMPLER_FEEDBACK_INVALID           uint16_t(0xFFFF)
 #define SAMPLER_FEEDBACK_MAX_TEXTURE_COUNT uint16_t(0xFFFF)
+#define SAMPLER_FEEDBACK_REFERENCE_SIZE_LOG2 15 // levels are relative to a 32768 texture, the largest one streamed
+#define SAMPLER_FEEDBACK_LEVEL_COUNT (SAMPLER_FEEDBACK_REFERENCE_SIZE_LOG2 + 1) // per texture a sample count per level
 
 // Note: Light array may only be up to a size of 2^16-1, allowing the last index to be
 // used for an invalid index similar to the max binding index for materials.

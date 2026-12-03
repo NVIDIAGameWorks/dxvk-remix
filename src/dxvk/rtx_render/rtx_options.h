@@ -1174,11 +1174,23 @@ namespace dxvk {
                  "this budget, then those textures will be loaded at lower quality.  Important note, it's impossible to perfectly "
                  "match the budget while maintaining reasonable quality levels, so use this as more of a guideline.  If the "
                  "replacements assets are simply too large for the target GPUs available vid mem, we may end up going overbudget "
-                 "regularly.  Defaults to 50% of the available VRAM.");
+                 "regularly.  Defaults to 50% of the available VRAM; "
+                 "rtx.texturemanager.limitBudgetByGpuMemory caps it.");
+      RTX_OPTION("rtx.texturemanager", bool, limitBudgetByGpuMemory, true,
+                 "Limits the texture budget by the GPU's memory size: 512 MiB up to 6 GiB, 1 GiB up to 8 GiB, 2 GiB up to 10 GiB, "
+                 "3 GiB up to 12 GiB, 4 GiB up to 16 GiB, 6 GiB up to 24 GiB, a quarter of the memory above.\n"
+                 "The available VRAM counts neither the memory other applications take later nor the geometry a new scene loads, "
+                 "so a percentage of it can fill a smaller GPU.\n"
+                 "Not used with rtx.texturemanager.fixedBudgetEnable.");
       RTX_OPTION("rtx.texturemanager", bool, fixedBudgetEnable, false, "If true, rtx.texturemanager.fixedBudgetMiB is used instead of rtx.texturemanager.budgetPercentageOfAvailableVram.");
       RTX_OPTION_ARGS("rtx.texturemanager", int, fixedBudgetMiB, 2048, "Fixed-size VRAM budget for replacement textures. In mebibytes. To use, set rtx.texturemanager.fixedBudgetEnable to True.",
                       args.minValue = 256,
                       args.maxValue = 1024 * 32);
+      RTX_OPTION_ARGS("rtx.texturemanager", int, maxResolution, 0,
+                      "Largest mip of a streamed replacement texture kept in VRAM, in texels (2048 drops the 4096 mip "
+                      "of 4K textures). 0 = no limit, or 2048 on a low-memory GPU (rtx.lowMemoryGpu).",
+                      args.minValue = 0,
+                      args.maxValue = 1 << 16);
       RTX_OPTION_ENV("rtx.texturemanager", bool, samplerFeedbackEnable, true, "DXVK_TEXTURES_SAMPLER_FEEDBACK_ENABLE",
                  "Enable texture sampler feedback. If true, a texture prioritization logic considers the amount of mip-levels that was sampled by a GPU while rendering a scene."
                  "(For example, if a texture is in the distance, it will have a lower priority compared to a texture rendered just in front of the camera).");
