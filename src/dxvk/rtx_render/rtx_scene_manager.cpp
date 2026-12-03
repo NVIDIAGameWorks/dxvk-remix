@@ -220,9 +220,13 @@ namespace dxvk {
   }
 
   bool SceneManager::hasRenderableScene() const {
-    return m_gpuResidentScene != nullptr
-      ? gpuResidentSceneHasRenderableSurfaces(*m_gpuResidentScene)
-      : m_accelManager.getSurfaceBuffer() != nullptr;
+    if (m_gpuResidentScene != nullptr) {
+      return gpuResidentSceneHasRenderableSurfaces(*m_gpuResidentScene);
+    }
+
+    // Surfaces with a zero instance mask can exist without any TLAS instances, which leaves the TLAS unbuilt.
+    return m_accelManager.getSurfaceBuffer() != nullptr &&
+           m_device->getCommon()->getResources().getTLAS(Tlas::Opaque).accelStructure != nullptr;
   }
 
   bool SceneManager::isPreviousFrameSceneAvailable() const {
@@ -404,7 +408,7 @@ namespace dxvk {
     // dirty check would dereference those (now-freed) pointers. The per-instance
     // onInstanceDestroyed -> removeInstanceFromBucketCache hook only patches the index
     // map, not the vectors, so a bulk reset must drop the cache wholesale.
-    m_accelManager.clear();
+    m_accelManager.clear(ctx.ptr());
 
     // Instance destruction fires onInstanceDestroyed -> releaseSurfaceMaterial for every
     // game-submitted instance, decrementing texture ref counts and feature counts.
@@ -784,7 +788,7 @@ namespace dxvk {
                                       m_device->getCurrentFrameId());
     }
     m_instanceManager.onFrameEnd();
-    m_previousFrameSceneAvailable = raytracedThisFrame && RtxOptions::enablePreviousTLAS();
+    m_previousFrameSceneAvailable = raytracedThisFrame && !sceneCleared && RtxOptions::enablePreviousTLAS();
 
     if (raytracedThisFrame) {
       std::lock_guard lock { m_drawCallMeta.mutex };
