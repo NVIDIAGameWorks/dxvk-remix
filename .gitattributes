@@ -20,6 +20,17 @@
 # DEALINGS IN THE SOFTWARE.
 #############################################################################
 
+# Text files are stored with LF. Windows shell scripts are checked out with CRLF, and POSIX shell scripts with LF.
+* text=auto
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.sh text eol=lf
+scripts-common/packman/packman text eol=lf
+
+# The signed packman bootstrap keeps its original CRLF bytes so its signature stays valid.
+scripts-common/packman/bootstrap/configure.ps1 -text
+
 # Note: Not quite accurate highlighting as we use a mix of GLSL, HLSL and Slang
 # syntax, but this gives better highlighting versus not having any. GLSL chosen
 # over HLSL as while Slang is more like HLSL we use GLSL-esque type names more
