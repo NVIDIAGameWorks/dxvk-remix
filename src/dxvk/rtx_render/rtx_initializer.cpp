@@ -25,6 +25,7 @@
 #include "rtx_scene_manager.h"
 #include "rtx_asset_replacer.h"
 #include "rtx_options.h"
+#include "rtx_opacity_micromap_manager.h"
 #include "../../util/thread.h"
 #include "dxvk_context.h"
 #include "dxvk_device.h"
@@ -115,6 +116,9 @@ namespace dxvk {
     ShaderManager::getInstance()->addGlobalExtraLayout(pCommon->getSceneManager().getBindlessResourceManager().getGlobalBindlessTableLayout(BindlessResourceManager::Buffers));
     ShaderManager::getInstance()->addGlobalExtraLayout(pCommon->getSceneManager().getBindlessResourceManager().getGlobalBindlessTableLayout(BindlessResourceManager::Textures));
     ShaderManager::getInstance()->addGlobalExtraLayout(pCommon->getSceneManager().getBindlessResourceManager().getGlobalBindlessTableLayout(BindlessResourceManager::Samplers));
+
+    // Opacity micromap support selects the ray tracing pipeline variants, so it has to be known before prewarming picks them.
+    RtxOptions::setIsOpacityMicromapSupported(OpacityMicromapManager::checkIsOpacityMicromapSupported(*m_device));
 
     // Need to promote all of the hardware support Options before prewarming shaders.
     RtxOptionManager::applyPendingValues(m_device, /* forceOnChange */ true);
