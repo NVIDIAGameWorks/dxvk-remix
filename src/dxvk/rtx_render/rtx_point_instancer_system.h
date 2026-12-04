@@ -22,6 +22,7 @@
 #pragma once
 
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 #include "../dxvk_format.h"
@@ -63,7 +64,7 @@ namespace dxvk {
     * Consumed by dispatchCulling() to drive the GPU compute.
     */
   struct PointInstancerBatch {
-    std::shared_ptr<const std::vector<Matrix4>> transforms; // Source instanceToObject transforms (CPU data, uploaded per batch)
+    std::shared_ptr<const std::vector<Matrix4>> transforms; // Source instanceToObject transforms (CPU data, uploaded and kept GPU resident)
     Matrix4 objectToWorld;                         // Object-to-world for this instancer
     Matrix4 prevObjectToWorld;                     // Previous-frame object-to-world (for motion vectors in surface data)
     uint32_t instanceCount;                        // Number of input transforms
@@ -98,6 +99,11 @@ namespace dxvk {
                          const std::vector<PointInstancerBatch>& batches,
                          const Vector3& cameraPosition);
 
+    // If the source array is gone then release the transform buffers for it
+    void garbageCollect();
+
+    void clear(std::vector<Rc<DxvkBuffer>>& clearedBuffers);
+
     /**
       * Displays ImGui settings for the point instancer culling system.
       */
@@ -108,6 +114,18 @@ namespace dxvk {
     static bool isEnabled()   { return enable(); }
     static float getCullingRadius()    { return cullingRadius(); }
     static float getFadeStartRadius()  { return fadeStartRadius(); }
+
+    // Tracks if a transform range has changed.
+    struct UploadedArray {
+      std::weak_ptr<const std::vector<Matrix4>> transforms; // Doesn't keep the array alive; a freed one never matches
+      uint32_t count{};
+
+      // Note: we compare only pointers to avoid per-item compare
+      // as usually point-instancers are static and not animated!
+      bool matchesLoosely(const PointInstancerBatch& batch) const {
+        return transforms.lock() == batch.transforms && count == batch.instanceCount;
+      }
+    };
 
   private:
     // -- RTX Options --------------------------------------------------------
@@ -143,7 +161,30 @@ namespace dxvk {
 
     // -- GPU resources ------------------------------------------------------
 
-    Rc<DxvkBuffer> m_cb;            // Per-dispatch constant buffer
-    Rc<DxvkBuffer> m_transformsGpu; // Reused upload buffer for input transforms
+    Rc<DxvkBuffer> m_batchesGpu;          // Per-batch constants of the frame's single dispatch
+    Rc<DxvkBuffer> m_workgroupBatchesGpu; // The batch index of each workgroup
+    Rc<DxvkBuffer> m_packedTransformsGpu; // The batches' transforms, gathered from their resident buffers
+
+    // Optimization: the arrays gathered into m_packedTransformsGpu, to skip the gather in frames where they stay the same
+    std::vector<UploadedArray> m_uploadedArrays;
+
+    // Source transform arrays are immutable anyway so each one is uploaded once and stays resident while it's in use
+    // API instancing creates a new array every frame
+
+    struct CachedTransforms {
+      std::weak_ptr<const std::vector<Matrix4>> source;  // To detect an array that was freed but whose address was reused
+      Rc<DxvkBuffer> buffer;
+      uint32_t lastUsedFrame = 0;
+    };
+
+    static constexpr uint32_t kTransformCacheMaxIdleFrames = 60;
+    static constexpr size_t kMaxFreeTransformBuffers = 8;
+
+    const Rc<DxvkBuffer>& getTransformsBuffer(const Rc<DxvkContext>& ctx,
+                                              const std::shared_ptr<const std::vector<Matrix4>>& transforms);
+    Rc<DxvkBuffer> findFreeTransformsBuffer(size_t size);
+
+    std::unordered_map<const std::vector<Matrix4>*, CachedTransforms> m_transformCache;
+    std::vector<Rc<DxvkBuffer>> m_freeTransformBuffers;
   };
 }
