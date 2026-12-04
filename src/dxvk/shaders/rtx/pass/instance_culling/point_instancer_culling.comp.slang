@@ -22,10 +22,8 @@
 
 // GPU compute shader for radius-based culling of USD PointInstancer instances.
 //
-// Every thread writes a full VkAccelerationStructureInstanceKHR entry into the
-// TLAS instance buffer unconditionally.  Visible instances get the real mask;
-// culled instances get mask=0 so the TLAS builder ignores them.  This avoids
-// any divergent early-outs and guarantees no stale data in the buffer.
+// Visible instances get a complete VkAccelerationStructureInstanceKHR entry.
+// Inactive entries only need the null BLAS reference
 //
 // Each PointInstancer instance gets its own surface entry so that it can have a
 // unique surface ID in the customInstanceIndex field.  The CPU reserves N contiguous
@@ -33,6 +31,11 @@
 // the template surface to each instance's slot and patches per-instance
 // objectToWorld/prevObjectToWorld/normalObjectToWorld transforms.  The copies keep
 // the template's surfaceMaterialIndex, so material slots are not duplicated.
+//
+// Culled instances get a null BLAS reference which the builder ignores
+// Their surfaces don't need to be written because rays cannot hit them
+// The only exception is that a non-updating NEE cache could potentially read them
+// so in that case write all the surfaces
 
 #include "rtx/pass/instance_culling/point_instancer_culling_bindings.slangh"
 
@@ -81,31 +84,46 @@ void main(uint3 threadId : SV_DispatchThreadID) {
 
   uint mask = visible ? cb.instanceMask : 0;
 
+  const bool skipSurfaceWrites = (cb.flags & POINT_INSTANCER_CULLING_FLAG_SKIP_SURFACE_WRITES) != 0;
+  const bool writeCulledSurfaces = (cb.flags & POINT_INSTANCER_CULLING_FLAG_WRITE_CULLED_SURFACES) != 0;
+
+  // We need to write the first instance surface because it gets mapped across frames
+  const bool writeSurface = !skipSurfaceWrites && (visible || instanceIdx == 0 || writeCulledSurfaces);
+
   // === Per-instance surface data: copy template and patch transforms ===
 
-  // Each instance gets its own surface index: baseSurfaceIndex + instanceIdx.
-  // Copy the template surface, then patch per-instance transforms using
-  // the Surface struct properties so that any future layout changes are
-  // reflected here automatically.
-  Surface surface = surfaceBuffer[cb.baseSurfaceIndex];
+  if (writeSurface) {
+    // per-instance surface index = baseSurfaceIndex + instanceIdx
+    // Copy the template surface and then write instance transforms
+    Surface surface = surfaceBuffer[cb.baseSurfaceIndex];
 
-  float4x4 prevFull = mul(cb.prevObjectToWorld, instanceToObject);
-  float3x3 normalMat = transpose(inverse((float3x3)fullTransform));
+    float4x4 prevFull = mul(cb.prevObjectToWorld, instanceToObject);
+    float3x3 normalMat = transpose(inverse((float3x3)fullTransform));
 
-  surface.objectToWorld       = (mat4x3)fullTransform;
-  surface.prevObjectToWorld   = (mat4x3)prevFull;
-  surface.normalObjectToWorld = normalMat;
+    surface.objectToWorld       = (mat4x3)fullTransform;
+    surface.prevObjectToWorld   = (mat4x3)prevFull;
+    surface.normalObjectToWorld = normalMat;
 
-  surfaceBuffer[cb.baseSurfaceIndex + instanceIdx] = surface;
+    surfaceBuffer[cb.baseSurfaceIndex + instanceIdx] = surface;
+  }
 
-  // === Write VkAccelerationStructureInstanceKHR unconditionally ===
+  uint byteOffset = cb.instanceBufferOffset + instanceIdx * kVkAccelInstanceSize;
+
+  // We still need to write the culled entries because the entry positions will move every frame
+  // A null BLAS reference makes the instance inactive so the builder ignores the rest of the entry
+  // Write the null references into the instance buffer at the offsets
+  if (!visible) {
+    instanceBuffer.Store(byteOffset + 48, 0u); // see below: instanceCustomIndex:24 | mask:8
+    instanceBuffer.Store(byteOffset + 56, 0u); // see below: accelerationStructureReference (uint64LE)
+    instanceBuffer.Store(byteOffset + 60, 0u);
+    return;
+  }
 
   // VkTransformMatrixKHR is a 3x4 ROW-major matrix.
   // In HLSL/Slang, matrix[i] returns row i, so we write each row directly:
   //   Row 0 = fullTransform[0] = (r00, r01, r02, tx)
   //   Row 1 = fullTransform[1] = (r10, r11, r12, ty)
   //   Row 2 = fullTransform[2] = (r20, r21, r22, tz)
-  uint byteOffset = cb.instanceBufferOffset + instanceIdx * kVkAccelInstanceSize;
 
   // Row 0
   instanceBuffer.Store(byteOffset +  0, asuint(fullTransform[0].x));

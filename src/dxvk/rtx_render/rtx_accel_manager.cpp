@@ -99,6 +99,7 @@ namespace dxvk {
     if (m_surfaceBuffer != nullptr) {
       m_clearedBuffers.push_back(std::move(m_surfaceBuffer));
     }
+    m_device->getCommon()->metaPointInstancerSystem().clear(m_clearedBuffers);
     m_vkInstanceBuffer = nullptr;
     m_surfaceBuffer = nullptr;
     for (uint32_t type = 0; type < Tlas::Count; ++type) {
@@ -183,6 +184,8 @@ namespace dxvk {
       }
       ++i;
     }
+
+    m_device->getCommon()->metaPointInstancerSystem().garbageCollect();
   }
   
   void AccelManager::retireDynamicBlas(BlasEntry& blasEntry) {

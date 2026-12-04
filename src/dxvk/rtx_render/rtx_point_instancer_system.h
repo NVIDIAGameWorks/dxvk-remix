@@ -22,6 +22,7 @@
 #pragma once
 
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 #include "../dxvk_format.h"
@@ -63,7 +64,7 @@ namespace dxvk {
     * Consumed by dispatchCulling() to drive the GPU compute.
     */
   struct PointInstancerBatch {
-    std::shared_ptr<const std::vector<Matrix4>> transforms; // Source instanceToObject transforms (CPU data, uploaded per batch)
+    std::shared_ptr<const std::vector<Matrix4>> transforms; // Source instanceToObject transforms (CPU data, uploaded and kept GPU resident)
     Matrix4 objectToWorld;                         // Object-to-world for this instancer
     Matrix4 prevObjectToWorld;                     // Previous-frame object-to-world (for motion vectors in surface data)
     uint32_t instanceCount;                        // Number of input transforms
@@ -97,6 +98,11 @@ namespace dxvk {
                          const Rc<DxvkBuffer>& surfaceBuffer,
                          const std::vector<PointInstancerBatch>& batches,
                          const Vector3& cameraPosition);
+
+    // If the source array is gone then release the transform buffers for it
+    void garbageCollect();
+
+    void clear(std::vector<Rc<DxvkBuffer>>& clearedBuffers);
 
     /**
       * Displays ImGui settings for the point instancer culling system.
@@ -144,6 +150,24 @@ namespace dxvk {
     // -- GPU resources ------------------------------------------------------
 
     Rc<DxvkBuffer> m_cb;            // Per-dispatch constant buffer
-    Rc<DxvkBuffer> m_transformsGpu; // Reused upload buffer for input transforms
+
+    // Source transform arrays are immutable anyway so each one is uploaded once and stays resident while it's in use
+    // API instancing creates a new array every frame
+
+    struct CachedTransforms {
+      std::weak_ptr<const std::vector<Matrix4>> source;  // To detect an array that was freed but whose address was reused
+      Rc<DxvkBuffer> buffer;
+      uint32_t lastUsedFrame = 0;
+    };
+
+    static constexpr uint32_t kTransformCacheMaxIdleFrames = 60;
+    static constexpr size_t kMaxFreeTransformBuffers = 8;
+
+    const Rc<DxvkBuffer>& getTransformsBuffer(const Rc<DxvkContext>& ctx,
+                                              const std::shared_ptr<const std::vector<Matrix4>>& transforms);
+    Rc<DxvkBuffer> findFreeTransformsBuffer(size_t size);
+
+    std::unordered_map<const std::vector<Matrix4>*, CachedTransforms> m_transformCache;
+    std::vector<Rc<DxvkBuffer>> m_freeTransformBuffers;
   };
 }

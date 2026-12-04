@@ -38,10 +38,14 @@ struct PointInstancerCullingConstants {
   uint blasRefLo;             // Lower 32 bits of BLAS device address
   uint blasRefHi;             // Upper 32 bits of BLAS device address
   uint instanceBufferOffset;  // Byte offset of first placeholder in the TLAS instance buffer
-  uint pad0;
+  uint flags;                 // POINT_INSTANCER_CULLING_FLAG_*
   uint pad1;
   uint pad2;
 };
+
+// Skip writing surfaces because the primary batch already did that
+#define POINT_INSTANCER_CULLING_FLAG_SKIP_SURFACE_WRITES (1u << 0)
+#define POINT_INSTANCER_CULLING_FLAG_WRITE_CULLED_SURFACES (1u << 1)
 
 #define POINT_INSTANCER_CULLING_BINDING_CONSTANTS         50
 #define POINT_INSTANCER_CULLING_BINDING_TRANSFORMS_INPUT  51
