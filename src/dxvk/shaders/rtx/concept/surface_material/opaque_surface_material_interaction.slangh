@@ -1256,37 +1256,57 @@ bool opaqueSurfaceMaterialInteractionCalcLobeProbability(
   // Note: Albedo and Base Reflectivity already have opacity baked into them which is why opacity does not need to be specified
   // in the albedo approximations below.
   const vec3 albedo = opaqueSurfaceMaterialInteraction.albedo;
-  const vec3 fresnel =
-    evalOpaqueSchlickFresnel(opaqueSurfaceMaterialInteraction.baseReflectivity, normalDotOutputDirection);
+  const vec3 specularAlbedo = saturate(evalSpecularSamplingAlbedoGGXSchlick(
+    opaqueSurfaceMaterialInteraction.baseReflectivity,
+    opaqueSurfaceMaterialInteraction.isotropicRoughness,
+    normalDotOutputDirection));
+  // The diffuse factor uses the estimate that reduces the bias at low base reflectivity,
+  // so that a grazing view does not zero the weight of a diffuse lobe that still contributes.
+  const vec3 diffuseAlbedoFactor = vec3(1.0f) - saturate(evalSpecularAlbedoGGXSchlick(
+    opaqueSurfaceMaterialInteraction.baseReflectivity,
+    opaqueSurfaceMaterialInteraction.isotropicRoughness,
+    normalDotOutputDirection));
 
-  // Note: I think these should be using a preintegrated albedo calculation (e.g. the EnvBRDF approximation for specular
-  // albedo), but I am not 100% sure if that is the intended "ideal" quantity to be using for a lobe's weight (when only the outgoing
-  // view direction is known, not the yet to be sampled input direction). For now, just using simplified albedo approximations as these
-  // at least directly cancel with terms in the BRDF which should help reduce variance a little.
+  // Integrated specular albedo captures the roughness-dependent energy split before an input direction is sampled.
   // Note: Perceptual luminance also used to reduce tristimulus color to a single probability value to hopefully look better to
   // the human eye than a simple average. This is done at the very end of calculations so that interactions between colors take
   // effect rather than being reduced to a single value too soon.
-  const float diffuseReflectionAlbedoApprox = calcBt709Luminance((vec3(1.0f) - fresnel) * albedo);
-  const float specularReflectionAlbedoApprox = calcBt709Luminance(fresnel);
+  const float diffuseReflectionAlbedoApprox = calcBt709Luminance(diffuseAlbedoFactor * albedo);
+  const float specularReflectionAlbedoApprox = calcBt709Luminance(specularAlbedo);
   const float opacityTransmissionAlbedoApprox = 1.0f - opaqueSurfaceMaterialInteraction.opacity;
-  const float diffuseTransmissionAlbedoApprox = calcBt709Luminance(vec3(1.0f) - fresnel);
+  float diffuseTransmissionAlbedoApprox = 0.0f;
+  if (isThinOpaqueSubsurface)
+  {
+    const SubsurfaceMaterial subsurfaceMaterial =
+      subsurfaceMaterialCreate(opaqueSurfaceMaterialInteraction.subsurfaceMaterialInteraction);
+    diffuseTransmissionAlbedoApprox =
+      calcBt709Luminance(diffuseAlbedoFactor * subsurfaceMaterial.singleScatteringAlbedo);
+  }
 
   // Calculate lobe probabilities
 
   diffuseReflectionProbability = diffuseReflectionAlbedoApprox;
   specularReflectionProbability = specularReflectionAlbedoApprox;
   opacityTransmissionProbability = opacityTransmissionAlbedoApprox;
-  diffuseTransmissionProbability = isThinOpaqueSubsurface ? diffuseTransmissionAlbedoApprox : 0.0f;
+  diffuseTransmissionProbability = diffuseTransmissionAlbedoApprox;
 
   // Todo: Pass raytraceArgs in in the future if accessing these constants poses a problem later.
   adjustProbabilityValue(
     diffuseReflectionProbability,
     uint16BitsToF32(cb.opaqueDiffuseLobeSamplingProbabilityZeroThreshold),
     uint16BitsToF32(cb.minOpaqueDiffuseLobeSamplingProbability));
+
+  // The specular zero threshold also tests the Fresnel term at the view direction.
+  // The integrated albedo of a rough surface falls below the threshold at grazing angles, where the lobe still reflects.
+  const float specularFresnel = calcBt709Luminance(evalOpaqueSchlickFresnel(
+    opaqueSurfaceMaterialInteraction.baseReflectivity, normalDotOutputDirection));
+
   adjustProbabilityValue(
     specularReflectionProbability,
+    specularFresnel,
     uint16BitsToF32(cb.opaqueSpecularLobeSamplingProbabilityZeroThreshold),
     uint16BitsToF32(cb.minOpaqueSpecularLobeSamplingProbability));
+
   adjustProbabilityValue(
     opacityTransmissionProbability,
     uint16BitsToF32(cb.opaqueOpacityTransmissionLobeSamplingProbabilityZeroThreshold),

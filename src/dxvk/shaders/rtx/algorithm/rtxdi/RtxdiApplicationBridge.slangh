@@ -893,10 +893,14 @@ SurfaceMaterialInteractionSplitWeight RAB_CalculateBRDF(vec3 L, RAB_Surface surf
 float RAB_GetGITargetPdfForSurface(vec3 radiance, vec3 position, RAB_Surface surface)
 {
   vec3 L = normalize(position - surface.minimalSurfaceInteraction.position);
+  const bool allowThinOpaqueTransmission =
+    !cb.sssArgs.disableThinOpaqueInSecondaryRays &&
+    cb.sssArgs.enableThinOpaque &&
+    isThinOpaqueSubsurfaceMaterial(surface.opaqueSurfaceMaterialInteraction);
 
   if ((dot(L, surface.minimalSurfaceInteraction.geometryNormal) <= 0.0f ||
        dot(L, surface.opaqueSurfaceMaterialInteraction.shadingNormal) <= 0.0f) &&
-      (!cb.sssArgs.enableThinOpaque || !isThinOpaqueSubsurfaceMaterial(surface.opaqueSurfaceMaterialInteraction)))
+      !allowThinOpaqueTransmission)
   {
     return 0;
   }

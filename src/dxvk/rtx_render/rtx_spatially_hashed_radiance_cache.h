@@ -74,7 +74,24 @@ namespace dxvk {
                  "Traces update paths in the same dispatch as query paths, like NRC traces its training paths, instead of in a separate update pass.\n"
                  "This removes the fixed cost of the separate pass, but queries then read the cache resolved in the previous frame, which delays lighting changes by a frame.\n"
                  "Medium enables this option. High and Ultra disable it. Use Custom graphics settings to override it manually.");
-      RTX_OPTION("rtx.spatiallyHashedRadianceCache", uint32_t, downscaleFactor, 5,
+      RTX_OPTION("rtx.spatiallyHashedRadianceCache", bool, queryForThinOpaquePrimaryView, false,
+                 "Queries SHaRC at primary thin-opaque surfaces independently of secondary-ray thin-opaque simplification.\n"
+                 "A successful query replaces the traced indirect lighting with cached radiance. Direct lighting stays path traced.\n"
+                 "SHaRC update paths continue to evaluate full thin-opaque transport.\n"
+                 "The first BSDF sample is shared with rendering and always retains thin-opaque transport in SHaRC mode.");
+      RTX_OPTION("rtx.spatiallyHashedRadianceCache", bool, primaryQuerySpatialJitter, true,
+                 "Jitters thin-opaque primary cache queries over a disk tangent to the surface.\n"
+                 "Softens voxel boundaries at the cost of temporal noise and spatial blur. Training is unchanged.");
+      RTX_OPTION("rtx.spatiallyHashedRadianceCache", float, primaryQuerySpatialJitterRadius, 1.f,
+                 "Radius of the thin-opaque primary query jitter disk in voxel units, clamped to [0, 1].\n"
+                 "Larger radii smooth a wider neighborhood and may blur lighting. Training is unchanged.");
+      RTX_OPTION("rtx.spatiallyHashedRadianceCache", bool, primaryQueryLodJitter, true,
+                 "Stochastically selects adjacent cache LODs near thin-opaque primary query LOD boundaries.\n"
+                 "Softens LOD transitions with temporal noise; missing cache entries may require an unjittered lookup. Training is unchanged.");
+      RTX_OPTION("rtx.spatiallyHashedRadianceCache", float, primaryQueryLodJitterWidth, 1.f,
+                 "Full width of each thin-opaque primary query LOD transition centered on an integer LOD boundary, clamped to [0, 1].\n"
+                 "Set to 0 for a hard transition. Adjacent LOD queries depend on available cache coverage; training is unchanged.");
+      RTX_OPTION("rtx.spatiallyHashedRadianceCache", uint32_t, downscaleFactor, 4,
                  "Controls SHaRC update resolution; a factor of N traces one update ray per N by N pixel block each frame.\n"
                  "Higher values reduce update cost but make cache coverage and lighting changes converge more slowly.\n"
                  "Only used when targetNumUpdateRecords is 0.");
@@ -96,9 +113,22 @@ namespace dxvk {
       RTX_OPTION("rtx.spatiallyHashedRadianceCache", float, voxelSize, 0.02f,
                  "Base world-space size of SHaRC voxels.\n"
                  "Higher values produce larger voxels with broader coverage but less spatial detail.");
-      RTX_OPTION("rtx.spatiallyHashedRadianceCache", uint32_t, maxNumFramesToAccumulate, 10,
-                 "Maximum number of frames accumulated in each SHaRC entry.\n"
+      RTX_OPTION("rtx.spatiallyHashedRadianceCache", uint32_t, maxNumFramesToAccumulate, 100,
+                 "Maximum number of frames accumulated in SHaRC entries.\n"
                  "Higher values reduce noise but respond more slowly to lighting changes.");
+      RTX_OPTION("rtx.spatiallyHashedRadianceCache", uint32_t, cellFilterMode, 2,
+                 "Experimental filtering for thin-opaque primary queries: 0: Off, 1: Spatial, 2: Spatiotemporal.\n"
+                 "Keeps raw SHaRC training unchanged and rejects incompatible or mixed-surface cells.\n"
+                 "Requires primary thin-opaque queries and Resolve; allocates about 262 MiB while active.");
+      RTX_OPTION("rtx.spatiallyHashedRadianceCache", float, cellFilterSpatialStrength, 1.f,
+                 "Blends compatible neighboring cell radiance into thin-opaque primary queries, clamped to [0, 1].\n"
+                 "Higher values suppress noise but can soften lighting detail. Raw training is unchanged.");
+      RTX_OPTION("rtx.spatiallyHashedRadianceCache", float, cellFilterFeedback, 0.95f,
+                 "Previous filtered radiance weight in Spatiotemporal mode, clamped to [0, 0.95].\n"
+                 "Higher values reduce temporal noise but respond more slowly to changing lighting.");
+      RTX_OPTION("rtx.spatiallyHashedRadianceCache", float, cellFilterNormalCosine, 0.8f,
+                 "Minimum surface-normal cosine for cell-filter neighbors, clamped to [0, 0.99].\n"
+                 "Higher values restrict filtering to more similarly oriented surfaces.");
       RTX_OPTION("rtx.spatiallyHashedRadianceCache", uint32_t, staleFrameNumber, 64,
                  "Maximum number of frames without new samples before a SHaRC entry is evicted.\n"
                  "Higher values retain coverage longer but can preserve stale data; SHaRC clamps the effective minimum to 8 frames.");
@@ -159,10 +189,12 @@ namespace dxvk {
     virtual void onDeactivation() override;
 
     void createSharcBuffers(Rc<DxvkContext>& ctx);
+    void prepareCellResources(Rc<DxvkContext>& ctx);
+    void releaseCellResources();
+    void dispatchCellResolve(RtxContext& ctx);
+    void dispatchCellFilter(RtxContext& ctx);
 
     bool isEnabled() const override;
-    void releaseResources();
-    void dispatchResolve(RtxContext& ctx, const Resources::RaytracingOutput& rtOutput);
 
     void copyUpdateCounters(RtxContext& ctx);
     void readAndResetUpdateCounters();
@@ -175,6 +207,16 @@ namespace dxvk {
     Rc<DxvkBuffer>         m_hashEntries;
     Rc<DxvkBuffer>         m_accumulation;
     Rc<DxvkBuffer>         m_resolved;
+    Rc<DxvkBuffer>         m_cellObservations;
+    Rc<DxvkBuffer>         m_cellGuidance;
+    Rc<DxvkBuffer>         m_cellFiltered[2];
+    Rc<DxvkBuffer>         m_cellState;
+    Rc<DxvkBuffer>         m_cellNeighborMask;
+    uint32_t              m_cellFilteredIndex = 0;
+    uint32_t              m_cellFilterMode = 0;
+    float                 m_cellFilterSpatialStrength = 0.f;
+    float                 m_cellFilterFeedback = 0.f;
+    float                 m_cellFilterNormalCosine = 0.f;
 
     // Holds the counters that the SHARC_UPDATE_COUNTER_* indices address.
     Rc<DxvkBuffer>         m_updateCounters;

@@ -56,6 +56,51 @@
 
 namespace Sharc
 {
+// Holds the full-transport estimates, which secondary queries read.
+// Every vertex stores them, except for a thin-opaque primary vertex while primary queries are on.
+static const uint kFullTransportLobeIndex = 0u;
+// Hold the contribution of one sampled lobe at thin-opaque primary vertices.
+// Updates scale their estimate by the probability of the lobe, and queries divide by their own.
+static const uint kPrimaryDiffuseReflectionLobeIndex = 1u;
+static const uint kPrimarySpecularReflectionLobeIndex = 2u;
+static const uint kPrimaryDiffuseTransmissionLobeIndex = 3u;
+static const uint kPrimaryOpacityTransmissionLobeIndex = 4u;
+
+// Returns the key space of the first sampled lobe, which the direct pass hands over as flags.
+// Only diffuse reflection clears the specular flag, and both diffuse lobes clear specular camera visibility.
+uint primaryThinOpaqueLobeIndex(bool lobeIsSpecular, bool lobeIsOpacityTransmission, bool isSpecularVisibilityPath)
+{
+  if (!lobeIsSpecular)
+  {
+    return kPrimaryDiffuseReflectionLobeIndex;
+  }
+
+  if (lobeIsOpacityTransmission)
+  {
+    return kPrimaryOpacityTransmissionLobeIndex;
+  }
+
+  return isSpecularVisibilityPath ? kPrimarySpecularReflectionLobeIndex : kPrimaryDiffuseTransmissionLobeIndex;
+}
+
+// Each lobe adds a multiple of this offset to the level, which gives it keys of its own.
+// The five lobes share the 9 bit level, and the distance to the camera produces far fewer levels than the offset.
+static const uint kLobeLevelBiasOffset = 100u;
+
+HashGridParameters getLobeGridParameters(HashGridParameters gridParameters, uint lobeIndex)
+{
+  gridParameters.levelBias += float(lobeIndex * kLobeLevelBiasOffset);
+  return gridParameters;
+}
+
+// Returns the lobe a hash grid key belongs to.
+// Levels near the camera fall below the offset of their lobe, so the lobes split halfway between the offsets.
+uint getLobeIndexFromKey(HashGridKey hashGridKey)
+{
+  const uint level = uint((hashGridKey >> HASH_GRID_LEVEL_BIT_OFFSET) & HASH_GRID_LEVEL_BIT_MASK);
+  return min((level + kLobeLevelBiasOffset / 2u) / kLobeLevelBiasOffset, kPrimaryOpacityTransmissionLobeIndex);
+}
+
 static const float kDebugBitsOccupancyThresholdLow = 0.125f;
 static const float kDebugBitsOccupancyThresholdMedium = 0.5f;
 
@@ -77,13 +122,15 @@ float3 debugBitsOccupancyColor(float occupancy)
 
 float3 debugBitsOccupancySampleNum(SharcParameters params, SharcHitData hitData)
 {
-  HashGridKey hashGridKey;
-  HashGridIndex hashGridIndex = HashGridFindEntry(
-    params.hashGridData,
-    hitData.positionWorld,
-    hitData.normalWorld,
-    params.hashGridParameters,
-    hashGridKey);
+  const HashGridKey hashGridKey = HashGridComputeSpatialHash(hitData.positionWorld, hitData.normalWorld, params.hashGridParameters);
+  HashGridIndex hashGridIndex;
+  uint bucketOffset;
+  if (!HashGridFind(params.hashGridData, hashGridKey,
+      HashGridGetBaseSlot(hashGridKey, params.hashGridData.capacity),
+      HASH_GRID_HASH_MAP_BUCKET_SIZE, hashGridIndex, bucketOffset))
+  {
+    return float3(0.0f);
+  }
 
   if (hashGridIndex == HASH_GRID_INVALID_CACHE_INDEX)
   {
@@ -96,13 +143,15 @@ float3 debugBitsOccupancySampleNum(SharcParameters params, SharcHitData hitData)
 
 float3 debugBitsOccupancyRadiance(SharcParameters params, SharcHitData hitData)
 {
-  HashGridKey hashGridKey;
-  HashGridIndex hashGridIndex = HashGridFindEntry(
-    params.hashGridData,
-    hitData.positionWorld,
-    hitData.normalWorld,
-    params.hashGridParameters,
-    hashGridKey);
+  const HashGridKey hashGridKey = HashGridComputeSpatialHash(hitData.positionWorld, hitData.normalWorld, params.hashGridParameters);
+  HashGridIndex hashGridIndex;
+  uint bucketOffset;
+  if (!HashGridFind(params.hashGridData, hashGridKey,
+      HashGridGetBaseSlot(hashGridKey, params.hashGridData.capacity),
+      HASH_GRID_HASH_MAP_BUCKET_SIZE, hashGridIndex, bucketOffset))
+  {
+    return float3(0.0f);
+  }
 
   if (hashGridIndex == HASH_GRID_INVALID_CACHE_INDEX)
   {

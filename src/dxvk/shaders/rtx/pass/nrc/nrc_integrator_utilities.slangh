@@ -37,41 +37,6 @@
 namespace Nrc
 {
 #if ENABLE_NRC
-// Note: NrcPathData0 is only written to when isNrcQuery is true
-void storeNrcPathState(
-  u16vec2 pixelIndex,
-  bool isNrcQuery,
-  NrcPathState nrcPathState,
-  NrcProgressState nrcProgressState,
-  RWTexture2D<uvec2> NrcPathData0,
-  RWTexture2D<uvec4> NrcPathData1)
-{
-#if NRC_MAX_REQUIRED_BITS_IN_PATH_STATE_QUERY_BUFFER_INDEX > 30
-  Error. Not enough unused bits left to pack extra state into encoded NrcPathState::queryBufferIndex.
-#endif
-
-  // Only store needed data if the termination has been delayed till after direct lighting, which
-  // can only happen in non default case when cb.nrcArgs.nrcConstants.radianceCacheDirect is false 
-  if (isNrcQuery && nrcProgressState == NrcProgressState::TerminateAfterDirectLighting)
-  {
-    NrcPathData0[pixelIndex] = uvec2(nrcPathState.packedPrefixThroughput, nrcPathState.queryBufferIndex);
-  }
-
-  uint16_t encodedPrimarySpreadyRadius = float16BitsToUint16(nrcPathState.primarySpreadRadius);
-  uint16_t encodedCumulSpreadRadius = float16BitsToUint16(nrcPathState.cumulSpreadRadius);
-
-  // Encode the nrc progress state into the sign bits
-  uint encodedProgressState = uint(nrcProgressState) & 0b11;
-  encodedPrimarySpreadyRadius = packedFlagAssign(encodedPrimarySpreadyRadius, 1 << 15, encodedProgressState & 0b1);
-  encodedCumulSpreadRadius = packedFlagAssign(encodedCumulSpreadRadius, 1 << 15, encodedProgressState & 0b10);
-      
-  NrcPathData1[pixelIndex] = u16vec4(
-    encodedPrimarySpreadyRadius,
-    encodedCumulSpreadRadius,
-    nrcPathState.packedData,
-    float16BitsToUint16(nrcPathState.brdfPdf));
-}
-
 NrcPathState initializeNrcPathState(
   const uvec2 nrcPathData0,
   const u16vec4 nrcPathData1)
@@ -98,10 +63,7 @@ NrcPathState loadNrcPathState(
 {
   const u16vec4 nrcPathData1 = NrcPathData1[pixelIndex];
 
-  const uint encodedProgressState = 
-    (uint(packedFlagGet(nrcPathData1.x, 1 << 15))) | 
-    (uint(packedFlagGet(nrcPathData1.y, 1 << 15)) << 1);
-  nrcProgressState = NrcProgressState(encodedProgressState);
+  nrcProgressState = decodeNrcProgressState(nrcPathData1);
   
   uvec2 nrcPathData0 = {};
 
@@ -142,7 +104,7 @@ NrcSurfaceAttributes createNrcSurfaceAttributes(
           gBufferMemoryPolymorphicSurfaceMaterialInteractionCreate(polymorphicSurfaceMaterialInteraction);
   const uint8_t materialType = polymorphicSurfaceMaterialInteractionGetTypeHelper(polymorphicSurfaceMaterialInteraction);
 
-  surfaceAttributes.encodedPosition = NrcEncodePosition(surfacePosition, cb.nrcArgs.nrcConstants);
+  surfaceAttributes.encodedPosition = NrcEncodePosition(nrcCachePosition(surfacePosition), cb.nrcArgs.nrcConstants);
   surfaceAttributes.roughness = gBufferMemoryPolymorphicSurfaceMaterialInteraction.perceptualRoughness;
   surfaceAttributes.specularF0 = gBufferMemoryPolymorphicSurfaceMaterialInteraction.baseReflectivity;
   surfaceAttributes.diffuseReflectance = gBufferMemoryPolymorphicSurfaceMaterialInteraction.albedo;
@@ -181,6 +143,7 @@ NrcProgressState updateNrcOnHit(
   uint bounce,
   float pathSegmentHitDistance,
   bool isPrimaryHit,
+  bool forceQuery,
   NrcArgs nrcArgs,
   inout f16vec3 throughput, 
   inout vec3 radiance,
@@ -191,7 +154,15 @@ NrcProgressState updateNrcOnHit(
   NrcSurfaceAttributes surfaceAttributes = createNrcSurfaceAttributes(
     surfacePosition, polymorphicSurfaceMaterialInteraction, viewVector);
 
-  const NrcContext nrcContext = createNrcContext(nrcPixelIndex);
+  NrcContext nrcContext = createNrcContext(nrcPixelIndex);
+
+  if (!isNrcUpdate && forceQuery)
+  {
+    // Non-heuristic mode queries vertex zero. Rebase the query-only vertex
+    // count because this path terminates at the current secondary interaction.
+    nrcContext.constants.enableTerminationHeuristic = false;
+    NrcSetVertexCount(nrcPathState.packedData, 0);
+  }
 
   // Sanitize the inputs since they occasionally have NaNs
   sanitizeNrcInputs(isNrcUpdate, nrcArgs, throughput, radiance);
@@ -240,7 +211,7 @@ void updateNrcOnPrimaryHit(
   // Note: NRC zeroes out radiance and throughput on updates for training paths
   NrcProgressState nrcProgressState = updateNrcOnHit(nrcPathPixelCoordinate, nrcPixelIndex, NrcIsUpdateMode(),
     surfacePosition, polymorphicSurfaceMaterialInteraction, viewVector, bounce,
-    pathSegmentHitDistance, true, cb.nrcArgs, dummyThroughput, dummyRadiance, nrcPathState);
+    pathSegmentHitDistance, true, false, cb.nrcArgs, dummyThroughput, dummyRadiance, nrcPathState);
 
   if (NrcIsQueryMode() && nrcProgressState == NrcProgressState::TerminateImmediately)
   {

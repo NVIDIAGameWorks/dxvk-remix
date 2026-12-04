@@ -37,10 +37,13 @@
 
 #include "rtx_spatially_hashed_radiance_cache.h"
 #include "rtx/pass/sharc/sharc_binding_indices.h"
+#include "rtx/pass/sharc/sharc_cell_filter_binding_indices.h"
 #include "rtx/pass/gbuffer/gbuffer_binding_indices.h"
 #include "rtx/pass/integrate/integrate_indirect_binding_indices.h"
 
 #include <rtx_shaders/sharc_resolve.h>
+#include <rtx_shaders/sharc_cell_resolve.h>
+#include <rtx_shaders/sharc_cell_filter.h>
 
 namespace dxvk {
 
@@ -59,6 +62,43 @@ namespace dxvk {
     };
 
     PREWARM_SHADER_PIPELINE(SharcResolveShader);
+
+    class SharcCellResolveShader : public ManagedShader {
+      SHADER_SOURCE(SharcCellResolveShader, VK_SHADER_STAGE_COMPUTE_BIT, sharc_cell_resolve)
+
+      BEGIN_PARAMETER()
+        CONSTANT_BUFFER(SHARC_CELL_FILTER_BINDING_CONSTANTS_INPUT)
+        RW_STRUCTURED_BUFFER(SHARC_CELL_FILTER_BINDING_HASH_ENTRIES_INPUT_OUTPUT)
+        RW_STRUCTURED_BUFFER(SHARC_CELL_FILTER_BINDING_ACCUMULATION_INPUT_OUTPUT)
+        RW_STRUCTURED_BUFFER(SHARC_CELL_FILTER_BINDING_RESOLVED_INPUT_OUTPUT)
+        RW_STRUCTURED_BUFFER(SHARC_CELL_FILTER_BINDING_OBSERVATIONS_INPUT_OUTPUT)
+        RW_STRUCTURED_BUFFER(SHARC_CELL_FILTER_BINDING_GUIDANCE_INPUT_OUTPUT)
+        STRUCTURED_BUFFER(SHARC_CELL_FILTER_BINDING_HISTORY_INPUT)
+        RW_STRUCTURED_BUFFER(SHARC_CELL_FILTER_BINDING_FILTERED_OUTPUT)
+        RW_STRUCTURED_BUFFER(SHARC_CELL_FILTER_BINDING_NEIGHBOR_MASK_INPUT_OUTPUT)
+        RW_STRUCTURED_BUFFER(SHARC_CELL_FILTER_BINDING_STATE_INPUT_OUTPUT)
+      END_PARAMETER()
+    };
+
+    PREWARM_SHADER_PIPELINE(SharcCellResolveShader);
+
+    class SharcCellFilterShader : public ManagedShader {
+      SHADER_SOURCE(SharcCellFilterShader, VK_SHADER_STAGE_COMPUTE_BIT, sharc_cell_filter)
+
+      BEGIN_PARAMETER()
+        CONSTANT_BUFFER(SHARC_CELL_FILTER_BINDING_CONSTANTS_INPUT)
+        STRUCTURED_BUFFER(SHARC_CELL_FILTER_BINDING_HASH_ENTRIES_INPUT_OUTPUT)
+        STRUCTURED_BUFFER(SHARC_CELL_FILTER_BINDING_RESOLVED_INPUT_OUTPUT)
+        STRUCTURED_BUFFER(SHARC_CELL_FILTER_BINDING_GUIDANCE_INPUT_OUTPUT)
+        STRUCTURED_BUFFER(SHARC_CELL_FILTER_BINDING_HISTORY_INPUT)
+        RW_STRUCTURED_BUFFER(SHARC_CELL_FILTER_BINDING_FILTERED_OUTPUT)
+        STRUCTURED_BUFFER(SHARC_CELL_FILTER_BINDING_NEIGHBOR_MASK_INPUT_OUTPUT)
+        STRUCTURED_BUFFER(SHARC_CELL_FILTER_BINDING_STATE_INPUT_OUTPUT)
+      END_PARAMETER()
+    };
+
+    PREWARM_SHADER_PIPELINE(SharcCellFilterShader);
+
   }
 
   void SpatiallyHashedRadianceCache::SharcOptions::onQualityPresetChanged(DxvkDevice* pDevice) {
@@ -105,6 +145,7 @@ namespace dxvk {
   }
 
   void SpatiallyHashedRadianceCache::setRaytraceArgs(RtxContext& ctx, RaytraceArgs& constants) {
+    constants.sharcArgs.cellFilterMode = 0;
     if (!isActive()) {
       return;
     }
@@ -125,6 +166,18 @@ namespace dxvk {
 
     sharcArgs.sceneScale = 1.f / std::max(SharcOptions::voxelSize(), 1e-6f);
     sharcArgs.isotropicRoughnessThreshold = pow(SharcOptions::perceptualRoughnessThreshold(), 2);
+    sharcArgs.queryForThinOpaquePrimaryView = SharcOptions::queryForThinOpaquePrimaryView();
+    sharcArgs.primaryQuerySpatialJitterRadius = SharcOptions::primaryQuerySpatialJitter()
+      ? std::clamp(SharcOptions::primaryQuerySpatialJitterRadius(), 0.f, 1.f)
+      : 0.f;
+    sharcArgs.primaryQueryLodJitterWidth = SharcOptions::primaryQueryLodJitter()
+      ? std::clamp(SharcOptions::primaryQueryLodJitterWidth(), 0.f, 1.f)
+      : 0.f;
+    sharcArgs.cellFilterMode = m_cellFilterMode;
+    sharcArgs.cellFilterSpatialStrength = m_cellFilterSpatialStrength;
+    sharcArgs.cellFilterFeedback = m_cellFilterFeedback;
+    sharcArgs.cellFilterNormalCosine = m_cellFilterNormalCosine;
+    sharcArgs.cellFilterFrameIdx = ctx.getDevice()->getCurrentFrameId();
     // disabling russian roulette to match NRC
     sharcArgs.updateAllowRussianRoulette = false;
 
@@ -408,6 +461,73 @@ namespace dxvk {
 
       SharcOptions::resetHistory.setImmediately(false);
     }
+
+    prepareCellResources(ctx);
+  }
+
+  void SpatiallyHashedRadianceCache::prepareCellResources(Rc<DxvkContext>& ctx) {
+    const bool primaryQueries = SharcOptions::queryForThinOpaquePrimaryView() && SharcOptions::enableResolve();
+    const uint32_t mode = primaryQueries ? std::min(SharcOptions::cellFilterMode(), 2u) : 0;
+    if (!mode) {
+      releaseCellResources();
+      return;
+    }
+
+    const float spatialStrength = std::clamp(SharcOptions::cellFilterSpatialStrength(), 0.f, 1.f);
+    const float feedback = std::clamp(SharcOptions::cellFilterFeedback(), 0.f, 0.95f);
+    const float normalCosine = std::clamp(SharcOptions::cellFilterNormalCosine(), 0.f, 0.99f);
+    const bool resetGuidance = m_resetHistory || m_cellObservations == nullptr;
+    const bool resetFilter = resetGuidance || mode != m_cellFilterMode
+      || spatialStrength != m_cellFilterSpatialStrength || feedback != m_cellFilterFeedback
+      || normalCosine != m_cellFilterNormalCosine;
+
+    if (m_cellObservations == nullptr) {
+      DxvkBufferCreateInfo bufferCreateInfo = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
+      bufferCreateInfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+      bufferCreateInfo.stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR | VK_PIPELINE_STAGE_TRANSFER_BIT;
+      bufferCreateInfo.access = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+      bufferCreateInfo.size = m_numEntries * sizeof(uvec4);
+      m_cellObservations = ctx->getDevice()->createBuffer(bufferCreateInfo, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXBuffer, "SHaRC Cell Observations");
+      m_cellGuidance = ctx->getDevice()->createBuffer(bufferCreateInfo, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXBuffer, "SHaRC Cell Guidance");
+      m_cellFiltered[0] = ctx->getDevice()->createBuffer(bufferCreateInfo, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXBuffer, "SHaRC Filtered Cells 0");
+      m_cellFiltered[1] = ctx->getDevice()->createBuffer(bufferCreateInfo, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXBuffer, "SHaRC Filtered Cells 1");
+      // The filter pass reads whole groups of state bytes.
+      bufferCreateInfo.size = align(m_numEntries, SHARC_CELL_FILTER_SLOTS_PER_SCAN_THREAD);
+      m_cellState = ctx->getDevice()->createBuffer(bufferCreateInfo, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXBuffer, "SHaRC Cell State");
+      bufferCreateInfo.size = SHARC_CELL_FILTER_NEIGHBOR_MASK_SIZE;
+      m_cellNeighborMask = ctx->getDevice()->createBuffer(bufferCreateInfo, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXBuffer, "SHaRC Cell Neighbor Mask");
+      ctx->clearBuffer(m_cellNeighborMask, 0, m_cellNeighborMask->info().size, 0);
+    }
+
+    // sharc_cell_resolve consumes the observations every frame.
+    if (resetGuidance) {
+      ctx->clearBuffer(m_cellObservations, 0, m_cellObservations->info().size, 0);
+      ctx->clearBuffer(m_cellGuidance, 0, m_cellGuidance->info().size, 0);
+    }
+    if (resetFilter) {
+      for (const Rc<DxvkBuffer>& buffer : m_cellFiltered) {
+        ctx->clearBuffer(buffer, 0, buffer->info().size, 0);
+      }
+      // The cell state caches facts about the guidance and filtered entries.
+      ctx->clearBuffer(m_cellState, 0, m_cellState->info().size, 0);
+      m_cellFilteredIndex = 0;
+    }
+
+    m_cellFilterMode = mode;
+    m_cellFilterSpatialStrength = spatialStrength;
+    m_cellFilterFeedback = feedback;
+    m_cellFilterNormalCosine = normalCosine;
+  }
+
+  void SpatiallyHashedRadianceCache::releaseCellResources() {
+    m_cellObservations = nullptr;
+    m_cellGuidance = nullptr;
+    m_cellFiltered[0] = nullptr;
+    m_cellFiltered[1] = nullptr;
+    m_cellState = nullptr;
+    m_cellNeighborMask = nullptr;
+    m_cellFilteredIndex = 0;
+    m_cellFilterMode = 0;
   }
 
   void SpatiallyHashedRadianceCache::createSharcBuffers(Rc<DxvkContext>& ctx) {
@@ -461,6 +581,7 @@ namespace dxvk {
     m_resolved = nullptr;
     m_updateCounters = nullptr;
     m_updateCountersReadback = nullptr;
+    releaseCellResources();
   }
 
   void SpatiallyHashedRadianceCache::bindGBufferPathTracingResources(RtxContext& ctx) {
@@ -497,6 +618,16 @@ namespace dxvk {
       ctx.bindResourceBuffer(INTEGRATE_INDIRECT_BINDING_SHARC_RESOLVED_INPUT_OUTPUT, DxvkBufferSlice());
       ctx.bindResourceBuffer(INTEGRATE_INDIRECT_BINDING_SHARC_UPDATE_COUNTERS_INPUT_OUTPUT, DxvkBufferSlice());
     }
+
+    const bool filterActive = isActive() && m_cellFilterMode;
+    ctx.bindResourceBuffer(INTEGRATE_INDIRECT_BINDING_SHARC_CELL_OBSERVATIONS_INPUT_OUTPUT,
+      filterActive ? DxvkBufferSlice(m_cellObservations) : DxvkBufferSlice());
+    ctx.bindResourceBuffer(INTEGRATE_INDIRECT_BINDING_SHARC_CELL_GUIDANCE_INPUT,
+      filterActive ? DxvkBufferSlice(m_cellGuidance) : DxvkBufferSlice());
+    ctx.bindResourceBuffer(INTEGRATE_INDIRECT_BINDING_SHARC_CELL_FILTERED_INPUT,
+      filterActive ? DxvkBufferSlice(m_cellFiltered[m_cellFilteredIndex]) : DxvkBufferSlice());
+    ctx.bindResourceBuffer(INTEGRATE_INDIRECT_BINDING_SHARC_CELL_STATE_OUTPUT,
+      filterActive ? DxvkBufferSlice(m_cellState) : DxvkBufferSlice());
   }
 
   void SpatiallyHashedRadianceCache::dispatch(
@@ -511,6 +642,13 @@ namespace dxvk {
 
     ScopedGpuProfileZone(&ctx, "SHaRC Update");
     ctx.setFramePassStage(RtxFramePassStage::SHaRCUpdate);
+
+    // The cell filter resolves the cache as part of its own pass.
+    if (m_cellFilterMode) {
+      dispatchCellResolve(ctx);
+      dispatchCellFilter(ctx);
+      return;
+    }
 
     // Bind resources
     {
@@ -534,7 +672,46 @@ namespace dxvk {
       ctx.dispatch(workgroups.width, workgroups.height, workgroups.depth);
     }
   }
-  
+
+  void SpatiallyHashedRadianceCache::dispatchCellResolve(RtxContext& ctx) {
+    const Rc<DxvkBuffer> constants = ctx.getResourceManager().getConstantsBuffer();
+    ctx.bindResourceBuffer(SHARC_CELL_FILTER_BINDING_CONSTANTS_INPUT, DxvkBufferSlice(constants));
+    ctx.bindResourceBuffer(SHARC_CELL_FILTER_BINDING_HASH_ENTRIES_INPUT_OUTPUT, DxvkBufferSlice(m_hashEntries));
+    ctx.bindResourceBuffer(SHARC_CELL_FILTER_BINDING_ACCUMULATION_INPUT_OUTPUT, DxvkBufferSlice(m_accumulation));
+    ctx.bindResourceBuffer(SHARC_CELL_FILTER_BINDING_RESOLVED_INPUT_OUTPUT, DxvkBufferSlice(m_resolved));
+    ctx.bindResourceBuffer(SHARC_CELL_FILTER_BINDING_OBSERVATIONS_INPUT_OUTPUT, DxvkBufferSlice(m_cellObservations));
+    ctx.bindResourceBuffer(SHARC_CELL_FILTER_BINDING_GUIDANCE_INPUT_OUTPUT, DxvkBufferSlice(m_cellGuidance));
+    ctx.bindResourceBuffer(SHARC_CELL_FILTER_BINDING_HISTORY_INPUT, DxvkBufferSlice(m_cellFiltered[m_cellFilteredIndex]));
+    ctx.bindResourceBuffer(SHARC_CELL_FILTER_BINDING_FILTERED_OUTPUT, DxvkBufferSlice(m_cellFiltered[m_cellFilteredIndex ^ 1u]));
+    ctx.bindResourceBuffer(SHARC_CELL_FILTER_BINDING_NEIGHBOR_MASK_INPUT_OUTPUT, DxvkBufferSlice(m_cellNeighborMask));
+    ctx.bindResourceBuffer(SHARC_CELL_FILTER_BINDING_STATE_INPUT_OUTPUT, DxvkBufferSlice(m_cellState));
+
+    ScopedGpuProfileZone(&ctx, "SHaRC Cell Resolve");
+    ctx.bindShader(VK_SHADER_STAGE_COMPUTE_BIT, SharcCellResolveShader::getShader());
+    ctx.dispatch(divCeil(m_numEntries, uint32_t(SHARC_CELL_FILTER_BLOCK_SIZE)), 1, 1);
+  }
+
+  void SpatiallyHashedRadianceCache::dispatchCellFilter(RtxContext& ctx) {
+    const Rc<DxvkBuffer> constants = ctx.getResourceManager().getConstantsBuffer();
+    const uint32_t outputIndex = m_cellFilteredIndex ^ 1u;
+    ctx.bindResourceBuffer(SHARC_CELL_FILTER_BINDING_CONSTANTS_INPUT, DxvkBufferSlice(constants));
+    ctx.bindResourceBuffer(SHARC_CELL_FILTER_BINDING_HASH_ENTRIES_INPUT_OUTPUT, DxvkBufferSlice(m_hashEntries));
+    ctx.bindResourceBuffer(SHARC_CELL_FILTER_BINDING_RESOLVED_INPUT_OUTPUT, DxvkBufferSlice(m_resolved));
+    ctx.bindResourceBuffer(SHARC_CELL_FILTER_BINDING_GUIDANCE_INPUT_OUTPUT, DxvkBufferSlice(m_cellGuidance));
+    ctx.bindResourceBuffer(SHARC_CELL_FILTER_BINDING_HISTORY_INPUT, DxvkBufferSlice(m_cellFiltered[m_cellFilteredIndex]));
+    ctx.bindResourceBuffer(SHARC_CELL_FILTER_BINDING_FILTERED_OUTPUT, DxvkBufferSlice(m_cellFiltered[outputIndex]));
+    ctx.bindResourceBuffer(SHARC_CELL_FILTER_BINDING_NEIGHBOR_MASK_INPUT_OUTPUT, DxvkBufferSlice(m_cellNeighborMask));
+    ctx.bindResourceBuffer(SHARC_CELL_FILTER_BINDING_STATE_INPUT_OUTPUT, DxvkBufferSlice(m_cellState));
+    {
+      ScopedGpuProfileZone(&ctx, "SHaRC Cell Filter");
+      ctx.bindShader(VK_SHADER_STAGE_COMPUTE_BIT, SharcCellFilterShader::getShader());
+      ctx.dispatch(divCeil(m_numEntries, uint32_t(SHARC_CELL_FILTER_SLOTS_PER_SCAN_GROUP)), 1, 1);
+    }
+
+    // Filtering keeps the raw cache separate from its query output.
+    m_cellFilteredIndex = outputIndex;
+  }
+
   void SpatiallyHashedRadianceCache::onFrameEnd(Resources::RaytracingOutput& rtOutput) {
     if (!isActive()) {
       return;

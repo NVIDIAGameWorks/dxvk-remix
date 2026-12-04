@@ -44,6 +44,18 @@ exe = executable('test_render_target_motion', files('test_render_target_motion.c
 test('test_render_target_motion', exe, env : test_env)
 tests += exe
 
+# Compile the production specular albedo estimates to CPU code for a lobe sampling regression test.
+specular_sampling_albedo_cpu = custom_target('specular_sampling_albedo_cpu',
+  input : 'test_specular_sampling_albedo.slang',
+  output : 'specular_sampling_albedo_cpu.cpp',
+  depfile : 'specular_sampling_albedo_cpu.d',
+  command : [slang_compiler, '@INPUT@', '-I', shader_directory,
+    '-target', 'cpp', '-entry', 'testSpecularSamplingAlbedo', '-Wno-30081', '-depfile', '@DEPFILE@', '-o', '@OUTPUT@'])
+exe = executable('test_specular_sampling_albedo', files('test_specular_sampling_albedo.cpp'), specular_sampling_albedo_cpu,
+  win_subsystem : 'console', override_options : ['cpp_std='+dxvk_cpp_std])
+test('test_specular_sampling_albedo', exe, env : test_env)
+tests += exe
+
 render_target_motion_integration_cpu = custom_target('render_target_motion_integration_cpu',
   input : 'test_render_target_motion_integration.slang',
   output : 'render_target_motion_integration_cpu.cpp',

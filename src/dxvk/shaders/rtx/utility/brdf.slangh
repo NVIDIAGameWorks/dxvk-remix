@@ -668,12 +668,12 @@ vec3 evalThinFilmFresnel(
   return vec3(1.0f) - transmission;
 }
 
-// Approximation for specular albedo based on material information
+// Calculates the scale and bias of the specular albedo approximation, which is baseReflectivity * scale + bias.
 // Note: Assumes an Opaque material using an isotropic non-height correlated GGX microfacet distribution +
 // Schlick's approximation for Fresnel reflectance, not a perfect match to our material model, but works better
 // than only using base reflectivity. Additionally, the normal should be the shading normal used in lighting.
 // [Ray Tracing Gems, Chapter 32]
-float3 evalSpecularAlbedoGGXSchlick(in float3 baseReflectivity, in float isotropicRoughness, in float outputDirectionDotNormal)
+void evalSpecularAlbedoScaleBiasGGXSchlick(in float isotropicRoughness, in float outputDirectionDotNormal, out float scale, out float bias)
 {
   outputDirectionDotNormal = abs(outputDirectionDotNormal);
 
@@ -695,13 +695,32 @@ float3 evalSpecularAlbedoGGXSchlick(in float3 baseReflectivity, in float isotrop
   float2x2 M3 = float2x2(0.0365463f, 3.32707, 9.0632f, -9.04756);
   float3x3 M4 = float3x3(1.f, 3.59685f, -1.36772f, 9.04401f, -16.3174f, 9.22949f, 5.56589f, 19.7886f, -20.2123f);
 
-  float bias = dot(mul(M1, X.xy), Y.xy) * rcp(dot(mul(M2, X.xyw), Y.xyw));
-  float scale = dot(mul(M3, X.xy), Y.xy) * rcp(dot(mul(M4, X.xzw), Y.xyw));
+  bias = max(0, dot(mul(M1, X.xy), Y.xy) * rcp(dot(mul(M2, X.xyw), Y.xyw)));
+  scale = max(0, dot(mul(M3, X.xy), Y.xy) * rcp(dot(mul(M4, X.xzw), Y.xyw)));
+}
+
+// Approximation for specular albedo based on material information
+float3 evalSpecularAlbedoGGXSchlick(in float3 baseReflectivity, in float isotropicRoughness, in float outputDirectionDotNormal)
+{
+  float scale;
+  float bias;
+  evalSpecularAlbedoScaleBiasGGXSchlick(isotropicRoughness, outputDirectionDotNormal, scale, bias);
 
   // This is a hack for specular reflectance of 0
   bias *= saturate(baseReflectivity.g * 50);
 
-  return mad(baseReflectivity, max(0, scale), max(0, bias));
+  return mad(baseReflectivity, scale, bias);
+}
+
+// Approximation for specular albedo to weight lobe sampling with.
+// Keeps the bias at a base reflectivity of 0, where Schlick's approximation still reflects at grazing angles.
+float3 evalSpecularSamplingAlbedoGGXSchlick(in float3 baseReflectivity, in float isotropicRoughness, in float outputDirectionDotNormal)
+{
+  float scale;
+  float bias;
+  evalSpecularAlbedoScaleBiasGGXSchlick(isotropicRoughness, outputDirectionDotNormal, scale, bias);
+
+  return mad(baseReflectivity, scale, bias);
 }
 
 // Blends two normal vectors (which need not be normalized) together

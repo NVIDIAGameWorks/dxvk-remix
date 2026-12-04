@@ -106,9 +106,11 @@ struct DomeLightArgs {
 
 struct SssArgs {
   uint enableThinOpaque;
+  uint disableThinOpaqueInSecondaryRays;
   uint enableDiffusionProfile;
   float diffusionProfileScale;
   u16vec2 diffusionProfileDebuggingPixel;
+  uvec3 padding;
 };
 
 // Linear transforms only: positions are relative to the transported eye origin.

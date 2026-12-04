@@ -56,7 +56,7 @@ struct NrcArgs {
   float trainingLuminanceClamp;
 
   uint boostEmissives;
-  uint pad0;
-  uint pad1;
-  uint pad2;
+  uint wrapPositionsToSceneBounds;
+  uint queryForThinOpaquePrimaryView;
+  uint padding;
 };

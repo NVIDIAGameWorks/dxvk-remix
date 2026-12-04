@@ -188,7 +188,8 @@ bool useNeeCacheOnThisBounce(uint bounce, bool enableNeeCacheAfterFirstBounce)
 NrcProgressState updateNrcOnHit(
   inout PathState pathState,
   SurfaceInteraction surfaceInteraction,
-  PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction)
+  PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction,
+  bool forceQuery)
 {
   NrcProgressState nrcProgressState = NrcProgressState::Continue;
 
@@ -198,7 +199,7 @@ NrcProgressState updateNrcOnHit(
 
   nrcProgressState = Nrc::updateNrcOnHit(pathState.pixelCoordinate, pathState.nrcPixelIndex, pathState.isNrcUpdate,
     surfaceInteraction.position, polymorphicSurfaceMaterialInteraction, -pathState.direction,
-    pathState.bounceIteration, pathState.segmentHitDistance, false, cb.nrcArgs,
+    pathState.bounceIteration, pathState.segmentHitDistance, false, forceQuery, cb.nrcArgs,
     pathState.throughput, pathState.radiance, pathState.nrcPathState);
 
   // Update the total throughput when NRC resets it
@@ -321,6 +322,12 @@ void integratePathVertex(
   //  we must also handle that case and ensure nothing tries to use POM elsewhere.
   pomOpaqueSurfaceEncountered = pomOpaqueSurfaceEncountered && cb.pomEnableIndirectLighting;
 
+  const bool isThinOpaqueSecondaryHit =
+    polymorphicSurfaceMaterialInteractionGetTypeHelper(polymorphicSurfaceMaterialInteraction) == surfaceMaterialTypeOpaque &&
+    isThinOpaqueSubsurfaceMaterial(
+      opaqueSurfaceMaterialInteractionCreate(polymorphicSurfaceMaterialInteraction));
+  const bool isDisabledThinOpaqueSecondaryHit = cb.sssArgs.disableThinOpaqueInSecondaryRays && isThinOpaqueSecondaryHit;
+
 #if ENABLE_RESTIR_GI
   // Output ReSTIR GI geometry information
 
@@ -419,8 +426,18 @@ void integratePathVertex(
   // NV-DXVK start: Camera surfaces redirect transport before a cache query is created.
   if (ENABLE_NRC && rayInteractionHasHit(rayInteraction) && !pathState.continueResolving && !isRaytracedRenderTarget)
   // NV-DXVK end
-  {  
-    nrcProgressState = updateNrcOnHit(pathState, surfaceInteraction, polymorphicSurfaceMaterialInteraction);
+  {
+    bool forceRadianceCacheQuery = false;
+#if ENABLE_NRC
+    forceRadianceCacheQuery =
+      isDisabledThinOpaqueSecondaryHit &&
+      pathState.isNrcQuery;
+#endif
+    nrcProgressState = updateNrcOnHit(
+      pathState,
+      surfaceInteraction,
+      polymorphicSurfaceMaterialInteraction,
+      forceRadianceCacheQuery);
 
     // Terminate prior to resolving surface's emissive contribution if NRC indicates so and boostEmissives is not enabled.
     if (nrcProgressState == NrcProgressState::TerminateImmediately && !cb.nrcArgs.boostEmissives)
@@ -428,7 +445,29 @@ void integratePathVertex(
       pathState.continuePath = false;
       return;
     }
-  } 
+  }
+
+  vec3 sharcIndirectRadiance = vec3(0.0f);
+  bool hasSharcIndirectRadiance = false;
+#if SHARC_QUERY
+  if (rayInteractionHasHit(rayInteraction) && !pathState.continueResolving)
+  {
+    hasSharcIndirectRadiance = Sharc::queryIndirectRadiance(
+      pathState, cb.sharcArgs, surfaceInteraction, sharcIndirectRadiance);
+  }
+#endif
+
+  bool preserveThinOpaqueForRadianceCacheTraining = false;
+#if ENABLE_NRC
+  preserveThinOpaqueForRadianceCacheTraining = pathState.isNrcUpdate;
+#elif ENABLE_SHARC
+  preserveThinOpaqueForRadianceCacheTraining = pathState.isSharcUpdate || hasSharcIndirectRadiance;
+#endif
+  if (isDisabledThinOpaqueSecondaryHit && !preserveThinOpaqueForRadianceCacheTraining)
+  {
+    polymorphicSurfaceMaterialInteraction =
+      polymorphicSurfaceMaterialInteractionWithoutThinOpaque(polymorphicSurfaceMaterialInteraction);
+  }
 
   // Handle medium attenuation if needed
   // Note: This is done here to avoid needing to accumulate the total resolved hit distance. Slightly
@@ -894,8 +933,23 @@ void integratePathVertex(
       return;
     }
 
+    if (hasSharcIndirectRadiance)
+    {
+      accumulateRadiance(pathState, sharcIndirectRadiance);
+      if (cb.debugView == DEBUG_VIEW_SHARC_QUERIED_RADIANCE)
+      {
+        storeInDebugView(pathState.pixelCoordinate, sharcIndirectRadiance * pathState.throughput);
+      }
+      if (cb.debugView == DEBUG_VIEW_SHARC_QUERIED_THROUGHPUT)
+      {
+        storeInDebugView(pathState.pixelCoordinate, pathState.throughput);
+      }
+      pathState.continuePath = false;
+      return;
+    }
+
     // Update SHaRC on hit after direct lighting
-    bool sharcContinueTracing = Sharc::onHitAfterDirectLighting(pathState, cb.sharcArgs, surfaceInteraction.position, surfaceInteraction.geometryNormal, pathState.radiance, randomState);
+    bool sharcContinueTracing = Sharc::onHitAfterDirectLighting(pathState, cb.sharcArgs, surfaceInteraction.position, surfaceInteraction.geometryNormal, pathState.radiance, isThinOpaqueSecondaryHit, Sharc::kFullTransportLobeIndex, randomState);
     if (!sharcContinueTracing)
     {
       pathState.continuePath = false;
@@ -1275,7 +1329,9 @@ vec3 loadIntegratedRadiancePriorToIntegrateIndirect(
     RadianceCacheUpdateGBufferSurfaceRadianceRG[surfaceRadianceCoordinate],
     RadianceCacheUpdateGBufferSurfaceRadianceB[surfaceRadianceCoordinate]);
 
-  return primarySurfaceRadiance + directLightingRadiance;
+  // Local lighting propagates to earlier vertices, but is excluded from this cell's indirect cache.
+  // Direct integration includes screen-space surface selection weighting; GBuffer radiance does not.
+  return primarySurfaceRadiance + directLightingRadiance * SharedIntegrationSurfacePdf[compactedRadianceCoordinate];
 }
 #endif
 
@@ -1311,7 +1367,8 @@ void initNrc(
   }
   else
   {
-    pathState.nrcPathState = Nrc::loadNrcPathState(pathState.nrcPixelIndex, isNrcUpdate, prevHitNrcProgressState, NrcPathData0, NrcPathData1);
+    pathState.nrcPathState = Nrc::loadNrcPathState(
+      pathState.nrcPixelIndex, pathState.isNrcQuery, prevHitNrcProgressState, NrcPathData0, NrcPathData1);
   }
 
   // Gbuffer pass writes out final path info for query paths with NrcProgressState::TerminateImmediately on primary hit,
@@ -1327,21 +1384,7 @@ void initNrc(
   if (prevHitNrcProgressState == NrcProgressState::TerminateImmediately ||
       prevHitNrcProgressState == NrcProgressState::TerminateAfterDirectLighting)
   {
-    // Invalidate Direct Lighting contribution if NRC asked for it.
-    // Note: This is not a common scenario since it is undesirable to sample the cache at vertex 0.
-    //   This can however happen for debug cases, such as when visualizing the cache at vertex 0.
-    //   The reason this state resolve is delayed to indirect pass is that because Direct Lighting pass is aliased
-    //   for both training and query paths and both of which can possibly end up with a different progress state
-    if (prevHitNrcProgressState == NrcProgressState::TerminateImmediately &&
-        // Training paths do not use the following buffers after the indirect pass so there is no need to clear them
-        pathState.isNrcQuery)
-    {
-      PrimaryDirectDiffuseLobeRadianceHitDistance[compactedRadianceCoordinate] = vec4(vec3(0), kEmptyPixelHitDistance);
-      PrimaryDirectSpecularLobeRadianceHitDistance[compactedRadianceCoordinate] = vec4(vec3(0), kEmptyPixelHitDistance);
-      SecondaryCombinedDiffuseLobeRadianceHitDistance[compactedRadianceCoordinate] = vec4(vec3(0), kEmptyPixelHitDistance);
-      SecondaryCombinedSpecularLobeRadianceHitDistance[compactedRadianceCoordinate] = vec4(vec3(0), kEmptyPixelHitDistance);
-    }
-
+    // NRC resolve clears direct lighting after all training threads have read the shared buffers.
     pathState.continuePath = false;
     return;
   }
@@ -1369,6 +1412,7 @@ void initSharc(
   GeometryFlags geometryFlags,
   vec3 primarySurfacePosition,
   float16_t firstHitPerceptualRoughness,
+  float firstSampledLobePdf,
   bool firstSampledLobeIsOpacityTransmission)
 {
   // Initialize SHaRC state stored in path state
@@ -1394,16 +1438,65 @@ void initSharc(
   // Process the primary hit for SHaRC
   // make bounceIteration=0 to emulate primary hit
   pathState.bounceIteration = 0;
+#if ENABLE_SHARC
+  // Thin-opaque primary vertices use the key space of their sampled lobe only while primary queries read them.
+  // They stay out of the full-transport cells then, which secondary queries read.
+  bool isThinOpaquePrimary = false;
+  if (cb.sharcArgs.queryForThinOpaquePrimaryView && geometryFlags.primarySelectedIntegrationSurface)
+  {
+    const SubsurfaceMaterialInteraction subsurface =
+      subSurfaceMaterialReadHelper(SharedSubsurfaceData[compactedCoordinate], uint2(0));
+    isThinOpaquePrimary = subsurface.measurementDistance > 0.0h && subsurface.maxSampleRadius == 0;
+  }
+  const uint primaryLobeIndex = isThinOpaquePrimary
+    ? Sharc::primaryThinOpaqueLobeIndex(geometryFlags.firstSampledLobeIsSpecular, firstSampledLobeIsOpacityTransmission, pathState.isSpecularVisibilityPath)
+    : Sharc::kFullTransportLobeIndex;
+#endif
+
+#if SHARC_QUERY
+  if (!pathState.isSharcUpdate && isThinOpaquePrimary)
+  {
+    const MinimalSurfaceInteraction gbuffer =
+      minimalSurfaceInteractionReadFromGBuffer(
+        compactedCoordinate, PrimaryWorldPositionWorldTriangleNormal);
+    const float integrationSurfacePdf = SharedIntegrationSurfacePdf[compactedCoordinate];
+
+    SharcHitData hitData;
+    hitData.positionWorld = primarySurfacePosition;
+    hitData.normalWorld = gbuffer.geometryNormal;
+    hitData.emissive = vec3(0.0f);
+
+    vec3 cachedRadiance;
+    if (gbuffer.isValid &&
+        integrationSurfacePdf > 0.0f &&
+        firstSampledLobePdf > 0.0f &&
+        Sharc::queryThinOpaquePrimaryRadiance(
+          cb.sharcArgs, hitData, primaryLobeIndex, pathState.pixelCoordinate, cachedRadiance))
+    {
+      // The cell holds the contribution of the sampled lobe, so this pixel's lobe probability turns it into an estimate.
+      pathState.radiance = cachedRadiance / (integrationSurfacePdf * firstSampledLobePdf);
+      pathState.continuePath = false;
+
+      if (cb.debugView == DEBUG_VIEW_SHARC_QUERIED_RADIANCE)
+      {
+        storeInDebugView(pathState.pixelCoordinate, pathState.radiance);
+      }
+    }
+  }
+#endif
+
 #if SHARC_UPDATE
   if (pathState.isSharcUpdate)
   {
     pathState.radiance = loadIntegratedRadiancePriorToIntegrateIndirect(sharcUpdatePixelCoordinate, compactedCoordinate, geometryFlags);
-
     RNG randomState = createRNG(pathState.pixelCoordinate, cb.frameIdx, pathState.calculateRNGOffsetOnFirstBounce(0));
     MinimalSurfaceInteraction gbuffer =
       minimalSurfaceInteractionReadFromGBuffer(compactedCoordinate, PrimaryWorldPositionWorldTriangleNormal);
+    // Cache radiance is conditional on this surface, not its screen-space selection probability.
+    // A per-lobe cell holds the contribution of its lobe, which does not depend on how often this pixel samples it.
+    pathState.throughput *= SharedIntegrationSurfacePdf[compactedCoordinate] * (isThinOpaquePrimary ? firstSampledLobePdf : 1.0f);
 
-    if (!Sharc::onHitAfterDirectLighting(pathState, cb.sharcArgs, primarySurfacePosition, gbuffer.geometryNormal, pathState.radiance, randomState))
+    if (!Sharc::onHitAfterDirectLighting(pathState, cb.sharcArgs, primarySurfacePosition, gbuffer.geometryNormal, pathState.radiance, isThinOpaquePrimary, primaryLobeIndex, randomState))
     {
       pathState.continuePath = false;
       return;
@@ -1431,6 +1524,7 @@ void initSharc(
     SharcHitData hitData;
     hitData.positionWorld = primarySurfacePosition;
     hitData.normalWorld = gbuffer.geometryNormal;
+    params.hashGridParameters = Sharc::getLobeGridParameters(params.hashGridParameters, primaryLobeIndex);
     hitData.emissive = vec3(0.0f);
 
     vec3 debugColor = vec3(0.0f);
@@ -1450,6 +1544,7 @@ void initSharc(
     gridParameters.logarithmBase = SHARC_GRID_LOGARITHM_BASE;
     gridParameters.sceneScale = cb.sharcArgs.sceneScale;
     gridParameters.levelBias = SHARC_GRID_LEVEL_BIAS;
+    gridParameters = Sharc::getLobeGridParameters(gridParameters, primaryLobeIndex);
 
     vec3 debugColor = HashGridDebugColoredHash(primarySurfacePosition, gbuffer.geometryNormal, gridParameters);
     storeInDebugView(pathState.pixelCoordinate, debugColor);
@@ -1475,6 +1570,7 @@ void initSharc(
     SharcHitData hitData;
     hitData.positionWorld = primarySurfacePosition;
     hitData.normalWorld = gbuffer.geometryNormal;
+    params.hashGridParameters = Sharc::getLobeGridParameters(params.hashGridParameters, primaryLobeIndex);
     hitData.emissive = vec3(0.0f);
 
     vec3 debugColor = cb.debugView == DEBUG_VIEW_SHARC_BITS_OCCUPANCY_SAMPLE_NUM
@@ -1546,7 +1642,7 @@ void integrateIndirectPath(
   IndirectPathTextures indirectPathTextures,
   GeometryFlags geometryFlags, uint mediumMaterialIndex, vec3 rayOrigin, vec3 rayDirection,
   vec3 throughput, float rayConeRadius, float firstHitPerceptualRoughness,
-  float firstSampledLobePdf, float firstSampledSolidAnglePdf,
+  float firstSampledLobePdf, float firstSampledSolidAnglePdf, float firstBounceNeePdf,
   bool firstSampledLobeIsOpacityTransmission,
   // NV-DXVK start: Camera visibility uses the actual sampled lobe, not denoising flags.
   bool isSpecularVisibilityPath,
@@ -1570,7 +1666,7 @@ void integrateIndirectPath(
   pathState.throughput = throughput;
   pathState.insideMedium = geometryFlags.insideMedium;
   pathState.accumulatedHitDistance = gbufferSurfaceHitDistance;
-  pathState.solidAnglePdf = asfloat(NeeCacheThreadTask[compactedCoordinate].x);
+  pathState.solidAnglePdf = firstBounceNeePdf;
   pathState.coneSpreadAngle = calculateSpreadAngleFromSolidAnglePdf(pathState.coneSpreadAngle, firstSampledSolidAnglePdf);
   // Enable nee cache for PSR reflection, which cannot be handled by ReSTIR GI.
   pathState.enableNeeCacheAfterFirstBounce =
@@ -1668,7 +1764,7 @@ void integrateIndirectPath(
   }
   // Init sharc after all throughput modifications to the primary vertex
   initSharc(pathState, compactedCoordinate, cacheUpdatePixelCoordinate, geometryFlags, rayOrigin,
-    firstHitPerceptualRoughness, firstSampledLobeIsOpacityTransmission);
+    firstHitPerceptualRoughness, firstSampledLobePdf, firstSampledLobeIsOpacityTransmission);
 
   // Integrate Secondary Vertices
 

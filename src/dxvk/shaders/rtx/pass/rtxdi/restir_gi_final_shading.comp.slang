@@ -121,6 +121,21 @@ void applyBoilingFilter(uint2 threadIndex, uint2 LocalIndex, float boilingFilter
   }
 }
 
+SurfaceMaterialInteractionSplitWeight calcGiProjectedWeight(
+  OpaqueSurfaceMaterialInteraction material,
+  MinimalRayInteraction rayInteraction,
+  vec3 direction)
+{
+  SurfaceMaterialInteractionSplitWeight weight =
+    opaqueSurfaceMaterialInteractionCalcProjectedWeight(material, rayInteraction, direction);
+  if (cb.sssArgs.disableThinOpaqueInSecondaryRays &&
+      isThinOpaqueSubsurfaceMaterial(material))
+  {
+    weight.diffuseTransmissionWeight = vec3(0.0f);
+  }
+  return weight;
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void main(uint2 threadIndex : SV_DispatchThreadID, uint2 LocalIndex : SV_GroupThreadID)
@@ -255,7 +270,7 @@ void main(uint2 threadIndex : SV_DispatchThreadID, uint2 LocalIndex : SV_GroupTh
     if (any(filterColor > vec3(0)))
     {
       vec3 L = normalize(spatialReservoir.position - minimalSurfaceInteraction.position);
-      SurfaceMaterialInteractionSplitWeight brdf = opaqueSurfaceMaterialInteractionCalcProjectedWeight(material, minimalRayInteraction, L);
+      SurfaceMaterialInteractionSplitWeight brdf = calcGiProjectedWeight(material, minimalRayInteraction, L);
 
       diffuseLight  = spatialReservoir.radiance * (brdf.diffuseReflectionWeight + brdf.diffuseTransmissionWeight) * spatialReservoir.avgWeight;
       specularLight = spatialReservoir.radiance * brdf.specularReflectionWeight * spatialReservoir.avgWeight;
@@ -269,7 +284,7 @@ void main(uint2 threadIndex : SV_DispatchThreadID, uint2 LocalIndex : SV_GroupTh
 
 
         // Calculate MIS weight for restir output
-        SurfaceMaterialInteractionSplitWeight brdf0 = opaqueSurfaceMaterialInteractionCalcProjectedWeight(material, minimalRayInteraction, L0);
+        SurfaceMaterialInteractionSplitWeight brdf0 = calcGiProjectedWeight(material, minimalRayInteraction, L0);
 
         bool useRoughnessMIS = cb.reSTIRGIMISMode == misRoughnessMode;
         vec3 parallaxL, parallaxL0;
@@ -286,14 +301,14 @@ void main(uint2 threadIndex : SV_DispatchThreadID, uint2 LocalIndex : SV_GroupTh
           parallaxL0 = getParallaxDirection(minimalSurfaceInteraction.position, initialReservoir.position, material.shadingNormal, minimalRayInteraction.viewDirection);
         }
 
-        SurfaceMaterialInteractionSplitWeight roughBrdf = opaqueSurfaceMaterialInteractionCalcProjectedWeight(material, minimalRayInteraction, parallaxL);
+        SurfaceMaterialInteractionSplitWeight roughBrdf = calcGiProjectedWeight(material, minimalRayInteraction, parallaxL);
         restirWeight = 1.0 - RAB_GetInitialSampleMISWeight(roughBrdf.specularReflectionWeight, brdf.specularReflectionWeight);
 
         // Calculate MIS weight for initial sample.
         // ReSTIR GI cannot handle transmissive rays. In that case, the initialWeight is 1.
         if (dot(parallaxL0, material.shadingNormal) > 0)
         {
-          SurfaceMaterialInteractionSplitWeight roughBrdf0 = opaqueSurfaceMaterialInteractionCalcProjectedWeight(material, minimalRayInteraction, parallaxL0);
+          SurfaceMaterialInteractionSplitWeight roughBrdf0 = calcGiProjectedWeight(material, minimalRayInteraction, parallaxL0);
           initialWeight = RAB_GetInitialSampleMISWeight(roughBrdf0.specularReflectionWeight, brdf0.specularReflectionWeight);
         }
 

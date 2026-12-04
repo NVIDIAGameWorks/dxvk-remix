@@ -28,10 +28,73 @@
 #include "rtx/pass/raytrace_args.h"
 #include "rtx/pass/nrc_args.h"
 #include "rtx/utility/common.slangh"
+#include "rtx/utility/packing.slangh"
 
 namespace Nrc
 {
 static const uint kInvalidQueryBufferIndex = 0xFFFFFFFF;
+
+#if ENABLE_NRC
+// Note: NrcPathData0 is only written to when isNrcQuery is true
+void storeNrcPathState(
+  u16vec2 pixelIndex,
+  bool isNrcQuery,
+  NrcPathState nrcPathState,
+  NrcProgressState nrcProgressState,
+  RWTexture2D<uvec2> NrcPathData0,
+  RWTexture2D<uvec4> NrcPathData1)
+{
+#if NRC_MAX_REQUIRED_BITS_IN_PATH_STATE_QUERY_BUFFER_INDEX > 30
+  Error. Not enough unused bits left to pack extra state into encoded NrcPathState::queryBufferIndex.
+#endif
+
+  // Only store needed data if the termination has been delayed till after direct lighting, which
+  // can only happen in non default case when cb.nrcArgs.nrcConstants.radianceCacheDirect is false
+  if (isNrcQuery && nrcProgressState == NrcProgressState::TerminateAfterDirectLighting)
+  {
+    NrcPathData0[pixelIndex] = uvec2(nrcPathState.packedPrefixThroughput, nrcPathState.queryBufferIndex);
+  }
+
+  uint16_t encodedPrimarySpreadyRadius = float16BitsToUint16(nrcPathState.primarySpreadRadius);
+  uint16_t encodedCumulSpreadRadius = float16BitsToUint16(nrcPathState.cumulSpreadRadius);
+
+  // Encode the nrc progress state into the sign bits
+  uint encodedProgressState = uint(nrcProgressState) & 0b11;
+  encodedPrimarySpreadyRadius = packedFlagAssign(encodedPrimarySpreadyRadius, 1 << 15, encodedProgressState & 0b1);
+  encodedCumulSpreadRadius = packedFlagAssign(encodedCumulSpreadRadius, 1 << 15, encodedProgressState & 0b10);
+
+  NrcPathData1[pixelIndex] = u16vec4(
+    encodedPrimarySpreadyRadius,
+    encodedCumulSpreadRadius,
+    nrcPathState.packedData,
+    float16BitsToUint16(nrcPathState.brdfPdf));
+}
+
+// Maps a world position into the NRC scene bounds by wrapping it modulo the box extent.
+// Everything the cache sees then lies inside a fixed box, so the bounds never have to
+// follow the camera. Surfaces farther apart than one box width alias onto each other,
+// which is why the box has to be wider than twice the streamed-geometry radius.
+vec3 nrcCachePosition(vec3 worldPosition)
+{
+  if (!cb.nrcArgs.wrapPositionsToSceneBounds)
+  {
+    return worldPosition;
+  }
+
+  const vec3 extent = cb.nrcArgs.sceneBoundsMax - cb.nrcArgs.sceneBoundsMin;
+  const vec3 relative = worldPosition - cb.nrcArgs.sceneBoundsMin;
+
+  return cb.nrcArgs.sceneBoundsMin + (relative - floor(relative / extent) * extent);
+}
+#endif
+
+NrcProgressState decodeNrcProgressState(u16vec4 nrcPathData1)
+{
+  // The sign bits of the two packed spread radii store the primary-hit progress state.
+  const uint encodedProgressState = ((uint(nrcPathData1.x) >> 15) & 1u)
+    | (((uint(nrcPathData1.y) >> 15) & 1u) << 1);
+  return NrcProgressState(encodedProgressState);
+}
 
 bool isDeltaLobe(float16_t perceptualRoughness, const uint8_t materialType)
 {

@@ -50,6 +50,9 @@ Texture2D<uint> SharedSurfaceIndex;
 layout(rg16ui, binding = INTEGRATE_INDIRECT_BINDING_SHARED_SUBSURFACE_DATA_INPUT)
 Texture2D<uint2> SharedSubsurfaceData;
 
+layout(r16f, binding = INTEGRATE_INDIRECT_BINDING_SHARED_INTEGRATION_SURFACE_PDF_INPUT)
+Texture2D<float> SharedIntegrationSurfacePdf;
+
 // Inputs
 
 layout(r16f, binding = INTEGRATE_INDIRECT_BINDING_PRIMARY_CONE_RADIUS_INPUT)
@@ -177,6 +180,18 @@ RWStructuredBuffer<SharcPackedData> SharcResolvedBuffer;
 
 layout(binding = INTEGRATE_INDIRECT_BINDING_SHARC_UPDATE_COUNTERS_INPUT_OUTPUT)
 RWStructuredBuffer<uint> SharcUpdateCounters;
+
+layout(binding = INTEGRATE_INDIRECT_BINDING_SHARC_CELL_OBSERVATIONS_INPUT_OUTPUT)
+RWStructuredBuffer<uint4> SharcCellObservations;
+
+layout(binding = INTEGRATE_INDIRECT_BINDING_SHARC_CELL_GUIDANCE_INPUT)
+StructuredBuffer<uint4> SharcCellGuidance;
+
+layout(binding = INTEGRATE_INDIRECT_BINDING_SHARC_CELL_FILTERED_INPUT)
+StructuredBuffer<uint4> SharcCellFiltered;
+
+layout(binding = INTEGRATE_INDIRECT_BINDING_SHARC_CELL_STATE_OUTPUT)
+RWStructuredBuffer<uint8_t> SharcCellState;
 
 // Outputs
 

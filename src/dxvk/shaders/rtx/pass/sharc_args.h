@@ -55,4 +55,16 @@ struct SharcArgs
 
   vec2 queryToUpdateCoordinateSpace;
   vec2 updateToQueryCoordinateSpace;
+
+  uint queryForThinOpaquePrimaryView;
+  // The primary query jitters are off at 0.
+  float primaryQuerySpatialJitterRadius;
+  float primaryQueryLodJitterWidth;
+  uint cellFilterMode;
+
+  float cellFilterSpatialStrength;
+  float cellFilterFeedback;
+  float cellFilterNormalCosine;
+  // Advances every frame, unlike frameIdx, which stays 0 when rngSeedWithFrameIndex is off.
+  uint cellFilterFrameIdx;
 };

@@ -653,13 +653,8 @@ namespace dxvk {
     } else {
       keepOrCreate(m_raytracingOutput.m_secondaryConeRadius, compactedExtent, VK_FORMAT_R16_SFLOAT, "Secondary Cone Radius");
     }
-    // Shares the RTXDI illuminance, unless it was never allocated.
-    // The compacted GBuffer addresses the surface PDF and the illuminance differently, so they are kept separate there.
-    if (m_rtxdiIlluminanceResourcesAllocated && !m_compactedGBufferResourcesAllocated) {
-      m_raytracingOutput.m_sharedIntegrationSurfacePdf = AliasedResource(m_raytracingOutput.getCurrentRtxdiIlluminance(), ctx, m_downscaledExtent, VK_FORMAT_R16_SFLOAT, "Shared Integration Surface PDF");
-    } else {
-      keepOrCreate(m_raytracingOutput.m_sharedIntegrationSurfacePdf, compactedExtent, VK_FORMAT_R16_SFLOAT, "Shared Integration Surface PDF");
-    }
+    // SHaRC update paths and primary queries read the surface PDF after direct lighting overwrites the RTXDI illuminance, so it is not shared.
+    keepOrCreate(m_raytracingOutput.m_sharedIntegrationSurfacePdf, compactedExtent, VK_FORMAT_R16_SFLOAT, "Shared Integration Surface PDF");
     // Shares the confidence texture, which is idle by the time RR runs, unless it was never allocated.
     // Its host must have the same format, because NGX reads the format of the image rather than of the view.
     if (m_rtxdiGradientResourcesAllocated) {

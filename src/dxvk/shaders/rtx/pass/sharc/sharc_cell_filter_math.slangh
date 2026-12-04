@@ -1,0 +1,133 @@
+/*
+* Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+*
+* Permission is hereby granted, free of charge, to any person obtaining a
+* copy of this software and associated documentation files (the "Software"),
+* to deal in the Software without restriction, including without limitation
+* the rights to use, copy, modify, merge, publish, distribute, sublicense,
+* and/or sell copies of the Software, and to permit persons to whom the
+* Software is furnished to do so, subject to the following conditions:
+*
+* The above copyright notice and this permission notice shall be included in
+* all copies or substantial portions of the Software.
+*
+* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+* IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+* FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+* THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+* LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+* FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+* DEALINGS IN THE SOFTWARE.
+*/
+#pragma once
+
+namespace Sharc
+{
+static const uint kCellThin = 1u;
+static const uint kCellMixed = 2u;
+static const uint kCellHistoryChanged = 4u;
+static const uint kObservationMixed = 0x80000000u;
+static const uint kObservationCountMask = 0x7fffffffu;
+static const uint kMaxNormalObservations = 65535u;
+
+uint packCellNormal(float3 normal)
+{
+  const uint3 packed = uint3(round(saturate(normal * 0.5f + 0.5f) * 1023.0f));
+  return packed.x | (packed.y << 10) | (packed.z << 20);
+}
+
+float3 unpackCellNormal(uint packed)
+{
+  const float3 normal = float3(packed & 1023u, (packed >> 10) & 1023u, (packed >> 20) & 1023u) / 1023.0f * 2.0f - 1.0f;
+  return normalize(normal);
+}
+
+bool cellKeyMatches(uint4 data, uint2 key)
+{
+  return all(data.xy == key) && any(key != uint2(0));
+}
+
+bool cellGuidanceValid(uint4 data, uint2 key)
+{
+  return cellKeyMatches(data, key) && (data.w & (kCellThin | kCellMixed)) == kCellThin;
+}
+
+uint4 updateCellGuidance(uint2 key, uint4 previous, uint4 observations)
+{
+  if (all(key == uint2(0)))
+  {
+    return uint4(0);
+  }
+  const bool sameKey = cellKeyMatches(previous, key);
+  uint flags = sameKey ? previous.w & ~kCellHistoryChanged : kCellHistoryChanged;
+  uint normal = sameKey ? previous.z : 0u;
+  if ((observations.w & kObservationMixed) != 0)
+  {
+    flags |= kCellMixed;
+  }
+  const uint count = min(observations.w & kObservationCountMask, kMaxNormalObservations);
+  if (count != 0)
+  {
+    const float3 mean = float3(int3(observations.xyz)) / (float(count) * 1023.0f);
+    const float concentration = length(mean);
+    // Mixed orientations cannot safely share one normal-guided lighting history.
+    if (concentration < 0.9f)
+    {
+      flags |= kCellMixed;
+    }
+    else
+    {
+      const float3 direction = mean / concentration;
+      if ((flags & kCellThin) == 0 || dot(unpackCellNormal(normal), direction) < 0.95f)
+      {
+        flags |= kCellHistoryChanged;
+      }
+      normal = packCellNormal(direction);
+      flags |= kCellThin;
+    }
+  }
+  return uint4(key, normal, flags);
+}
+
+float cellSampleConfidence(float samples, uint staleFrames)
+{
+  return max(samples, 0.0f) / (max(samples, 0.0f) + 8.0f) / (1.0f + float(staleFrames) * 0.125f);
+}
+
+float cellNeighborWeight(float3 normal, float3 neighborNormal, float3 offset,
+  float normalCosine, float samples, uint staleFrames)
+{
+  const float alignment = saturate((dot(normal, neighborNormal) - normalCosine) / max(1.0f - normalCosine, 0.01f));
+  const float distanceSquared = dot(offset, offset);
+  const float planeDistance = max(abs(dot(normal, offset)), abs(dot(neighborNormal, offset)));
+  const float planeWeight = saturate(1.0f - planeDistance * planeDistance / max(distanceSquared, 1e-6f));
+  return alignment * alignment * planeWeight * cellSampleConfidence(samples, staleFrames) / max(distanceSquared, 1.0f);
+}
+
+float3 blendCellSpatial(float3 center, float3 weightedNeighbors, float weight, float strength)
+{
+  return weight > 0.0f ? lerp(center, weightedNeighbors / weight, saturate(strength)) : center;
+}
+
+float3 blendCellFeedback(float3 fresh, float3 weightedHistory, float weight, float feedback)
+{
+  // Reused radiance is not an independent sample. Always retain a fresh-data anchor.
+  return weight > 0.0f ? lerp(fresh, weightedHistory / weight, clamp(feedback, 0.0f, 0.95f)) : fresh;
+}
+
+uint4 packFilteredCell(uint2 key, float3 radiance)
+{
+  const float3 bounded = clamp(radiance, 0.0f, 65504.0f);
+  return uint4(key, f32tof16(bounded.x) | (f32tof16(bounded.y) << 16), f32tof16(bounded.z) | (f32tof16(1.0f) << 16));
+}
+
+float3 unpackFilteredCell(uint4 packed)
+{
+  return float3(f16tof32(packed.z & 0xffffu), f16tof32(packed.z >> 16), f16tof32(packed.w & 0xffffu));
+}
+
+bool filteredCellValid(uint4 packed, uint2 key)
+{
+  return cellKeyMatches(packed, key) && (packed.w >> 16) != 0u;
+}
+}

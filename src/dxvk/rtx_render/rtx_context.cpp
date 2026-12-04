@@ -1342,6 +1342,8 @@ namespace dxvk {
     constants.terrainArgs = getSceneManager().getTerrainBaker().getTerrainArgs();
 
     constants.sssArgs.enableThinOpaque = RtxOptions::SubsurfaceScattering::enableThinOpaque();
+    constants.sssArgs.disableThinOpaqueInSecondaryRays =
+      RtxOptions::SubsurfaceScattering::disableThinOpaqueInSecondaryRays();
     constants.sssArgs.enableDiffusionProfile = RtxOptions::SubsurfaceScattering::enableDiffusionProfile();
     constants.sssArgs.diffusionProfileScale = std::max(RtxOptions::SubsurfaceScattering::diffusionProfileScale(), 0.001f);
     constants.enableSssTransmission = RtxOptions::SubsurfaceScattering::enableTransmission();
@@ -1780,6 +1782,9 @@ namespace dxvk {
 
     // Gbuffer Raytracing
     m_common->metaPathtracerGbuffer().dispatch(this, rtOutput);
+
+    // Runs after the GBuffer and sparse-pixel compaction, before direct integration consumes the GBuffer aliases.
+    m_common->metaNeuralRadianceCache().dispatchPrimaryQueries(*this, rtOutput);
 
     // RTXDI
     m_common->metaRtxdiRayQuery().dispatch(this, rtOutput);

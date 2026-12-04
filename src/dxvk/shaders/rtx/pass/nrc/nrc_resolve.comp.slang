@@ -49,11 +49,11 @@ StructuredBuffer<vec3> QueryRadiance;
 layout(binding = NRC_RESOLVE_BINDING_NRC_TRAINING_PATH_INFO_INPUT)
 StructuredBuffer<NrcPackedTrainingPathInfo> TrainingPathInfo;
 
-layout(binding = NRC_RESOLVE_BINDING_NRC_DEBUG_TRAINING_PATH_INFO_INPUT_OUTPUT)
-RWStructuredBuffer<NrcDebugTrainingPathInfo> DebugTrainingPathInfo;
-
 layout(r16ui, binding = NRC_RESOLVE_BINDING_SHARED_FLAGS_INPUT)
 Texture2D<uint16_t> SharedFlags;
+
+layout(rgba16ui, binding = NRC_RESOLVE_BINDING_NRC_PATH_DATA1_INPUT)
+Texture2D<uvec4> NrcPathData1;
 
 layout(binding = NRC_RESOLVE_BINDING_ACTIVE_LOCAL_PIXEL_COORDS_INPUT)
 Texture2D<uint16_t> ActiveLocalPixelCoords;
@@ -63,6 +63,9 @@ Texture2D<uint2> TileActiveCounts;
 
 // Inputs / Outputs
 
+layout(binding = NRC_RESOLVE_BINDING_NRC_DEBUG_TRAINING_PATH_INFO_INPUT_OUTPUT)
+RWStructuredBuffer<NrcDebugTrainingPathInfo> DebugTrainingPathInfo;
+
 layout(rgba16f, binding = NRC_RESOLVE_BINDING_PRIMARY_DIFFUSE_RADIANCE_HIT_DISTANCE_INPUT_OUTPUT)
 RWTexture2D<vec4> PrimaryDiffuseRadianceHitDistance;
 
@@ -71,6 +74,18 @@ RWTexture2D<vec4> PrimarySpecularRadianceHitDistance;
 
 layout(rgba16f, binding = NRC_RESOLVE_BINDING_INDIRECT_RADIANCE_HIT_DISTANCE_INPUT_OUTPUT)
 RWTexture2D<vec4> IndirectRadianceHitDistance;
+
+layout(rgba16f, binding = NRC_RESOLVE_BINDING_PRIMARY_DIRECT_DIFFUSE_RADIANCE_INPUT_OUTPUT)
+RWTexture2D<vec4> PrimaryDirectDiffuseRadiance;
+
+layout(rgba16f, binding = NRC_RESOLVE_BINDING_PRIMARY_DIRECT_SPECULAR_RADIANCE_INPUT_OUTPUT)
+RWTexture2D<vec4> PrimaryDirectSpecularRadiance;
+
+layout(rgba16f, binding = NRC_RESOLVE_BINDING_SECONDARY_COMBINED_DIFFUSE_RADIANCE_INPUT_OUTPUT)
+RWTexture2D<vec4> SecondaryCombinedDiffuseRadiance;
+
+layout(rgba16f, binding = NRC_RESOLVE_BINDING_SECONDARY_COMBINED_SPECULAR_RADIANCE_INPUT_OUTPUT)
+RWTexture2D<vec4> SecondaryCombinedSpecularRadiance;
 
 // Outputs
 
@@ -341,6 +356,22 @@ void storeIndirectRadiance(
   }
 }
 
+void clearDirectLightingOnPrimaryTermination(uint2 compactedCoordinate)
+{
+  const NrcProgressState primaryProgressState = Nrc::decodeNrcProgressState(u16vec4(NrcPathData1[compactedCoordinate]));
+  if (primaryProgressState != NrcProgressState::TerminateImmediately)
+  {
+    return;
+  }
+
+  // Training has consumed these shared inputs; the primary NRC query replaces their direct lighting.
+  const vec4 emptyRadiance = vec4(vec3(0), kEmptyPixelHitDistance);
+  PrimaryDirectDiffuseRadiance[compactedCoordinate] = emptyRadiance;
+  PrimaryDirectSpecularRadiance[compactedCoordinate] = emptyRadiance;
+  SecondaryCombinedDiffuseRadiance[compactedCoordinate] = emptyRadiance;
+  SecondaryCombinedSpecularRadiance[compactedCoordinate] = emptyRadiance;
+}
+
 [shader("compute")]
 [numthreads(NRC_RESOLVE_THREADS_DISPATCH_WIDTH, NRC_RESOLVE_THREADS_DISPATCH_HEIGHT, 1)]
 void main(uint2 threadIndex: SV_DispatchThreadID)
@@ -402,6 +433,8 @@ void main(uint2 threadIndex: SV_DispatchThreadID)
 
     if (queryPathInfo.queryBufferIndex != Nrc::kInvalidQueryBufferIndex)
     {
+      clearDirectLightingOnPrimaryTermination(compactedCoordinate);
+
       const vec3 nrcRadiance = queryPathInfo.prefixThroughput * NrcUnpackQueryRadiance(
         cb.nrcArgs.nrcConstants, QueryRadiance[queryPathInfo.queryBufferIndex]);
 
