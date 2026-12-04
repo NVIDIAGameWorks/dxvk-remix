@@ -26,9 +26,13 @@
 #include "rtx/concept/surface/surface.h"
 #include "rtx/concept/surface_material/surface_material.h"
 
-// Constants
+// Constants, one record per batch of the frame's single dispatch
 layout(binding = POINT_INSTANCER_CULLING_BINDING_CONSTANTS)
-ConstantBuffer<PointInstancerCullingConstants> cb;
+StructuredBuffer<PointInstancerCullingConstants> batches;
+
+// The batch index of each workgroup
+layout(binding = POINT_INSTANCER_CULLING_BINDING_WORKGROUP_BATCHES)
+StructuredBuffer<uint> workgroupBatches;
 
 // Input: all instance-to-object transforms (float4x4, column-major)
 layout(binding = POINT_INSTANCER_CULLING_BINDING_TRANSFORMS_INPUT)

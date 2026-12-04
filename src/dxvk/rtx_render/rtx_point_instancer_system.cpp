@@ -38,12 +38,44 @@ namespace dxvk {
       SHADER_SOURCE(PointInstancerCullingShader, VK_SHADER_STAGE_COMPUTE_BIT, point_instancer_culling)
 
       BEGIN_PARAMETER()
-        CONSTANT_BUFFER(POINT_INSTANCER_CULLING_BINDING_CONSTANTS)
+        STRUCTURED_BUFFER(POINT_INSTANCER_CULLING_BINDING_CONSTANTS)
         STRUCTURED_BUFFER(POINT_INSTANCER_CULLING_BINDING_TRANSFORMS_INPUT)
         RW_STRUCTURED_BUFFER(POINT_INSTANCER_CULLING_BINDING_INSTANCE_BUFFER)
         RW_STRUCTURED_BUFFER(POINT_INSTANCER_CULLING_BINDING_SURFACE_BUFFER)
+        STRUCTURED_BUFFER(POINT_INSTANCER_CULLING_BINDING_WORKGROUP_BATCHES)
       END_PARAMETER()
     };
+
+    // Grows the buffer in 512 KB steps to fit the size; it never shrinks. True for a new buffer.
+    bool fitBuffer(const Rc<DxvkDevice>& device, Rc<DxvkBuffer>& buffer, size_t size, const char* name) {
+      if (buffer.ptr() != nullptr && buffer->info().size >= size) {
+        return false;
+      }
+      DxvkBufferCreateInfo info;
+      {
+        info.usage  = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        info.stages = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+        info.access = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
+        info.size   = align(size, 512 * 1024);
+      }
+      buffer = device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXBuffer, name);
+      return true;
+    }
+
+    // True when the batches with instances no longer use the gathered arrays, one by one in order
+    bool arraysChanged(const std::vector<RtxPointInstancerSystem::UploadedArray>& uploadedArrays,
+                       const std::vector<PointInstancerBatch>& batches) {
+      size_t index = 0;
+      for (const PointInstancerBatch& batch : batches) {
+        if (batch.instanceCount > 0) {
+          if (index >= uploadedArrays.size() || !uploadedArrays[index].matchesLoosely(batch)) {
+            return true;
+          }
+          index++;
+        }
+      }
+      return index != uploadedArrays.size();
+    }
   }
 
   RtxPointInstancerSystem::RtxPointInstancerSystem(DxvkDevice* device)
@@ -81,32 +113,21 @@ namespace dxvk {
 
     const Rc<DxvkDevice>& dev = ctx->getDevice();
 
-    // Allocate constant buffer (once)
-    if (m_cb.ptr() == nullptr) {
-      DxvkBufferCreateInfo info;
-      info.usage  = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-      info.stages = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
-      info.access = VK_ACCESS_TRANSFER_WRITE_BIT;
-      info.size   = sizeof(PointInstancerCullingConstants);
-      m_cb = dev->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-                               DxvkMemoryStats::Category::RTXBuffer,
-                               "RTX PointInstancer - Constant Buffer");
-    }
-
+    // One dispatch culls all batches: each batch owns consecutive workgroups, and a table gives each workgroup its batch
+    std::vector<PointInstancerCullingConstants> records;
+    records.reserve(batches.size());
+    uint32_t transformCount = 0;
+    uint32_t workgroupCount = 0;
     for (const PointInstancerBatch& batch : batches) {
       const uint32_t count = batch.instanceCount;
       if (count == 0) {
         continue;
       }
 
-      // Keep source transforms resident on the GPU and upload only new arrays
-      const Rc<DxvkBuffer>& transformsGpu = getTransformsBuffer(ctx, batch.transforms);
-      const size_t transformsSize = count * sizeof(Matrix4);
-
       // Fill constant buffer
       // When culling is disabled, use FLT_MAX so every instance passes the distance test.
       const bool cullingEnabled = enable();
-      PointInstancerCullingConstants constants {};
+      PointInstancerCullingConstants& constants = records.emplace_back();
       memcpy(&constants.objectToWorld, &batch.objectToWorld, sizeof(mat4));
       memcpy(&constants.prevObjectToWorld, &batch.prevObjectToWorld, sizeof(mat4));
       constants.cameraPosition    = { cameraPosition.x, cameraPosition.y, cameraPosition.z };
@@ -126,26 +147,70 @@ namespace dxvk {
       if (!NeeCachePass::enableUpdate()) {
         constants.flags |= POINT_INSTANCER_CULLING_FLAG_WRITE_CULLED_SURFACES;
       }
+      constants.firstTransform    = transformCount;
+      constants.firstWorkgroup    = workgroupCount;
 
-      const DxvkBufferSliceHandle cSlice = m_cb->allocSlice();
-      ctx->invalidateBuffer(m_cb, cSlice);
-      ctx->writeToBuffer(m_cb, 0, sizeof(PointInstancerCullingConstants), &constants);
-
-      // Bind resources
-      ctx->bindResourceBuffer(POINT_INSTANCER_CULLING_BINDING_CONSTANTS, DxvkBufferSlice(m_cb));
-      ctx->bindResourceBuffer(POINT_INSTANCER_CULLING_BINDING_TRANSFORMS_INPUT,
-                              DxvkBufferSlice(transformsGpu, 0, transformsSize));
-      ctx->bindResourceBuffer(POINT_INSTANCER_CULLING_BINDING_INSTANCE_BUFFER, DxvkBufferSlice(instanceBuffer));
-      ctx->bindResourceBuffer(POINT_INSTANCER_CULLING_BINDING_SURFACE_BUFFER, DxvkBufferSlice(surfaceBuffer));
-
-      ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, PointInstancerCullingShader::getShader());
-
-      const VkExtent3D workgroups = util::computeBlockCount(
-        VkExtent3D { count, 1, 1 },
-        VkExtent3D { 64, 1, 1 });
-
-      ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
+      transformCount += count;
+      workgroupCount += util::ceilDivide(count, POINT_INSTANCER_CULLING_THREAD_GROUP_SIZE);
     }
+
+    if (records.empty()) {
+      return;
+    }
+
+    // Over the device's workgroup limit: the culling shader can't fill the reserved TLAS slots,
+    // so zero them instead, which makes those instances inactive in the TLAS build.
+    const uint32_t maxWorkgroups = dev->properties().core.properties.limits.maxComputeWorkGroupCount[0];
+    if (workgroupCount > maxWorkgroups) {
+      ONCE(Logger::err(str::format("[RTX] PointInstancer culling skipped: ", workgroupCount, " workgroups exceed maxComputeWorkGroupCount (", maxWorkgroups, ").")));
+      for (const PointInstancerCullingConstants& constants : records) {
+        ctx->clearBuffer(instanceBuffer, constants.instanceBufferOffset, constants.totalInstanceCount * sizeof(VkAccelerationStructureInstanceKHR), 0);
+      }
+      return;
+    }
+
+    // Gather each batch's resident transforms into one buffer, and fill its workgroups' table entries
+    const size_t batchesSize = records.size() * sizeof(PointInstancerCullingConstants);
+    bool newBuffers = fitBuffer(dev, m_packedTransformsGpu, transformCount * sizeof(Matrix4), "RTX PointInstancer - Packed Transforms");
+    newBuffers |= fitBuffer(dev, m_workgroupBatchesGpu, workgroupCount * sizeof(uint32_t), "RTX PointInstancer - Workgroup Batches");
+    fitBuffer(dev, m_batchesGpu, batchesSize, "RTX PointInstancer - Batches");
+    // Note: both depend only on the arrays and their counts, so frames with the same arrays skip the gather
+    const bool gather = newBuffers || arraysChanged(m_uploadedArrays, batches);
+    if (gather) {
+      m_uploadedArrays.clear();
+    }
+    uint32_t index = 0;
+    for (const PointInstancerBatch& batch : batches) {
+      if (batch.instanceCount == 0) {
+        continue;
+      }
+      const PointInstancerCullingConstants& constants = records[index];
+
+      // Keep source transforms resident on the GPU and upload only new arrays
+      // Note: called on every frame, so the garbage collection sees the resident buffer as used
+      const Rc<DxvkBuffer>& transformsGpu = getTransformsBuffer(ctx, batch.transforms);
+      if (gather) {
+        ctx->copyBuffer(m_packedTransformsGpu, constants.firstTransform * sizeof(Matrix4), transformsGpu, 0, constants.totalInstanceCount * sizeof(Matrix4));
+        ctx->clearBuffer(m_workgroupBatchesGpu, constants.firstWorkgroup * sizeof(uint32_t),
+                         util::ceilDivide(constants.totalInstanceCount, POINT_INSTANCER_CULLING_THREAD_GROUP_SIZE) * sizeof(uint32_t), index);
+        m_uploadedArrays.push_back({ batch.transforms, batch.instanceCount });
+      }
+      index++;
+    }
+    ctx->writeToBuffer(m_batchesGpu, 0, batchesSize, records.data());
+
+    // Bind resources
+    ctx->bindResourceBuffer(POINT_INSTANCER_CULLING_BINDING_CONSTANTS, DxvkBufferSlice(m_batchesGpu, 0, batchesSize));
+    ctx->bindResourceBuffer(POINT_INSTANCER_CULLING_BINDING_WORKGROUP_BATCHES,
+                            DxvkBufferSlice(m_workgroupBatchesGpu, 0, workgroupCount * sizeof(uint32_t)));
+    ctx->bindResourceBuffer(POINT_INSTANCER_CULLING_BINDING_TRANSFORMS_INPUT,
+                            DxvkBufferSlice(m_packedTransformsGpu, 0, transformCount * sizeof(Matrix4)));
+    ctx->bindResourceBuffer(POINT_INSTANCER_CULLING_BINDING_INSTANCE_BUFFER, DxvkBufferSlice(instanceBuffer));
+    ctx->bindResourceBuffer(POINT_INSTANCER_CULLING_BINDING_SURFACE_BUFFER, DxvkBufferSlice(surfaceBuffer));
+
+    ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, PointInstancerCullingShader::getShader());
+
+    ctx->dispatch(workgroupCount, 1, 1);
   }
 
   const Rc<DxvkBuffer>& RtxPointInstancerSystem::getTransformsBuffer(
@@ -167,9 +232,9 @@ namespace dxvk {
 
     if (entry.buffer.ptr() == nullptr) {
       DxvkBufferCreateInfo info;
-      info.usage  = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+      info.usage  = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
       info.stages = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
-      info.access = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
+      info.access = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
       info.size   = align(transformsSize, 256);
       entry.buffer = ctx->getDevice()->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXBuffer, "RTX PointInstancer - Transforms Input");
     }
@@ -230,5 +295,11 @@ namespace dxvk {
       clearedBuffers.push_back(std::move(buffer));
     }
     m_freeTransformBuffers.clear();
+
+    for (Rc<DxvkBuffer>* buffer : { &m_batchesGpu, &m_workgroupBatchesGpu, &m_packedTransformsGpu }) {
+      if (*buffer != nullptr) {
+        clearedBuffers.push_back(std::move(*buffer));
+      }
+    }
   }
 }

@@ -115,6 +115,18 @@ namespace dxvk {
     static float getCullingRadius()    { return cullingRadius(); }
     static float getFadeStartRadius()  { return fadeStartRadius(); }
 
+    // Tracks if a transform range has changed.
+    struct UploadedArray {
+      std::weak_ptr<const std::vector<Matrix4>> transforms; // Doesn't keep the array alive; a freed one never matches
+      uint32_t count{};
+
+      // Note: we compare only pointers to avoid per-item compare
+      // as usually point-instancers are static and not animated!
+      bool matchesLoosely(const PointInstancerBatch& batch) const {
+        return transforms.lock() == batch.transforms && count == batch.instanceCount;
+      }
+    };
+
   private:
     // -- RTX Options --------------------------------------------------------
 
@@ -149,7 +161,12 @@ namespace dxvk {
 
     // -- GPU resources ------------------------------------------------------
 
-    Rc<DxvkBuffer> m_cb;            // Per-dispatch constant buffer
+    Rc<DxvkBuffer> m_batchesGpu;          // Per-batch constants of the frame's single dispatch
+    Rc<DxvkBuffer> m_workgroupBatchesGpu; // The batch index of each workgroup
+    Rc<DxvkBuffer> m_packedTransformsGpu; // The batches' transforms, gathered from their resident buffers
+
+    // Optimization: the arrays gathered into m_packedTransformsGpu, to skip the gather in frames where they stay the same
+    std::vector<UploadedArray> m_uploadedArrays;
 
     // Source transform arrays are immutable anyway so each one is uploaded once and stays resident while it's in use
     // API instancing creates a new array every frame

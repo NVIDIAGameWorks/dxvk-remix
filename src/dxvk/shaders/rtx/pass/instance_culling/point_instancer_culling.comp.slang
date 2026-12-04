@@ -43,15 +43,19 @@
 static const uint kVkAccelInstanceSize = 64;
 
 [shader("compute")]
-[numthreads(64, 1, 1)]
-void main(uint3 threadId : SV_DispatchThreadID) {
-  uint instanceIdx = threadId.x;
+[numthreads(POINT_INSTANCER_CULLING_THREAD_GROUP_SIZE, 1, 1)]
+void main(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_GroupThreadID) {
+  // One dispatch culls all batches: each batch owns consecutive workgroups, and a table gives each workgroup its batch
+  const PointInstancerCullingConstants cb = batches[workgroupBatches[groupId.x]];
+
+  // The last workgroup of a batch has threads past its instances
+  uint instanceIdx = (groupId.x - cb.firstWorkgroup) * POINT_INSTANCER_CULLING_THREAD_GROUP_SIZE + groupThreadId.x;
   if (instanceIdx >= cb.totalInstanceCount) {
     return;
   }
 
   // Read the instance-to-object transform (column-major float4x4)
-  float4x4 instanceToObject = inputTransforms[instanceIdx];
+  float4x4 instanceToObject = inputTransforms[cb.firstTransform + instanceIdx];
 
   // Compute the combined object-to-world * instance-to-object transform.
   // The translation column (col 3) gives us the world-space origin directly.
