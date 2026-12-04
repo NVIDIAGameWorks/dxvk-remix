@@ -894,9 +894,15 @@ namespace dxvk {
       const Matrix4 viewToProjectionMatrix = camera.getViewToProjection();
       const Matrix4 prevViewToProjectionMatrix = camera.getPreviousViewToProjection();
 
-      // Check whether camera has changed
+      // Check whether camera has changed. The view matrices carry no position, and the camera's delta only covers the
+      // frame before this one. Another instance may have rendered the frames in between, so a skipped frame counts as a change.
+      const uint32_t frameId = device()->getCurrentFrameId();
+      const bool skippedFrames = frameId - m_lastCameraFrameId > 1;
+      m_lastCameraFrameId = frameId;
+
       if (m_settings.m_denoiserDesc.denoiser == nrd::Denoiser::REFERENCE &&
           (memcmp(commonSettings.worldToViewMatrix, viewMatrix.data, sizeof(Matrix4)) != 0 ||
+           skippedFrames ||
            previousPositionDelta != Vector3d { 0.0 } ||
            memcmp(commonSettings.viewToClipMatrix, viewToProjectionMatrix.data, sizeof(Matrix4)) != 0)) {
         m_settings.m_resetHistory = true;

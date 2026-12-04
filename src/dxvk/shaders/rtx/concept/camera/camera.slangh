@@ -35,12 +35,12 @@ vec3 cameraReconstructViewPosition(Camera camera, vec3 viewDirection, float line
   return vec3(viewDirection.xy * zRatio, linearViewZ);
 }
 
-// Converts a world position to a linear Z value in view space
+// Converts a position relative to the camera (translated world space) to a linear Z value in view space.
 // Note: this will be negative for RHS camera facing -Z (see rightHandedFlag
 // in the Camera's flags)
-float cameraWorldPosToLinearViewZ(Camera camera, vec3 worldPos)
+float cameraTranslatedWorldPosToLinearViewZ(Camera camera, vec3 translatedPosition)
 {
-  const vec4 viewPosition = mul(camera.worldToView, vec4(worldPos, 1.0));
+  const vec4 viewPosition = mul(camera.translatedWorldToView, vec4(translatedPosition, 1.0));
 
   return viewPosition.z;
 }
@@ -105,23 +105,44 @@ ivec2 cameraNDCToPixelCoordinate(Camera camera, vec2 ndc)
   return cameraScreenUVToPixelCoordinate(camera, screenUV);
 }
 
+// Addition and subtraction decorated NoContraction, which stops the driver from simplifying them algebraically.
+// Slang's direct SPIR-V output drops the `precise` modifier, so the decoration is emitted here.
+vec3 cameraPreciseAdd(vec3 a, vec3 b)
+{
+  return spirv_asm {
+    %sum:$$vec3 = OpFAdd $a $b;
+    OpDecorate %sum NoContraction;
+    result:$$vec3 = OpCopyObject %sum
+  };
+}
+
+vec3 cameraPreciseSub(vec3 a, vec3 b)
+{
+  return spirv_asm {
+    %difference:$$vec3 = OpFSub $a $b;
+    OpDecorate %difference NoContraction;
+    result:$$vec3 = OpCopyObject %difference
+  };
+}
+
+// Returns the exact rounding error of a + b from their rounded sum (two-sum).
+vec3 cameraSumError(vec3 a, vec3 b, vec3 sum)
+{
+  const vec3 sumMinusA = cameraPreciseSub(sum, a);
+
+  return cameraPreciseAdd(cameraPreciseSub(a, cameraPreciseSub(sum, sumMinusA)), cameraPreciseSub(b, sumMinusA));
+}
+
 // Sum of three terms of which any two may be large and cancel. Each addition's rounding error is recovered
 // exactly (two-sum) and added back at the end, so the result does not depend on the order of the terms.
-// The two-sum relies on each step being evaluated as written, which precise requests. Slang does not yet emit
-// NoContraction for it on the SPIR-V path (shader-slang/slang#13324), so the driver may still fuse these steps.
+// The errors are algebraically zero, so every step must be evaluated as written, never simplified.
 vec3 cameraSumCancellingTerms(vec3 a, vec3 b, vec3 c)
 {
-  precise const vec3 ab = a + b;
-  precise const vec3 abMinusA = ab - a;
-  precise const vec3 abError = (a - (ab - abMinusA)) + (b - abMinusA);
+  const vec3 ab = cameraPreciseAdd(a, b);
+  const vec3 abc = cameraPreciseAdd(ab, c);
+  const vec3 error = cameraPreciseAdd(cameraSumError(a, b, ab), cameraSumError(ab, c, abc));
 
-  precise const vec3 abc = ab + c;
-  precise const vec3 abcMinusAb = abc - ab;
-  precise const vec3 abcError = (ab - (abc - abcMinusAb)) + (c - abcMinusAb);
-
-  precise const vec3 sum = abc + (abError + abcError);
-
-  return sum;
+  return cameraPreciseAdd(abc, error);
 }
 
 // Previous-frame NDC of a surface point given relative to the current camera position (translated world
