@@ -31,6 +31,8 @@ Step-by-step workflows for common tasks are in `.agents/skills/`:
 
 Some additional image/capture test instructions are in `tests/rtx/dxvk_rt_testing/AGENTS.md` (private NVIDIA GitLab only).
 
+Instructions for internal workflows, such as creating merge requests, are in `nv-private/AGENTS.md` (private NVIDIA GitLab only).
+
 For exact current build/test command lines and build-dir names, prefer `tools/ci/gitlab/*.yml`; for example, unit-test CI currently uses `_CompUnitTest_x64`.
 
 ## Approach
