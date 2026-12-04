@@ -2768,6 +2768,9 @@ namespace dxvk {
 
       // Clear the ray portal data before the next frame
       m_rayPortalManager.clear();
+
+      // Cached BLASes are released in the merge but if there are no instances then the merge won't be run
+      m_accelManager.clear(ctx.ptr());
       return;
     }
 

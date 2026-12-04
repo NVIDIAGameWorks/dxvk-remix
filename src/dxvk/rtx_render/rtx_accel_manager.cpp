@@ -159,8 +159,6 @@ namespace dxvk {
       return;
     }
 
-    m_cachedBuckets.clear();
-    m_instanceBucketIndex.clear();
     m_lastProcessedGeneration = UINT64_MAX;
   }
 
@@ -836,7 +834,7 @@ namespace dxvk {
               break;
             }
 
-            if (inst->getCacheIdentity() != cachedBucket.instanceCacheIdentities[ii]) {
+            if (inst->getCacheIdentity() != cachedBucket.instanceCacheIdentities[ii] || inst->isHidden() || inst->isMarkedForGC()) {
               bucketDirty[bi] = true;
               anyBucketDirty = true;
               break;
