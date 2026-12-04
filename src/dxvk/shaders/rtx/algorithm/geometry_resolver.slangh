@@ -2593,15 +2593,18 @@ void geometryResolverVertex(
 
     // Transmission PSR holds the camera view, which is the primary surface when both paths exist.
     {
-      Ray newRay = rayCreateRenderTarget(cb.renderTargetCamera, surfaceInteraction.textureCoordinates, ray);
+      Ray newRay = rayCreateRenderTarget(cb.renderTargetCamera, surfaceInteraction.textureCoordinates,
+        surfaceInteraction.textureGradientX, surfaceInteraction.textureGradientY, ray);
 
       const GbufferPSRData psrData = packRenderTargetPSRData(packPSRData(newRay, SURFACE_INDEX_INVALID,
         geometryResolverState.attenuation * cameraWeight,
-        getIdentityQuaternion(), packedGeometryFlags), rayInteraction, geometryResolverState.accumulatedRotation);
+        getIdentityQuaternion(), packedGeometryFlags), rayInteraction, geometryResolverState.accumulatedRotation,
+        newRay.spreadAngle);
         
       storeTransmissionPSRData(psrData, geometryResolverState.pixelCoordinate);
+      // The background lobe continues from the screen with this radius. The PSR pass resets it for the camera lobe.
       geometryResolverStorePSRContinuation(geometryResolverState.pixelCoordinate, geometryResolverState.compactedCoordinate,
-        geometryResolverState.accumulatedHitDistance, newRay.coneRadius);
+        geometryResolverState.accumulatedHitDistance, rayInteraction.coneRadius);
     }
 
     // Reflection PSR holds the straight-through background.
@@ -2925,7 +2928,7 @@ void geometryPSRResolverVertex(
   Ray unorderedResolveRay;
   unorderedResolveRay.origin = geometryPSRResolverState.origin;
   unorderedResolveRay.coneRadius = geometryPSRResolverState.coneRadius;
-  unorderedResolveRay.spreadAngle = cb.screenSpacePixelSpreadHalfAngle;
+  unorderedResolveRay.spreadAngle = geometryPSRResolverState.coneSpreadAngle;
   unorderedResolveRay.direction = geometryPSRResolverState.direction;
   unorderedResolveRay.tMax = rayHitInfo.hasHit ? rayHitInfo.hitDistance * kUnorderedResolveRayLengthening : floatMax;
 
@@ -2975,7 +2978,7 @@ void geometryPSRResolverVertex(
     polymorphicSurfaceMaterialInteraction,
     radianceAttenuation, emissiveRadiance,
     decalMemory, decalEmissiveRadiance, 
-    cb.screenSpacePixelSpreadHalfAngle,
+    geometryPSRResolverState.coneSpreadAngle,
     isStochasticAlphaBlend, firstRayPortal,
     geometryPSRResolverState.pomOpaqueSurfaceEncountered,
     isRaytracedRenderTarget, false, false, GBUFFER_FEATURE_RAYTRACED_RENDER_TARGET);
@@ -3253,10 +3256,12 @@ void geometryPSRResolverVertex(
       uint(rayInteraction.surfaceIndex) + 16u * geometryPSRResolverState.bounceIteration);
     const bool sampleCamera = getNextSampleBlueNoise(cameraRandomState) < interaction.opacity;
     Ray newRay = sampleCamera
-      ? rayCreateRenderTarget(cb.renderTargetCamera, surfaceInteraction.textureCoordinates, ray)
+      ? rayCreateRenderTarget(cb.renderTargetCamera, surfaceInteraction.textureCoordinates,
+          surfaceInteraction.textureGradientX, surfaceInteraction.textureGradientY, ray)
       : rayCreateDirection(rayInteraction, surfaceInteraction, ray, ray.direction, true);
     if (sampleCamera)
     {
+      geometryPSRResolverState.coneSpreadAngle = newRay.spreadAngle;
       // Capture the screen mapping before resetting the accumulated rotation.
       beginRenderTargetMotion(geometryPSRResolverState, surfaceInteraction, newRay);
       geometryPSRResolverState.attenuation = accumulateCameraAttenuation(
@@ -4482,6 +4487,7 @@ void geometryPSRResolverPass(ivec2 pixelCoordinate, bool isTransmissionPSR) {
   geometryPSRResolverState.renderTargetPathStartDistance = 0.0f;
   geometryPSRResolverState.renderTargetDirection = float3(0.0f);
   geometryPSRResolverState.renderTargetPreviousWorld = float4x4(0.0f);
+  geometryPSRResolverState.coneSpreadAngle = cb.screenSpacePixelSpreadHalfAngle;
 
   geometryPSRResolverState.compactedCoordinate = u16vec2(compactedCoordinate);
   geometryPSRResolverState.bounceIteration = 0;
@@ -4579,6 +4585,8 @@ void geometryPSRResolverPass(ivec2 pixelCoordinate, bool isTransmissionPSR) {
     const Surface screen = surfaces[screenHit.surfaceIndex];
     const SurfaceInteraction screenInteraction = surfaceInteractionCreate<SurfaceIgnoreTangents>(screen, screenHit, incomingRay, false, kFootprintFromRayDirection, true);
     const Ray cameraRay = restoreRenderTargetCameraRay(cb.renderTargetCamera, psrData.encodedDirection, incomingRay);
+    // The continuation holds the screen hit's radius for the background lobe, but the camera is a pinhole.
+    geometryPSRResolverState.coneRadius = 0.0f;
     geometryPSRResolverState.accumulatedRotation = unpackFloat4x16(psrData.origin.yz);
     beginRenderTargetMotion(geometryPSRResolverState, screenInteraction, cameraRay);
     geometryPSRResolverState.accumulatedRotation = getIdentityQuaternion();

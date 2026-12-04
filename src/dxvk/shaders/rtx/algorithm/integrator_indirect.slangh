@@ -514,10 +514,12 @@ void integratePathVertex(
       pathState.calculateRNGOffset(kRNGOffsetSampleClosestHitShader));
     const bool sampleCamera = getNextSampleBlueNoise(cameraRandomState) < interaction.opacity;
     Ray newRay = sampleCamera
-      ? rayCreateRenderTarget(cb.renderTargetCamera, surfaceInteraction.textureCoordinates, ray)
+      ? rayCreateRenderTarget(cb.renderTargetCamera, surfaceInteraction.textureCoordinates,
+          surfaceInteraction.textureGradientX, surfaceInteraction.textureGradientY, ray)
       : rayCreateDirection(rayInteraction, surfaceInteraction, ray, ray.direction, true);
     if (sampleCamera)
     {
+      pathState.coneSpreadAngle = float16_t(newRay.spreadAngle);
       const float cameraGain = pathState.isSpecularVisibilityPath
         ? opaqueSurfaceMaterialRenderTargetGain(material) : float(material.emissiveIntensity);
       if (cameraGain <= 0.0f)

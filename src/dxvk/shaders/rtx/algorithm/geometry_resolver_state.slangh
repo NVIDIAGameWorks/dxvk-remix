@@ -280,6 +280,8 @@ struct GeometryPSRResolverState : IBasePayloadState
   float3 renderTargetDirection;
   float renderTargetPathStartDistance;
   float renderTargetScreenDistance;
+  // A render target's camera replaces the camera's pixel spread with its own.
+  float coneSpreadAngle;
   // Note: These ray properties are passed into the function with the state of the
   // ray being cast as an input, and then set to the new state of the sampled ray
   // (if applicable) as an output.
@@ -515,13 +517,15 @@ struct GbufferPSRData
 // Bits 0..26 contain the medium index, portal space and dynamic object mask.
 static const uint kRenderTargetPSRData = 1u << 27;
 
-GbufferPSRData packRenderTargetPSRData(GbufferPSRData data, RayInteraction screenHit, vec4 screenRotation)
+GbufferPSRData packRenderTargetPSRData(GbufferPSRData data, RayInteraction screenHit, vec4 screenRotation, float spreadAngle)
 {
   // The new origin is the render-target camera and its initial rotation is identity, so those
   // fields can carry the screen triangle, barycentrics and rotation before the camera jump.
   data.origin = uint3(screenHit.barycentricCoordinates, packFloat4x16(screenRotation));
   data.encodedAccumulatedRotation = uint2(screenHit.surfaceIndex, screenHit.primitiveIndex);
-  data.mediumMaterialIndexAndGeometryFlags |= kRenderTargetPSRData;
+  // The camera ray starts outside any medium, so the medium index bits carry the camera's spread angle.
+  data.mediumMaterialIndexAndGeometryFlags =
+    (data.mediumMaterialIndexAndGeometryFlags & ~uint(SURFACE_INDEX_MAX_VALUE)) | f32tof16(spreadAngle) | kRenderTargetPSRData;
   return data;
 }
 
@@ -558,12 +562,14 @@ void unpackPSRData(GbufferPSRData psrData, inout GeometryPSRResolverState geomet
   geometryPSRResolverState.attenuation = unpackAttenuation(psrData.attenuation);
   // NV-DXVK end
   geometryPSRResolverState.accumulatedRotation = unpackFloat4x16(psrData.encodedAccumulatedRotation);
+  geometryPSRResolverState.mediumMaterialIndex = psrData.mediumMaterialIndexAndGeometryFlags & SURFACE_INDEX_MAX_VALUE;
   if ((psrData.mediumMaterialIndexAndGeometryFlags & kRenderTargetPSRData) != 0)
   {
     geometryPSRResolverState.origin = transpose(cb.renderTargetCamera.viewToWorld)[3].xyz;
     geometryPSRResolverState.accumulatedRotation = getIdentityQuaternion();
+    geometryPSRResolverState.coneSpreadAngle = f16tof32(geometryPSRResolverState.mediumMaterialIndex);
+    geometryPSRResolverState.mediumMaterialIndex = SURFACE_INDEX_INVALID;
   }
-  geometryPSRResolverState.mediumMaterialIndex = psrData.mediumMaterialIndexAndGeometryFlags & SURFACE_INDEX_MAX_VALUE;
   geometryPSRResolverState.insideMedium = geometryPSRResolverState.mediumMaterialIndex != SURFACE_INDEX_INVALID;
 
   // Reconstruct portalSpace and objectMask from the compressed geometry flag bits

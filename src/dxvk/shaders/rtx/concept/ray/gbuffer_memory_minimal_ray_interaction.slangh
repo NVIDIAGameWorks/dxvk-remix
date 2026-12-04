@@ -36,10 +36,13 @@ GBufferMemoryMinimalRayInteraction gBufferMemoryMinimalRayInteractionCreate(
     gBufferMemoryMinimalRayInteraction.encodedViewDirection = sphereDirectionToSignedOctahedral(minimalRayInteraction.viewDirection);
   }
 
+  // A zero cone radius marks a miss, see isGBufferMiss, so a hit stores at least the smallest normal half.
+  // A ray from a render target's camera can have no width, see rayCreateRenderTarget.
+  const float coneRadius = max(minimalRayInteraction.coneRadius, 6.103515625e-5f);
+
   // Note: Encode if the view direction needs to be deserialized in the sign bit of the cone radius.
   gBufferMemoryMinimalRayInteraction.encodedConeRadius =
-    float16_t((viewDirectionSerializationRequired ? -1.0f : 1.0f) *
-              minimalRayInteraction.coneRadius);
+    float16_t((viewDirectionSerializationRequired ? -1.0f : 1.0f) * coneRadius);
 
   return gBufferMemoryMinimalRayInteraction;
 }
