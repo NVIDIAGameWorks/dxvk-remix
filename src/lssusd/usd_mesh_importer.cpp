@@ -46,6 +46,7 @@
 #include <pxr/usd/usdGeom/primvarsAPI.h> 
 #include <pxr/usd/usdSkel/bindingAPI.h>
 #include "usd_include_end.h"
+#include <algorithm>
 #include <vector>
 #include <d3d9types.h>
 
@@ -118,7 +119,7 @@ namespace lss {
     m_isRightHanded = orientationAuthored && orientation == kRightHanded;
   }
 
-  UsdMeshImporter::UsdMeshImporter(const UsdPrim& meshPrim, const uint32_t limitedNumBonesPerVertex)
+  UsdMeshImporter::UsdMeshImporter(const UsdPrim& meshPrim, const uint32_t limitedNumBonesPerVertex, bool splitRigidParts)
     : m_meshPrim(UsdGeomMesh(meshPrim))
     , m_limitedNumBonesPerVertex(limitedNumBonesPerVertex) {
     ZoneScoped;
@@ -205,6 +206,153 @@ namespace lss {
         Logger::warn(str::format("Could not compute bounding box for mesh: ", m_meshPrim.GetPath().GetString()));
       }
     }
+
+    if (splitRigidParts) {
+      splitIntoParts();
+    }
+  }
+
+
+  bool UsdMeshImporter::splitIntoParts() {
+    ZoneScoped;
+    const auto findElement = [this](Attributes attribute) -> const VertexDeclaration* {
+      for (const VertexDeclaration& element : m_vertexDecl) {
+        if (element.attribute == attribute) {
+          return &element;
+        }
+      }
+      return nullptr;
+    };
+
+    // Only a skinned mesh has weights
+    const VertexDeclaration* pWeights = findElement(BlendWeights);
+    if (pWeights == nullptr) {
+      return false;
+    }
+    const VertexDeclaration* pBoneIndices = findElement(BlendIndices);
+    const size_t positionOffset = findElement(VertexPositions)->offset;
+
+    const size_t stride = GetVertexStride();
+    const size_t elementStride = stride / sizeof(float);
+    std::vector<float> meshVertexData(GetNumVertices() * elementStride);
+    CopyVertexData(meshVertexData.data(), meshVertexData.size() * sizeof(float));
+    const uint8_t* vertices = reinterpret_cast<const uint8_t*>(meshVertexData.data());
+    const uint32_t bonesPerVertex = uint32_t(GetNumBonesPerVertex());
+
+    // The bone that alone moves the vertex in skinning, else -1.
+    // As in skinning, the last weight is 1 minus the stored ones and only positive weights count.
+    // Those must name one bone and add up to exactly 1, else a vertex shared with the skinned part would move apart.
+    // Without blend indices, skinning takes weight j from bone j.
+    const auto vertexBone = [&](uint32_t v) {
+      const float* weights = reinterpret_cast<const float*>(vertices + v * stride + pWeights->offset);
+      const uint8_t* bones = pBoneIndices != nullptr ? vertices + v * stride + pBoneIndices->offset : nullptr;
+      int32_t bone = -1;
+      float boneWeight = 0.f;
+      float lastWeight = 1.f;
+      for (uint32_t j = 0; j < bonesPerVertex; ++j) {
+        const float weight = j + 1 < bonesPerVertex ? weights[j] : lastWeight;
+        const int32_t weightBone = bones != nullptr ? bones[j] : int32_t(j);
+        lastWeight -= weight;
+        if (weight > 0.f) {
+          if (bone >= 0 && bone != weightBone) {
+            return -1;
+          }
+          bone = weightBone;
+          boneWeight += weight;
+        }
+      }
+      return boneWeight == 1.f ? bone : -1;
+    };
+
+    bool hasParts = false;
+
+    for (uint32_t n = 0; n < m_meshes.size(); ++n) {
+      SubMesh& submesh = m_meshes[n];
+      if (submesh.GetNumIndices() == 0) {
+        continue;
+      }
+
+      // A submesh whose indices cannot be used is left whole, for the caller to reject when it reads them
+      std::vector<uint32_t> indices(submesh.GetNumIndices());
+      try {
+        CopySubmeshIndexData(n, indices.data(), indices.size() * sizeof(uint32_t));
+      } catch (const DxvkError&) {
+        continue;
+      }
+      if (std::any_of(indices.begin(), indices.end(), [&](uint32_t index) { return index >= GetNumVertices(); })) {
+        continue;
+      }
+
+      // Group the triangles by the bone that all their vertices follow, the others into kSkinned
+      constexpr int32_t kSkinned = MaxSupportedNumBones;
+      std::vector<std::vector<uint32_t>> groups(kSkinned + 1);
+      for (size_t i = 0; i + 2 < indices.size(); i += 3) {
+        const int32_t bone = vertexBone(indices[i]);
+        const bool rigid = bone >= 0 && bone < kSkinned && vertexBone(indices[i + 1]) == bone && vertexBone(indices[i + 2]) == bone;
+        std::vector<uint32_t>& group = groups[rigid ? bone : kSkinned];
+        group.insert(group.end(), indices.begin() + i, indices.begin() + i + 3);
+      }
+
+      // The largest groups of one bone become rigid parts, if together they hold at least half of the triangles.
+      // A group needs 256 triangles, or all of the submesh's.
+      constexpr size_t kMinPartTriangles = 256;
+      constexpr size_t kMaxRigidParts = 64;
+      const size_t minPartIndices = std::min(kMinPartTriangles * 3, indices.size());
+      std::vector<int32_t> partBones;
+      for (int32_t bone = 0; bone < kSkinned; ++bone) {
+        if (groups[bone].size() >= minPartIndices) {
+          partBones.push_back(bone);
+        }
+      }
+      std::stable_sort(partBones.begin(), partBones.end(), [&](int32_t a, int32_t b) { return groups[a].size() > groups[b].size(); });
+      partBones.resize(std::min(partBones.size(), kMaxRigidParts));
+      size_t rigidIndices = 0;
+      for (const int32_t bone : partBones) {
+        rigidIndices += groups[bone].size();
+      }
+      if (rigidIndices * 2 < indices.size()) {
+        continue;
+      }
+
+      // The other triangles form one skinned part
+      for (int32_t bone = 0; bone < kSkinned; ++bone) {
+        if (std::find(partBones.begin(), partBones.end(), bone) == partBones.end()) {
+          groups[kSkinned].insert(groups[kSkinned].end(), groups[bone].begin(), groups[bone].end());
+        }
+      }
+      if (!groups[kSkinned].empty()) {
+        partBones.push_back(kSkinned);
+      }
+
+      // Renumber each part's vertices in order of first use, copying them and fitting the bounding box to them
+      for (const int32_t bone : partBones) {
+        std::vector<uint32_t>& partIndices = groups[bone];
+        std::vector<uint32_t> partVertexOf(GetNumVertices(), UINT32_MAX);
+        std::vector<float> partVertices;
+        AxisAlignedBoundingBox partBounds;
+        partBounds.invalidate();
+        for (uint32_t& index : partIndices) {
+          if (partVertexOf[index] == UINT32_MAX) {
+            partVertexOf[index] = uint32_t(partVertices.size() / elementStride);
+            const float* vertex = &meshVertexData[index * elementStride];
+            partVertices.insert(partVertices.end(), vertex, vertex + elementStride);
+            const Vector3 position(reinterpret_cast<const float*>(vertices + index * stride + positionOffset));
+            partBounds.unionWith(AxisAlignedBoundingBox { position, position });
+          }
+          index = partVertexOf[index];
+        }
+
+        SubMesh& part = submesh.parts.emplace_back(std::move(partIndices), submesh.prim);
+        part.numVertices = uint32_t(partVertices.size() / elementStride);
+        part.vertexData = std::move(partVertices);
+        part.rigidBone = bone != kSkinned ? bone : -1;
+        part.boundingBox = partBounds;
+
+        hasParts = true;
+      }
+    }
+
+    return hasParts;
   }
 
 

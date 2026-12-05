@@ -156,7 +156,7 @@ class UsdgMeshReader : public lss::UsdMeshImporter {
   Rc<AssetData> m_vertexDataAsset;
   std::vector<Rc<AssetData>> m_submeshIndexDataAssets;
 public:
-  explicit UsdgMeshReader(const pxr::UsdPrim& prim)
+  UsdgMeshReader(const pxr::UsdPrim& prim, bool splitRigidParts)
   : UsdMeshImporter(prim, true) {
     if (!usdg::IsBaked(prim)) {
       throw DxvkError(str::format("Primitive ",
@@ -172,7 +172,16 @@ public:
     m_boundingBox.maxPos = Vector3(usdgAabb.value()[1].data());
 
     readVertexData(prim);
-    readSubmeshes(prim);
+
+    const bool isSkinned = m_actualNumBonesPerVertex > 0;
+    readSubmeshes(prim, splitRigidParts && isSkinned);
+
+    const bool hasPackagedParts = std::any_of(m_meshes.begin(),
+      m_meshes.end(), [](const SubMesh& submesh) {
+      return !submesh.parts.empty();
+    });
+
+    m_hasParts = splitRigidParts && (hasPackagedParts || splitIntoParts());
   }
 
   ~UsdgMeshReader() override = default;
@@ -205,6 +214,12 @@ public:
   }
 
   Rc<GeometryDataAsset> GetGeometryAssetFor(uint32_t submesh) const {
+    // A split mesh and its parts are read on the CPU, not loaded through RTX IO
+    if (m_hasParts) {
+      Logger::err("Geometry assets are not available for a mesh split into rigid parts");
+      return {};
+    }
+
     if (submesh >= m_submeshIndexDataAssets.size()) {
       Logger::err("Submesh data not found");
       return {};
@@ -220,6 +235,8 @@ public:
 
 private:
   size_t m_numFailedSubmeshes = 0;
+  // Whether the mesh was split into parts (see lss::UsdMeshImporter::splitIntoParts)
+  bool m_hasParts = false;
 
   void readVertexData(const pxr::UsdPrim& prim) {
     usdg::GpuDataDecl vertexDecl(usdg::kVerticesName);
@@ -344,8 +361,70 @@ private:
     m_vertexDataAsset = std::move(vertices);
   }
 
-  void readSubmeshes(const pxr::UsdPrim& prim) {
-    auto loadSubsetIndices = [this](const pxr::UsdPrim& prim) {
+  // Reads the parts that the converter split the submesh into , when it has them.
+  // A submesh whose parts cannot be read or used keeps none.
+  void readSubmeshParts(const pxr::SdfPrimSpecHandle& primSpec, const std::string& path, SubMesh& submesh) {
+    usdg::SubmeshParts parts;
+    if (!parts.deserialize(primSpec)) {
+      return;
+    }
+
+    // Reads a part's buffer into out.
+    // Returns false when the buffer is missing, or when it is empty or not made of whole records.
+    const auto readBuffer = [&](size_t part, const std::string& bufferName, size_t recordSize, auto& out) {
+      const auto partPath = Canonize(path + "/" + usdg::GetSubmeshPartBufferName(part, bufferName));
+      const auto asset = AssetDataManager::get().findAsset(partPath);
+      if (asset == nullptr || asset->info().type != AssetType::Buffer) {
+        return false;
+      }
+      const size_t size = asset->info().extent.width;
+      if (size == 0 || size % recordSize != 0) {
+        return false;
+      }
+      out.resize(size / sizeof(out[0]));
+      memcpy(out.data(), asset->data(0, 0), size);
+      return true;
+    };
+
+    // The geometry and BLAS builds trust a part's indices to address its vertices.
+    // A rigid bone must be one that blend indices can name.
+    bool isValid = true;
+    try {
+      for (size_t i = 0; i < parts.size(); ++i) {
+        const int32_t rigidBone = parts.rigidBone(i);
+        std::vector<float> vertexData;
+        std::vector<uint32_t> indices;
+        isValid = rigidBone >= -1 && rigidBone < int32_t(MaxSupportedNumBones)
+          && readBuffer(i, usdg::kVerticesName, m_vertexStride, vertexData)
+          && readBuffer(i, usdg::kIndicesName, 3 * sizeof(uint32_t), indices);
+        if (!isValid) {
+          break;
+        }
+
+        SubMesh& part = submesh.parts.emplace_back(std::move(indices), submesh.prim);
+        part.vertexData = std::move(vertexData);
+        part.numVertices = uint32_t(part.vertexData.size() * sizeof(float) / m_vertexStride);
+        part.rigidBone = rigidBone;
+        part.boundingBox = AxisAlignedBoundingBox {
+          Vector3(parts.minPos(i).data()),
+          Vector3(parts.maxPos(i).data())
+        };
+      }
+    } catch (const DxvkError& e) {
+      Logger::err(e.message());
+      isValid = false;
+    }
+
+    if (!isValid) {
+      Logger::err(str::format("USDG mesh primitive ", submesh.prim.GetName(),
+        " has baked rigid parts that cannot be read or used, which are ignored."));
+      submesh.parts.clear();
+    }
+  }
+
+  // With readParts, a submesh also reads the parts that the converter split it into.
+  void readSubmeshes(const pxr::UsdPrim& prim, bool readParts) {
+    auto loadSubsetIndices = [this, readParts](const pxr::UsdPrim& prim) {
 #if 0
       usdg::GpuDataDecl indexDecl(usdg::kIndicesName);
       indexDecl.deserialize(prim);
@@ -402,6 +481,10 @@ private:
       m_meshes.emplace_back(numIndices, prim);
 
       m_submeshIndexDataAssets.emplace_back(std::move(indices));
+
+      if (readParts) {
+        readSubmeshParts(primSpec, path, m_meshes.back());
+      }
     };
 
     bool hasGeomSubsets = false;
@@ -2838,9 +2921,9 @@ bool UsdMod::Impl::processMesh(const pxr::UsdPrim& prim, Args& args) {
   const bool isBaked = usdg::IsBaked(prim);
   try {
     if (isBaked) {
-      processedMesh = std::make_unique<UsdgMeshReader>(prim);
+      processedMesh = std::make_unique<UsdgMeshReader>(prim, args.splitRigidParts);
     } else {
-      processedMesh = std::make_unique<lss::UsdMeshImporter>(prim, RtxOptions::limitedBonesPerVertex());
+      processedMesh = std::make_unique<lss::UsdMeshImporter>(prim, RtxOptions::limitedBonesPerVertex(), args.splitRigidParts);
     }
   }
   catch (DxvkError e) {
@@ -3003,6 +3086,60 @@ bool UsdMod::Impl::processMesh(const pxr::UsdPrim& prim, Args& args) {
     std::shared_ptr<MeshReplacement> childGeometryData;
     if (findGeometry(*args.target, submesh.prim, args.loadsUnsplitCopy(), childGeometryData)) {
       ++numLoadedSubmeshes;
+    } else if (!submesh.parts.empty()) {
+      // rtx.bakeRigidReplacementSkinning: the importer split the skinned submesh into parts (see lss::UsdMeshImporter::splitIntoParts).
+      // A rigid part is moved by its bone's matrix in its instance transform, instead of being skinned and refit every frame.
+      // Only the parts are drawn, so the submesh's entry holds no geometry of its own.
+      // The mesh was loaded on the CPU for this, even when RTX IO is enabled.
+      ++numLoadedSubmeshes;
+      const auto newReplacement = args.target->storeGeometry(usdOriginHash, MeshReplacement());
+
+      // Copies the data into a new buffer in host memory.
+      // With toDevice, it copies the data on into a new buffer in device memory and returns that one.
+      const auto upload = [&](const void* data, size_t size, bool toDevice) {
+        info.size = dxvk::align(size, CACHE_LINE_SIZE);
+        Rc<DxvkBuffer> staging = args.context->getDevice()->createBuffer(info, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, DxvkMemoryStats::Category::RTXReplacementGeometry, "Mesh Staging Buffer");
+        memcpy(staging->mapPtr(0), data, size);
+        if (!toDevice) {
+          return DxvkBufferSlice(staging);
+        }
+        Rc<DxvkBuffer> buffer = args.context->getDevice()->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXReplacementGeometry, submesh.prim.GetName().GetString().c_str());
+        args.context->copyBuffer(buffer, 0, staging, 0, size);
+        m_lastDeviceLocalUpload = buffer;
+        return DxvkBufferSlice(buffer);
+      };
+
+      for (const lss::UsdMeshImporter::SubMesh& part : submesh.parts) {
+        // A rigid part is a static mesh: it stays in host memory, and a drawn one gets its ray tracing copy in VRAM.
+        // The vertices of the skinned part follow rtx.skinnedReplacementsInHostMemory, like the vertices of the whole mesh.
+        // Indices stay in host memory, as they do for the whole mesh.
+        const bool isRigid = part.rigidBone >= 0;
+        const DxvkBufferSlice partVertexSlice = upload(part.vertexData.data(), part.vertexData.size() * sizeof(float), usesDeviceVertices && !isRigid);
+        const DxvkBufferSlice partIndexSlice = upload(part.indexBuffer.data(), part.GetNumIndices() * sizeof(uint32_t), false);
+
+        auto partReplacement = std::make_shared<MeshReplacement>();
+        RasterGeometry& partData = partReplacement->data;
+        partData = geometryData;
+        for (RasterBuffer* attribute : { &partData.positionBuffer, &partData.normalBuffer, &partData.texcoordBuffer, &partData.color0Buffer, &partData.blendWeightBuffer, &partData.blendIndicesBuffer }) {
+          if (attribute->defined()) {
+            *attribute = RasterBuffer(partVertexSlice, attribute->offsetFromSlice(), attribute->stride(), attribute->vertexFormat());
+          }
+        }
+        partData.indexBuffer = RasterBuffer(partIndexSlice, 0, sizeof(uint32_t), VK_INDEX_TYPE_UINT32);
+        partData.vertexCount = part.numVertices;
+        partData.indexCount = uint32_t(part.GetNumIndices());
+        partData.hashes[HashComponents::Indices] = partData.hashes[HashComponents::VertexPosition] = getNextGeomHash();
+        partData.hashes.precombine();
+        partData.boundingBox = part.boundingBox;
+        if (isRigid) {
+          // Static: not skinned, moved by its bone
+          partData.blendWeightBuffer = RasterBuffer();
+          partData.blendIndicesBuffer = RasterBuffer();
+          partData.numBonesPerVertex = 0;
+          partData.rigidBone = part.rigidBone;
+        }
+        newReplacement->parts.push_back(std::move(partReplacement));
+      }
     } else {
       const size_t indexDataSize = submesh.GetNumIndices() * sizeof(uint32_t);
       info.size = dxvk::align(indexDataSize, CACHE_LINE_SIZE);
@@ -3122,144 +3259,7 @@ bool UsdMod::Impl::processMesh(const pxr::UsdPrim& prim, Args& args) {
         newGeomData.vertexCount = uint32_t(meshVertexOf.size());
       }
 
-      // rtx.bakeRigidReplacementSkinning: the triangles of a skinned submesh that follow one bone are loaded as static meshes, one part per bone.
-      // A part is moved by its bone's matrix in its instance transform, instead of being skinned and refit every frame.
-      // The other triangles form one skinned part. A submesh whose triangles all follow one bone becomes a single part.
-      // The mesh was loaded on the CPU for this, even when RTX IO is enabled.
-      if (splitsRigidParts) {
-        const uint8_t* vertices = static_cast<const uint8_t*>(vertexBuffer_staging->mapPtr(0));
-        const uint32_t* indices = static_cast<const uint32_t*>(indexBuffer->mapPtr(0));
-        const size_t stride = processedMesh->GetVertexStride();
-        const uint32_t bonesPerVertex = newGeomData.numBonesPerVertex;
-
-        // The bone that alone moves the vertex in skinning, else -1.
-        // As in skinning, the last weight is 1 minus the stored ones and only positive weights count.
-        // Those must name one bone and add up to exactly 1, else a vertex shared with the skinned part would move apart.
-        // Without blend indices, skinning takes weight j from bone j.
-        const bool hasBlendIndices = newGeomData.blendIndicesBuffer.defined();
-        const auto vertexBone = [&](uint32_t v) {
-          const float* weights = reinterpret_cast<const float*>(vertices + v * stride + newGeomData.blendWeightBuffer.offsetFromSlice());
-          const uint8_t* bones = vertices + v * stride + newGeomData.blendIndicesBuffer.offsetFromSlice();
-          int32_t bone = -1;
-          float boneWeight = 0.f;
-          float lastWeight = 1.f;
-          for (uint32_t j = 0; j < bonesPerVertex; ++j) {
-            const float weight = j + 1 < bonesPerVertex ? weights[j] : lastWeight;
-            const int32_t weightBone = hasBlendIndices ? bones[j] : int32_t(j);
-            lastWeight -= weight;
-            if (weight > 0.f) {
-              if (bone >= 0 && bone != weightBone) {
-                return -1;
-              }
-              bone = weightBone;
-              boneWeight += weight;
-            }
-          }
-          return boneWeight == 1.f ? bone : -1;
-        };
-
-        // Group the triangles by the bone that all their vertices follow, the others into kSkinned
-        constexpr int32_t kSkinned = 256;
-        std::vector<std::vector<uint32_t>> groups(kSkinned + 1);
-        for (size_t i = 0; i + 2 < newGeomData.indexCount; i += 3) {
-          const int32_t bone = vertexBone(indices[i]);
-          const bool rigid = bone >= 0 && bone < kSkinned && vertexBone(indices[i + 1]) == bone && vertexBone(indices[i + 2]) == bone;
-          std::vector<uint32_t>& group = groups[rigid ? bone : kSkinned];
-          group.insert(group.end(), indices + i, indices + i + 3);
-        }
-
-        // The largest groups of one bone become rigid parts, if together they hold at least half of the triangles.
-        // A group needs 256 triangles, or all of the submesh's.
-        constexpr size_t kMinPartTriangles = 256;
-        constexpr size_t kMaxRigidParts = 64;
-        const size_t minPartIndices = std::min(kMinPartTriangles * 3, size_t(newGeomData.indexCount));
-        std::vector<int32_t> partBones;
-        for (int32_t bone = 0; bone < kSkinned; ++bone) {
-          if (groups[bone].size() >= minPartIndices) {
-            partBones.push_back(bone);
-          }
-        }
-        std::stable_sort(partBones.begin(), partBones.end(), [&](int32_t a, int32_t b) { return groups[a].size() > groups[b].size(); });
-        partBones.resize(std::min(partBones.size(), kMaxRigidParts));
-        size_t rigidIndices = 0;
-        for (const int32_t bone : partBones) {
-          rigidIndices += groups[bone].size();
-        }
-        if (rigidIndices * 2 >= newGeomData.indexCount) {
-          // The other triangles form one skinned part
-          for (int32_t bone = 0; bone < kSkinned; ++bone) {
-            if (std::find(partBones.begin(), partBones.end(), bone) == partBones.end()) {
-              groups[kSkinned].insert(groups[kSkinned].end(), groups[bone].begin(), groups[bone].end());
-            }
-          }
-          if (!groups[kSkinned].empty()) {
-            partBones.push_back(kSkinned);
-          }
-
-          // Each part gets its own buffers with only the vertices it uses, in the mesh's layout
-          for (const int32_t bone : partBones) {
-            // A rigid part is a static mesh: it stays in host memory, and a drawn one gets its ray tracing copy in VRAM.
-            // The vertices of the skinned part follow rtx.skinnedReplacementsInHostMemory, like the vertices of the whole mesh.
-            // Indices stay in host memory, as they do for the whole mesh.
-            const auto upload = [&](const void* data, size_t size, bool isVertexData) {
-              info.size = dxvk::align(size, CACHE_LINE_SIZE);
-              Rc<DxvkBuffer> staging = args.context->getDevice()->createBuffer(info, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, DxvkMemoryStats::Category::RTXReplacementGeometry, "Mesh Staging Buffer");
-              memcpy(staging->mapPtr(0), data, size);
-              if (bone != kSkinned || !isVertexData || RtxOptions::skinnedReplacementsInHostMemory()) {
-                return DxvkBufferSlice(staging);
-              }
-              Rc<DxvkBuffer> buffer = args.context->getDevice()->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXReplacementGeometry, submesh.prim.GetName().GetString().c_str());
-              args.context->copyBuffer(buffer, 0, staging, 0, size);
-              m_lastDeviceLocalUpload = buffer;
-              return DxvkBufferSlice(buffer);
-            };
-
-            // Renumber the part's vertices in order of first use, copying them and fitting the bounding box to them
-            auto part = std::make_shared<MeshReplacement>();
-            RasterGeometry& partData = part->data;
-            partData = newGeomData;
-            partData.boundingBox.invalidate();
-            std::vector<uint32_t>& partIndices = groups[bone];
-            std::vector<uint32_t> partVertexOf(processedMesh->GetNumVertices(), UINT32_MAX);
-            std::vector<uint8_t> partVertices;
-            for (uint32_t& index : partIndices) {
-              if (partVertexOf[index] == UINT32_MAX) {
-                partVertexOf[index] = uint32_t(partVertices.size() / stride);
-                const uint8_t* vertex = vertices + index * stride;
-                partVertices.insert(partVertices.end(), vertex, vertex + stride);
-                const Vector3 position(reinterpret_cast<const float*>(vertex + newGeomData.positionBuffer.offsetFromSlice()));
-                partData.boundingBox.unionWith(AxisAlignedBoundingBox { position, position });
-              }
-              index = partVertexOf[index];
-            }
-
-            const DxvkBufferSlice partVertexSlice = upload(partVertices.data(), partVertices.size(), true);
-            for (RasterBuffer* attribute : { &partData.positionBuffer, &partData.normalBuffer, &partData.texcoordBuffer, &partData.color0Buffer, &partData.blendWeightBuffer, &partData.blendIndicesBuffer }) {
-              if (attribute->defined()) {
-                *attribute = RasterBuffer(partVertexSlice, attribute->offsetFromSlice(), attribute->stride(), attribute->vertexFormat());
-              }
-            }
-            partData.indexBuffer = RasterBuffer(upload(partIndices.data(), partIndices.size() * sizeof(uint32_t), false), 0, sizeof(uint32_t), VK_INDEX_TYPE_UINT32);
-            partData.vertexCount = uint32_t(partVertices.size() / stride);
-            partData.indexCount = uint32_t(partIndices.size());
-            partData.hashes[HashComponents::Indices] = partData.hashes[HashComponents::VertexPosition] = getNextGeomHash();
-            partData.hashes.precombine();
-            if (bone != kSkinned) {
-              // Static: not skinned, moved by its bone
-              partData.blendWeightBuffer = RasterBuffer();
-              partData.blendIndicesBuffer = RasterBuffer();
-              partData.numBonesPerVertex = 0;
-              partData.rigidBone = bone;
-            }
-            newReplacement->parts.push_back(std::move(part));
-          }
-
-          // Only the parts are drawn: drop the submesh's buffers
-          newGeomData = RasterGeometry();
-        }
-      }
-
-      if (splitsRigidParts && usesDeviceVertices && newReplacement->parts.empty()) {
+      if (splitsRigidParts && usesDeviceVertices) {
         wholeSubmeshes.push_back(newReplacement);
       }
     }

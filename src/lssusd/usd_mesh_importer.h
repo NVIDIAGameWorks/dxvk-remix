@@ -39,7 +39,8 @@ namespace lss {
 
   class UsdMeshImporter {
   public:
-    UsdMeshImporter(const pxr::UsdPrim& meshPrim, const uint32_t limitedNumBonesPerVertex);
+    // With splitRigidParts, the submeshes of a skinned mesh are split into rigid and skinned parts (see splitIntoParts).
+    UsdMeshImporter(const pxr::UsdPrim& meshPrim, const uint32_t limitedNumBonesPerVertex, bool splitRigidParts = false);
     virtual ~UsdMeshImporter() = default;
 
     enum Attributes : uint32_t {
@@ -68,6 +69,20 @@ namespace lss {
       std::vector<uint32_t> indexBuffer;
       size_t numIndices;
       const pxr::UsdPrim prim;
+
+      // The parts drawn instead of this submesh when it is split (see splitIntoParts).
+      // Each part has its own vertices, which its indices address.
+      std::vector<SubMesh> parts;
+
+      // The part's own vertices, in the mesh's vertex layout.
+      // A submesh has none, and its indices address the mesh's vertices.
+      std::vector<float> vertexData;
+      uint32_t numVertices = 0;
+      // The bone that alone moves the part's vertices.
+      // It is -1 for the part that stays skinned, and for a submesh.
+      int32_t rigidBone = -1;
+      // The bounds of the part's vertices
+      dxvk::AxisAlignedBoundingBox boundingBox;
 
       size_t GetNumIndices() const {
         return numIndices;
@@ -175,6 +190,15 @@ namespace lss {
     void generateTriangleSamplers(UsdMeshUtil& meshUtil, const pxr::VtVec3iArray& usdIndices, const pxr::VtIntArray& trianglePrimitiveParams, std::unique_ptr<GeomPrimvarSampler>* ppMeshSamplers);
     uint32_t generateVertexDeclaration(std::unique_ptr<GeomPrimvarSampler>* ppMeshSamplers);
     void processState(const pxr::UsdPrim& meshPrim);
+
+    // Splits each submesh of a skinned mesh into parts, when enough of its triangles follow single bones.
+    // The triangles that follow one bone form a rigid part, which is drawn as a static mesh moved by that bone.
+    // The other triangles form one skinned part.
+    // A submesh whose triangles all follow one bone becomes a single part.
+    // A submesh whose indices cannot be read or address missing vertices is not split.
+    // It reads the data through CopyVertexData and CopySubmeshIndexData, so a derived class calls it once its data is readable.
+    // Returns whether the mesh was split into parts.
+    bool splitIntoParts();
 
     // This class does not support copying.
     UsdMeshImporter(const UsdMeshImporter&) = delete;
