@@ -62,7 +62,7 @@
 
 #define REMIXAPI_VERSION_MAJOR 0
 #define REMIXAPI_VERSION_MINOR 6
-#define REMIXAPI_VERSION_PATCH 13
+#define REMIXAPI_VERSION_PATCH 14
 
 
 // External
@@ -212,6 +212,7 @@ extern "C" {
   typedef struct remixapi_MeshHandle_T* remixapi_MeshHandle;
   typedef struct remixapi_LightHandle_T* remixapi_LightHandle;
   typedef struct remixapi_SceneInstanceHandle_T* remixapi_SceneInstanceHandle;
+  typedef struct remixapi_SceneLightHandle_T* remixapi_SceneLightHandle;
 
   typedef const wchar_t* remixapi_Path;
 
@@ -828,6 +829,23 @@ extern "C" {
   typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_DrawLightInstance)(
     remixapi_LightHandle      lightHandle);
 
+  // Add a retained light to the scene. The light is lit until explicitly removed by 'SceneLightRemove'.
+  // This avoids the overhead of calling 'DrawLightInstance' every frame. 'info->hash' is not used.
+  // Dome lights are not supported, use 'CreateLight' and 'DrawLightInstance' for them.
+  // The light belongs to the registered device. Registering a device makes the handles of earlier lights invalid.
+  typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_SceneLightAdd)(
+    const remixapi_LightInfo*     info,
+    remixapi_SceneLightHandle*    out_handle);
+
+  // Update the info for a previously added retained light (by 'SceneLightAdd').
+  typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_SceneLightUpdate)(
+    remixapi_SceneLightHandle     handle,
+    const remixapi_LightInfo*     info);
+
+  // Remove a retained light from the scene.
+  typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_SceneLightRemove)(
+    remixapi_SceneLightHandle     handle);
+
 
   // Writes an RtxOption value to the user layer. Keys in a registered dynamic option namespace are
   // validated immediately and applied at the next frame's option update. Returns INVALID_ARGUMENTS for an
@@ -949,6 +967,9 @@ extern "C" {
     PFN_remixapi_SceneInstanceUpdate SceneInstanceUpdate;
     PFN_remixapi_SceneInstanceRemove SceneInstanceRemove;
     PFN_remixapi_UpdateMaterial      UpdateMaterial;
+    PFN_remixapi_SceneLightAdd      SceneLightAdd;
+    PFN_remixapi_SceneLightUpdate   SceneLightUpdate;
+    PFN_remixapi_SceneLightRemove   SceneLightRemove;
   } remixapi_Interface;
 
   // NOTE: Zero-initialize out_result before the call. A runtime older than this header writes

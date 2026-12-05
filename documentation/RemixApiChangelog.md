@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - remixapi_Interface.UpdateMaterial (0.6.12)
 - The four functions above require `rtx.gpuResidentScene`, and return `REMIXAPI_ERROR_CODE_GENERAL_FAILURE` while it is disabled. The 32-bit bridge forwards them, and returns success before the runtime has run them, so a bridged client finds a failure only in the bridge server log. See [GpuResidentScene.md](GpuResidentScene.md).
 - `rtx.gpuResidentScene` (experimental, disabled by default). While it is enabled, `CreateMaterial` and `CreateMesh` return generated handles and ignore `hash`, `CreateMesh` rejects meshes without surfaces, and `DrawInstance` adds an instance for the current frame only.
+- remixapi_SceneLightHandle (0.6.14)
+- remixapi_Interface.SceneLightAdd (0.6.14)
+- remixapi_Interface.SceneLightUpdate (0.6.14)
+- remixapi_Interface.SceneLightRemove (0.6.14)
+- The 32-bit bridge forwards the three functions above, and returns success before the runtime has run them, as it does for the `SceneInstance` functions.
 
 ### Changed
 - `remixapi_InitializeLibrary` writes only the part of `remixapi_Interface` that the client's version knows.

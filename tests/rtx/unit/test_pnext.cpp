@@ -254,6 +254,15 @@ namespace pnext_test_app {
 
   void test_wrapper() {
     auto d = remix::Interface {};
+    const remixapi_LightInfo light = {};
+    static_assert(std::is_same_v<decltype(d.SceneLightAdd(light)), remix::Result<remixapi_SceneLightHandle>>);
+    static_assert(std::is_same_v<decltype(d.SceneLightUpdate(nullptr, light)), remix::Result<void>>);
+    static_assert(std::is_same_v<decltype(d.SceneLightRemove(nullptr)), remix::Result<void>>);
+    if (d.SceneLightAdd(light).status() != REMIXAPI_ERROR_CODE_NOT_INITIALIZED ||
+        d.SceneLightUpdate(nullptr, light).status() != REMIXAPI_ERROR_CODE_NOT_INITIALIZED ||
+        d.SceneLightRemove(nullptr).status() != REMIXAPI_ERROR_CODE_NOT_INITIALIZED) {
+      throw dxvk::DxvkError { ERROR_INTRO "Retained-light wrappers must report missing C entry points" };
+    }
     {
       // define C interface to emulate
       d.m_CInterface.pick_RequestObjectPicking = emulated;

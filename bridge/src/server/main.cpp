@@ -361,6 +361,97 @@ void pullInstanceInfo(serialize::InstanceInfo& instInfo, InstanceExtensions& ext
     bInstExtExists = remixapi::pullBool();
   }
 }
+
+// Holds the deserialized extensions of a light info, so they need no heap allocations.
+struct LightExtensions {
+  serialize::LightInfoSphere sphere;
+  serialize::LightInfoRect rect;
+  serialize::LightInfoDisk disk;
+  serialize::LightInfoCylinder cylinder;
+  serialize::LightInfoDistant distant;
+  serialize::LightInfoDome dome;
+  serialize::LightInfoUSD usd;
+};
+
+// Reads a light info and its extensions from the queue, and chains the extensions to the info.
+void pullLightInfo(serialize::LightInfo& lightInfo, LightExtensions& exts, const char* pCommand) {
+  memset(&exts, 0, sizeof(LightExtensions));
+
+  const auto lightSType = remixapi::pullSType();
+  assert(lightSType == REMIXAPI_STRUCT_TYPE_LIGHT_INFO);
+  deserializeFromQueue(lightInfo);
+  lightInfo.pNext = nullptr;
+
+  bool bLightExtExists = remixapi::pullBool();
+  auto* pInfoProto = &getInfoProto(lightInfo);
+  while(bLightExtExists) {
+    const auto extSType = remixapi::pullSType();
+    switch (extSType) {
+      case REMIXAPI_STRUCT_TYPE_LIGHT_INFO_SPHERE_EXT:
+      {
+        assert(!exts.sphere.pNext);
+        deserializeFromQueue(exts.sphere);
+        pInfoProto->pNext = &(exts.sphere);
+        pInfoProto = &getInfoProto(exts.sphere);
+        break;
+      }
+      case REMIXAPI_STRUCT_TYPE_LIGHT_INFO_RECT_EXT:
+      {
+        assert(!exts.rect.pNext);
+        deserializeFromQueue(exts.rect);
+        pInfoProto->pNext = &(exts.rect);
+        pInfoProto = &getInfoProto(exts.rect);
+        break;
+      }
+      case REMIXAPI_STRUCT_TYPE_LIGHT_INFO_DISK_EXT:
+      {
+        assert(!exts.disk.pNext);
+        deserializeFromQueue(exts.disk);
+        pInfoProto->pNext = &(exts.disk);
+        pInfoProto = &getInfoProto(exts.disk);
+        break;
+      }
+      case REMIXAPI_STRUCT_TYPE_LIGHT_INFO_CYLINDER_EXT:
+      {
+        assert(!exts.cylinder.pNext);
+        deserializeFromQueue(exts.cylinder);
+        pInfoProto->pNext = &(exts.cylinder);
+        pInfoProto = &getInfoProto(exts.cylinder);
+        break;
+      }
+      case REMIXAPI_STRUCT_TYPE_LIGHT_INFO_DISTANT_EXT:
+      {
+        assert(!exts.distant.pNext);
+        deserializeFromQueue(exts.distant);
+        pInfoProto->pNext = &(exts.distant);
+        pInfoProto = &getInfoProto(exts.distant);
+        break;
+      }
+      case REMIXAPI_STRUCT_TYPE_LIGHT_INFO_DOME_EXT:
+      {
+        assert(!exts.dome.pNext);
+        deserializeFromQueue(exts.dome);
+        pInfoProto->pNext = &(exts.dome);
+        pInfoProto = &getInfoProto(exts.dome);
+        break;
+      }
+      case REMIXAPI_STRUCT_TYPE_LIGHT_INFO_USD_EXT:
+      {
+        assert(!exts.usd.pNext);
+        deserializeFromQueue(exts.usd);
+        pInfoProto->pNext = &(exts.usd);
+        pInfoProto = &getInfoProto(exts.usd);
+        break;
+      }
+      default:
+      {
+        Logger::warn(format_string("[%s] Unknown sType. Skipping.", pCommand));
+        break;
+      }
+    }
+    bLightExtExists = remixapi::pullBool();
+  }
+}
 }
 
 static inline void safeDestroy(IUnknown* obj, uint32_t x86handle) {
@@ -3298,95 +3389,9 @@ void ProcessDeviceCommandQueue() {
 
       case RemixApi_CreateLight:
       {
-        // Rather than allocate deserialized struct extensions on the heap,
-        // allocate them locally, since we know only one instance will be
-        // supported at a time
-        struct LightExtensions {
-          serialize::LightInfoSphere sphere;
-          serialize::LightInfoRect rect;
-          serialize::LightInfoDisk disk;
-          serialize::LightInfoCylinder cylinder;
-          serialize::LightInfoDistant distant;
-          serialize::LightInfoDome dome;
-          serialize::LightInfoUSD usd;
-        } exts;
-        memset(&exts, 0, sizeof(LightExtensions));
-
-        const auto lightSType = remixapi::pullSType();
-        assert(lightSType == REMIXAPI_STRUCT_TYPE_LIGHT_INFO);
         serialize::LightInfo lightInfo;
-        deserializeFromQueue(lightInfo);
-        lightInfo.pNext = nullptr;
-
-        bool bLightExtExists = remixapi::pullBool();
-        auto* pInfoProto = &getInfoProto(lightInfo);
-        while(bLightExtExists) {
-          const auto extSType = remixapi::pullSType();
-          switch (extSType) {
-            case REMIXAPI_STRUCT_TYPE_LIGHT_INFO_SPHERE_EXT:
-            {
-              assert(!exts.sphere.pNext);
-              deserializeFromQueue(exts.sphere);
-              pInfoProto->pNext = &(exts.sphere);
-              pInfoProto = &getInfoProto(exts.sphere);
-              break;
-            }
-            case REMIXAPI_STRUCT_TYPE_LIGHT_INFO_RECT_EXT:
-            {
-              assert(!exts.rect.pNext);
-              deserializeFromQueue(exts.rect);
-              pInfoProto->pNext = &(exts.rect);
-              pInfoProto = &getInfoProto(exts.rect);
-              break;
-            }
-            case REMIXAPI_STRUCT_TYPE_LIGHT_INFO_DISK_EXT:
-            {
-              assert(!exts.disk.pNext);
-              deserializeFromQueue(exts.disk);
-              pInfoProto->pNext = &(exts.disk);
-              pInfoProto = &getInfoProto(exts.disk);
-              break;
-            }
-            case REMIXAPI_STRUCT_TYPE_LIGHT_INFO_CYLINDER_EXT:
-            {
-              assert(!exts.cylinder.pNext);
-              deserializeFromQueue(exts.cylinder);
-              pInfoProto->pNext = &(exts.cylinder);
-              pInfoProto = &getInfoProto(exts.cylinder);
-              break;
-            }
-            case REMIXAPI_STRUCT_TYPE_LIGHT_INFO_DISTANT_EXT:
-            {
-              assert(!exts.distant.pNext);
-              deserializeFromQueue(exts.distant);
-              pInfoProto->pNext = &(exts.distant);
-              pInfoProto = &getInfoProto(exts.distant);
-              break;
-            }
-            case REMIXAPI_STRUCT_TYPE_LIGHT_INFO_DOME_EXT:
-            {
-              assert(!exts.dome.pNext);
-              deserializeFromQueue(exts.dome);
-              pInfoProto->pNext = &(exts.dome);
-              pInfoProto = &getInfoProto(exts.dome);
-              break;
-            }
-            case REMIXAPI_STRUCT_TYPE_LIGHT_INFO_USD_EXT:
-            {
-              assert(!exts.usd.pNext);
-              deserializeFromQueue(exts.usd);
-              pInfoProto->pNext = &(exts.usd);
-              pInfoProto = &getInfoProto(exts.usd);
-              break;
-            }
-            default:
-            {
-              Logger::warn("[RemixApi_CreateLight] Unknown sType. Skipping.");
-              break;
-            }
-          }
-          bLightExtExists = remixapi::pullBool();
-        }
+        LightExtensions exts;
+        pullLightInfo(lightInfo, exts, "RemixApi_CreateLight");
 
         auto bridgeHandle = DeviceBridge::get_data();
         remixapi_LightHandle lightHandle = nullptr;
@@ -3519,6 +3524,53 @@ void ProcessDeviceCommandQueue() {
         } else {
           if (remixapi::g_remix.SceneInstanceRemove) {
             remixapi::g_remix.SceneInstanceRemove(handle);
+          }
+          handle.invalidate();
+        }
+        break;
+      }
+
+      case RemixApi_SceneLightAdd:
+      {
+        serialize::LightInfo lightInfo;
+        LightExtensions exts;
+        pullLightInfo(lightInfo, exts, "RemixApi_SceneLightAdd");
+
+        auto bridgeHandle = DeviceBridge::get_data();
+        remixapi_SceneLightHandle remixApiHandle = nullptr;
+        if (remixapi::g_remix.SceneLightAdd &&
+            remixapi::g_remix.SceneLightAdd(&lightInfo, &remixApiHandle) == REMIXAPI_ERROR_CODE_SUCCESS) {
+          SceneLightHandle(bridgeHandle, remixApiHandle);
+        } else {
+          Logger::err("[RemixApi_SceneLightAdd] Remix API call failed!");
+        }
+        break;
+      }
+
+      case RemixApi_SceneLightUpdate:
+      {
+        SceneLightHandle handle(DeviceBridge::get_data());
+        serialize::LightInfo lightInfo;
+        LightExtensions exts;
+        pullLightInfo(lightInfo, exts, "RemixApi_SceneLightUpdate");
+        if (!handle.isValid()) {
+          Logger::err("[RemixApi_SceneLightUpdate] Invalid scene light handle!");
+        } else if (remixapi::g_remix.SceneLightUpdate) {
+          if (remixapi::g_remix.SceneLightUpdate(handle, &lightInfo) != REMIXAPI_ERROR_CODE_SUCCESS) {
+            Logger::err("[RemixApi_SceneLightUpdate] Remix API call failed!");
+          }
+        }
+        break;
+      }
+
+      case RemixApi_SceneLightRemove:
+      {
+        SceneLightHandle handle(DeviceBridge::get_data());
+        if (!handle.isValid()) {
+          Logger::err("[RemixApi_SceneLightRemove] Invalid scene light handle!");
+        } else {
+          if (remixapi::g_remix.SceneLightRemove) {
+            remixapi::g_remix.SceneLightRemove(handle);
           }
           handle.invalidate();
         }

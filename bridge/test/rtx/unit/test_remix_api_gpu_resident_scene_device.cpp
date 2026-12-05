@@ -30,7 +30,11 @@
 //          and a removed instance (dark).
 //   Row 1: a material that UpdateMaterial turns from red to green, a frame-local instance (blue),
 //          and an emissive texture with a red left half and a blue right half.
-//   Row 2: a panel whose mesh and material are destroyed and created again in green, in the right column.
+//   Row 2: a diffuse panel lit by a retained light that SceneLightUpdate turns from red to green,
+//          a diffuse panel whose retained light SceneLightRemove removes (dark),
+//          and a panel whose mesh and material are destroyed and created again in green.
+// With --defaultScene, test_remix_api_runtime_app.py sets REMIX_TEST_DEFAULT_SCENE and leaves rtx.gpuResidentScene disabled.
+// The app then draws only the two retained-light panels of row 2, with DrawInstance every frame.
 // The camera comes from a D3D9 draw, as the bridge does not forward SetupCamera.
 // While the GPU-resident scene is enabled, that draw only sets the camera and is not ray traced.
 
@@ -65,6 +69,9 @@ namespace {
 
   remixapi_Interface g_remix = {};
   bool g_passed = true;
+  bool g_defaultScene = false;
+  // The default scene path uses the hashes as handles, and the GPU-resident scene ignores them.
+  uint64_t g_nextHash = 1;
 
   void checkStatus(const remixapi_ErrorCode status, const char* what) {
     if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
@@ -159,6 +166,7 @@ namespace {
     remixapi_MaterialInfo info = {};
     info.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO;
     info.pNext = &opaque;
+    info.hash = g_nextHash++;
     info.spriteSheetRow = 1;
     info.spriteSheetCol = 1;
     info.filterMode = 1;
@@ -196,6 +204,7 @@ namespace {
     surface.material = material;
     remixapi_MeshInfo info = {};
     info.sType = REMIXAPI_STRUCT_TYPE_MESH_INFO;
+    info.hash = g_nextHash++;
     info.surfaces_values = &surface;
     info.surfaces_count = 1;
     remixapi_MeshHandle mesh = nullptr;
@@ -213,6 +222,23 @@ namespace {
       { 0.0f, 0.0f, 1.0f, position.z },
     } };
     info.doubleSided = true;
+    return info;
+  }
+
+  // A small sphere light in front of a panel.
+  remixapi_LightInfoSphereEXT makePanelSphere(const Vec3& panel) {
+    remixapi_LightInfoSphereEXT sphere = {};
+    sphere.sType = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_SPHERE_EXT;
+    sphere.position = { panel.x, panel.y, panel.z - 1.0f };
+    sphere.radius = 0.25f;
+    return sphere;
+  }
+
+  remixapi_LightInfo makeLightInfo(remixapi_LightInfoSphereEXT& sphere, const remixapi_Float3D radiance) {
+    remixapi_LightInfo info = {};
+    info.sType = REMIXAPI_STRUCT_TYPE_LIGHT_INFO;
+    info.pNext = &sphere;
+    info.radiance = radiance;
     return info;
   }
 
@@ -251,6 +277,8 @@ namespace {
     remixapi_MeshHandle frameLocal = nullptr;
     remixapi_MeshHandle textured = nullptr;
     remixapi_MeshHandle recreated = nullptr;
+    remixapi_MeshHandle lit = nullptr;
+    remixapi_MeshHandle unlit = nullptr;
     remixapi_MaterialHandle updatedMaterial = nullptr;
     remixapi_MaterialHandle recreatedMaterial = nullptr;
     std::vector<remixapi_MaterialHandle> materials;
@@ -258,16 +286,55 @@ namespace {
     remixapi_SceneInstanceHandle movedInstance = nullptr;
     remixapi_SceneInstanceHandle removedInstance = nullptr;
     remixapi_SceneInstanceHandle recreatedInstance = nullptr;
+    remixapi_SceneLightHandle light = nullptr;
+    remixapi_SceneLightHandle removedLight = nullptr;
   };
 
+  void addLights(Scene& scene) {
+    remixapi_LightInfoSphereEXT sphere = makePanelSphere(panelCenter(0, 2));
+    const remixapi_LightInfo lightInfo = makeLightInfo(sphere, { 80.0f, 0.0f, 0.0f });
+    checkStatus(g_remix.SceneLightAdd(&lightInfo, &scene.light), "SceneLightAdd");
+
+    remixapi_LightInfoSphereEXT removedSphere = makePanelSphere(panelCenter(1, 2));
+    const remixapi_LightInfo removedLightInfo = makeLightInfo(removedSphere, { 80.0f, 80.0f, 80.0f });
+    checkStatus(g_remix.SceneLightAdd(&removedLightInfo, &scene.removedLight), "SceneLightAdd(removed)");
+  }
+
+  void changeLights(Scene& scene) {
+    remixapi_LightInfoSphereEXT sphere = makePanelSphere(panelCenter(0, 2));
+    const remixapi_LightInfo lightInfo = makeLightInfo(sphere, { 0.0f, 80.0f, 0.0f });
+    checkStatus(g_remix.SceneLightUpdate(scene.light, &lightInfo), "SceneLightUpdate");
+
+    checkStatus(g_remix.SceneLightRemove(scene.removedLight), "SceneLightRemove(removed)");
+    scene.removedLight = nullptr;
+  }
+
+  remixapi_MaterialHandle createDiffuseMaterial() {
+    remixapi_MaterialInfoOpaqueEXT diffuseOpaque = makeOpaque({ 0.8f, 0.8f, 0.8f });
+    const remixapi_MaterialInfo diffuseInfo = makeMaterialInfo(diffuseOpaque);
+    remixapi_MaterialHandle diffuse = nullptr;
+    checkStatus(g_remix.CreateMaterial(&diffuseInfo, &diffuse), "CreateMaterial(diffuse)");
+    return diffuse;
+  }
+
   void createScene(Scene& scene, const std::wstring& texturePath) {
+    if (g_defaultScene) {
+      const remixapi_MaterialHandle diffuse = createDiffuseMaterial();
+      scene.materials = { diffuse };
+      scene.lit = createPanel(diffuse);
+      scene.unlit = createPanel(diffuse);
+      addLights(scene);
+      return;
+    }
+
     const remixapi_MaterialHandle green = createEmissiveMaterial({ 0.0f, 1.0f, 0.0f });
     const remixapi_MaterialHandle blue = createEmissiveMaterial({ 0.0f, 0.0f, 1.0f });
     const remixapi_MaterialHandle red = createEmissiveMaterial({ 1.0f, 0.0f, 0.0f });
     const remixapi_MaterialHandle textured = createEmissiveMaterial({ 1.0f, 1.0f, 1.0f }, texturePath.c_str());
     scene.updatedMaterial = createEmissiveMaterial({ 1.0f, 0.0f, 0.0f });
     scene.recreatedMaterial = createEmissiveMaterial({ 1.0f, 0.0f, 0.0f });
-    scene.materials = { green, blue, red, textured, scene.updatedMaterial };
+    const remixapi_MaterialHandle diffuse = createDiffuseMaterial();
+    scene.materials = { green, blue, red, textured, scene.updatedMaterial, diffuse };
 
     scene.retained = createPanel(green);
     scene.moved = createPanel(blue);
@@ -276,6 +343,8 @@ namespace {
     scene.frameLocal = createPanel(blue);
     scene.textured = createPanel(textured);
     scene.recreated = createPanel(scene.recreatedMaterial);
+    scene.lit = createPanel(diffuse);
+    scene.unlit = createPanel(diffuse);
 
     scene.instances.push_back(addInstance(scene.retained, panelCenter(0, 0)));
     // The moved instance starts out of view, and SceneInstanceUpdate moves it into place.
@@ -285,9 +354,18 @@ namespace {
     scene.instances.push_back(addInstance(scene.updatedMaterialPanel, panelCenter(0, 1)));
     scene.instances.push_back(addInstance(scene.textured, panelCenter(2, 1)));
     scene.recreatedInstance = addInstance(scene.recreated, panelCenter(2, 2));
+    scene.instances.push_back(addInstance(scene.lit, panelCenter(0, 2)));
+    scene.instances.push_back(addInstance(scene.unlit, panelCenter(1, 2)));
+
+    addLights(scene);
   }
 
   void changeScene(Scene& scene) {
+    changeLights(scene);
+    if (g_defaultScene) {
+      return;
+    }
+
     const remixapi_InstanceInfo movedInfo = makeInstanceInfo(scene.moved, panelCenter(1, 0));
     checkStatus(g_remix.SceneInstanceUpdate(scene.movedInstance, &movedInfo), "SceneInstanceUpdate");
 
@@ -309,17 +387,31 @@ namespace {
   }
 
   void drawApiFrame(Scene& scene) {
+    if (g_defaultScene) {
+      const remixapi_InstanceInfo lit = makeInstanceInfo(scene.lit, panelCenter(0, 2));
+      checkStatus(g_remix.DrawInstance(&lit), "DrawInstance(lit)");
+      const remixapi_InstanceInfo unlit = makeInstanceInfo(scene.unlit, panelCenter(1, 2));
+      checkStatus(g_remix.DrawInstance(&unlit), "DrawInstance(unlit)");
+      return;
+    }
     const remixapi_InstanceInfo frameLocal = makeInstanceInfo(scene.frameLocal, panelCenter(1, 1));
     checkStatus(g_remix.DrawInstance(&frameLocal), "DrawInstance");
   }
 
   void destroyScene(Scene& scene) {
+    checkStatus(g_remix.SceneLightRemove(scene.light), "SceneLightRemove");
+    if (g_defaultScene) {
+      checkStatus(g_remix.DestroyMesh(scene.lit), "DestroyMesh(lit)");
+      checkStatus(g_remix.DestroyMesh(scene.unlit), "DestroyMesh(unlit)");
+      checkStatus(g_remix.DestroyMaterial(scene.materials[0]), "DestroyMaterial(diffuse)");
+      return;
+    }
     scene.instances.push_back(scene.recreatedInstance);
     for (const remixapi_SceneInstanceHandle instance : scene.instances) {
       checkStatus(g_remix.SceneInstanceRemove(instance), "SceneInstanceRemove");
     }
     for (const remixapi_MeshHandle mesh : { scene.retained, scene.moved, scene.removed, scene.updatedMaterialPanel,
-                                            scene.frameLocal, scene.textured, scene.recreated }) {
+                                            scene.frameLocal, scene.textured, scene.recreated, scene.lit, scene.unlit }) {
       checkStatus(g_remix.DestroyMesh(mesh), "DestroyMesh");
     }
     scene.materials.push_back(scene.recreatedMaterial);
@@ -343,6 +435,7 @@ namespace {
 }
 
 int main() {
+  g_defaultScene = GetEnvironmentVariableA("REMIX_TEST_DEFAULT_SCENE", nullptr, 0) != 0;
   const HWND hWnd = createWindow();
   if (hWnd == nullptr) {
     std::printf("FAILED: Could not create a window (error %lu).\n", GetLastError());
@@ -375,8 +468,9 @@ int main() {
     return 1;
   }
   if (g_remix.SceneInstanceAdd == nullptr || g_remix.SceneInstanceUpdate == nullptr
-      || g_remix.SceneInstanceRemove == nullptr || g_remix.UpdateMaterial == nullptr) {
-    logLine("FAILED: The bridge client does not expose the retained-instance functions.");
+      || g_remix.SceneInstanceRemove == nullptr || g_remix.UpdateMaterial == nullptr
+      || g_remix.SceneLightAdd == nullptr || g_remix.SceneLightUpdate == nullptr || g_remix.SceneLightRemove == nullptr) {
+    logLine("FAILED: The bridge client does not expose the retained-instance and retained-light functions.");
     return 1;
   }
 

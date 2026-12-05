@@ -387,7 +387,10 @@ namespace dxvk {
       captureLight(pair.second);
     }
     for (auto&& pair : m_sceneManager.getLightManager().getExternallyTrackedLightTable()) {
-      captureLight(pair.second);
+      // Lights without a replacement instance are retained Remix API lights, which are not captured, like Remix API draws.
+      if (pair.second.getPrimInstanceOwner().getReplacementInstance() != nullptr) {
+        captureLight(pair.second);
+      }
     }
   }
 

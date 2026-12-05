@@ -100,6 +100,17 @@ test('remix_api_gpu_resident_scene',
              '--artifactDir', join_paths(meson.global_build_root(), 'test_artifacts', 'remix_api_gpu_resident_scene') ],
      is_parallel : false,
      timeout : 900)
+test('remix_api_retained_lights_default_scene',
+     python,
+     args : [join_paths(meson.current_source_dir(), 'test_remix_api_runtime_app.py'),
+             '--testExe', 'test_remix_api_gpu_resident_scene_device_x86.exe',
+             '--defaultScene',
+             '--executablesDir', meson.current_build_dir(),
+             '--bridgeDir', join_paths(meson.global_source_root(), '_output'),
+             '--runtimeDir', join_paths(meson.global_source_root(), '..', '_output'),
+             '--artifactDir', join_paths(meson.global_build_root(), 'test_artifacts', 'remix_api_retained_lights_default_scene') ],
+     is_parallel : false,
+     timeout : 900)
 foreach resource : [ 'surface', 'vb', 'ib' ]
   name = 'shared_heap_upload_device_oom_' + resource
   test(name,

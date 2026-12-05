@@ -130,6 +130,10 @@ exe = executable('test_documentation',  files('test_documentation.cpp'), include
 test('test_documentation', exe, env: test_env, priority : -50, args: d3d9_dll.full_path())
 tests += exe
 
+exe = executable('test_remix_api_scene_lights',  files('test_remix_api_scene_lights.cpp'), include_directories : remix_api_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_remix_api_scene_lights', exe, env: test_env, priority : -50, args: d3d9_dll.full_path(), depends: d3d9_dll, timeout : 120)
+tests += exe
+
 exe = executable('test_graph_documentation',  files('test_graph_documentation.cpp'), include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_graph_documentation', exe, env: test_env, priority : -50, args: d3d9_dll.full_path())
 tests += exe
