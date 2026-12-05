@@ -33,6 +33,10 @@ namespace dxvk {
     if (state.getMaterialData().blendMode.enableBlending) {
       return false;
     }
+    // Writes only reach the depth buffer when the depth test is enabled as well.
+    if (RtxOptions::skyReprojectDepthBufferedQuads() && state.zEnable && state.zWriteEnable) {
+      return false;
+    }
     if (state.getGeometryData().indexCount == 0) {
       return state.getGeometryData().vertexCount <= 6;
     }

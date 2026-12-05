@@ -923,6 +923,9 @@ namespace dxvk {
       injectRTX(cachedReflexFrameId, targetImage);
     }
 
+    // Sky draws still waiting for a main camera must not leak into the next frame.
+    m_delayedRayTracedSky.clear();
+
 #ifdef REMIX_DEVELOPMENT
     queryAvailableResourceAliasing();
     analyzeResourceAliasing();
