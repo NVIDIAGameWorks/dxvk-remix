@@ -28,6 +28,8 @@
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usd/usdGeom/mesh.h>
 #include <pxr/usd/usdGeom/subset.h>
+#include <pxr/usd/usdGeom/pointInstancer.h>
+#include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usdSkel/bindingAPI.h>
 #include <pxr/usd/usdShade/materialBindingAPI.h>
 #include <pxr/usd/sdf/fileFormat.h>
@@ -247,6 +249,7 @@ public:
     bool convertToBinary = false;
     bool update = false;
     bool processAllMaterials = true;
+    bool splitRigidParts = false;
   };
 
   virtual ~UsdProcessor() = default;
@@ -289,6 +292,7 @@ class UsdgConverter : public UsdProcessor {
   bool m_extractImages = true;
   bool m_update = false;
   bool m_processAllMaterials = true;
+  bool m_splitRigidParts = false;
 
   bool shouldProcessImages() const {
     return m_imageCompressionLevel >= 0;
@@ -691,11 +695,28 @@ class UsdgConverter : public UsdProcessor {
     }
   }
 
-  void serializeMesh(const pxr::UsdPrim& prim) {
+  // Returns whether the meshes of the replacement under the root are split into rigid parts.
+  // A replacement with a graph is not split, as UsdMod::Impl::canSplitRigidParts decides.
+  // A replacement with a point instancer is not split either.
+  // The runtime does not split the instancer's prototypes, since its fast path draws them whole
+  // (see rtx.enableReplacementInstancerMeshRendering).
+  // It splits the replacement's other meshes, and the prototypes when the fast path is disabled, as it loads them.
+  bool canSplitRigidParts(const pxr::UsdPrim& root) {
+    static const pxr::TfToken kGraphPrimType("OmniGraph");
+
+    for (const pxr::UsdPrim& prim : pxr::UsdPrimRange(root, pxr::UsdPrimIsActive)) {
+      if (prim.GetTypeName() == kGraphPrimType || prim.IsA<pxr::UsdGeomPointInstancer>()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  void serializeMesh(const pxr::UsdPrim& prim, bool splitRigidParts) {
     std::unique_ptr<lss::UsdMeshImporter> processedMesh;
 
     try {
-      processedMesh = std::make_unique<lss::UsdMeshImporter>(prim, m_maxBones);
+      processedMesh = std::make_unique<lss::UsdMeshImporter>(prim, m_maxBones, splitRigidParts);
     }
     catch (dxvk::DxvkError e) {
       Logger::err(e.message());
@@ -836,6 +857,28 @@ class UsdgConverter : public UsdProcessor {
       fixupUSDAPath(path);
 
       storeBuffer(path + "/" + usdg::kIndicesName, submesh.indexBuffer);
+
+      // The submesh's own indices stay, for the replacements that do not split it.
+      // On update, a submesh without parts loses the dictionary
+      // that the earlier conversion may have left.
+      if (submesh.parts.empty()) {
+        if (m_update) {
+          usdg::SubmeshParts::clear(primSpec);
+        }
+      } else {
+        usdg::SubmeshParts parts;
+        for (size_t i = 0; i < submesh.parts.size(); ++i) {
+          const lss::UsdMeshImporter::SubMesh& part = submesh.parts[i];
+          const dxvk::AxisAlignedBoundingBox& bounds = part.boundingBox;
+          parts.addPart(part.rigidBone,
+            { bounds.minPos.x, bounds.minPos.y, bounds.minPos.z },
+            { bounds.maxPos.x, bounds.maxPos.y, bounds.maxPos.z });
+
+          storeBuffer(path + "/" + usdg::GetSubmeshPartBufferName(i, usdg::kVerticesName), part.vertexData);
+          storeBuffer(path + "/" + usdg::GetSubmeshPartBufferName(i, usdg::kIndicesName), part.indexBuffer);
+        }
+        parts.serialize(primSpec);
+      }
 
       if (m_clearBakedData) {
         usdg::ClearAttribute(submesh.prim, kIndices);
@@ -1098,7 +1141,9 @@ class UsdgConverter : public UsdProcessor {
   }
 
   // Process a mesh.
-  void processMesh(const pxr::UsdPrim& prim) {
+  // A mesh shared by several replacements is serialized once,
+  // so the first replacement to reach it decides whether it is split.
+  void processMesh(const pxr::UsdPrim& prim, bool splitRigidParts) {
     const uint64_t usdOriginHash = remix::getStrongestOpinionatedPathHash(prim);
 
     if (m_processedPrimSet.count(usdOriginHash) != 0) {
@@ -1108,7 +1153,7 @@ class UsdgConverter : public UsdProcessor {
     m_processedPrimSet.insert(usdOriginHash);
 
     if (kConvertingToUsdg) {
-      serializeMesh(prim);
+      serializeMesh(prim, splitRigidParts);
     } else {
       if (usdg::IsBaked(prim)) {
         deserializeMesh(prim);
@@ -1120,9 +1165,10 @@ class UsdgConverter : public UsdProcessor {
     }
   }
 
-  void processRootPrim(pxr::UsdPrim& rootPrim) {
+  // With splitRigidParts, the skinned meshes under the prim are split into rigid parts.
+  void processRootPrim(pxr::UsdPrim& rootPrim, bool splitRigidParts) {
     if (rootPrim.IsA<pxr::UsdGeomMesh>()) {
-      processMesh(rootPrim);
+      processMesh(rootPrim, splitRigidParts);
 
       if (!m_processAllMaterials) {
         processMaterialUser(rootPrim);
@@ -1137,7 +1183,7 @@ class UsdgConverter : public UsdProcessor {
 
     auto descendents = rootPrim.GetFilteredDescendants(pxr::UsdPrimIsActive);
     for (auto desc : descendents) {
-      processRootPrim(desc);
+      processRootPrim(desc, splitRigidParts);
     }
   }
 
@@ -1420,7 +1466,9 @@ public:
       for (auto child : children) {
         uint64_t hash = remix::getModelHash(child);
         if (hash != 0) {
-          processRootPrim(child);
+          const bool splitRigidParts = kConvertingToUsdg &&
+            m_splitRigidParts && shouldProcessGeometry() && canSplitRigidParts(child);
+          processRootPrim(child, splitRigidParts);
         }
       }
     }
@@ -1499,6 +1547,7 @@ UsdgConverter<true>::UsdgConverter(const std::string& dstUsdgFilename, const Con
   m_maxBones = std::clamp(config.maxBoneCount, 2, 16);
   m_update = config.update;
   m_processAllMaterials = config.processAllMaterials;
+  m_splitRigidParts = config.splitRigidParts;
 
   if (m_update) {
     m_extractor = std::make_unique<AssetPackageExtractor>();
@@ -1602,6 +1651,8 @@ int main(int argc, char* argv[]) {
         "    -b N    : Maximum bone influence count per vertex. Default - 4.\n"
         "    -binary : Convert USDA into binary USD. Default - false.\n"
         "    -gm     : Process materials only in geometry nodes. Default - false.\n"
+        "    -split  : Split skinned meshes into rigid and blended parts. Default - false.\n"
+        "              A replacement with an active OmniGraph or point instancer is packaged with all its meshes unsplit.\n"
         "\n"
         "unpack command options:\n"
         "    -ni     : Do not extract images.\n"
@@ -1675,6 +1726,9 @@ int main(int argc, char* argv[]) {
     } else if (0 == strcmp(argv[arg], "-binary")) {
       config.convertToBinary = true;
       ++arg;
+    } else if (0 == strcmp(argv[arg], "-split")) {
+      config.splitRigidParts = true;
+      ++arg;
     } else {
       break;
     }
@@ -1698,6 +1752,11 @@ int main(int argc, char* argv[]) {
   }
 
   if (mode == 3) config.update = true;
+
+  if (arg >= argc) {
+    showUsage();
+    return -1;
+  }
 
   const std::string srcFilename = argv[arg];
   std::string dstFilename = arg + 1 < argc ? argv[arg + 1] : "";

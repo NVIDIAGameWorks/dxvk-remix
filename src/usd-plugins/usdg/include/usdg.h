@@ -75,6 +75,14 @@ static inline const pxr::TfToken kAabb(kUsdg + ":aabb");
 static inline const pxr::TfToken kNumBones(kUsdg + ":numBones");
 static inline const std::string kIndicesName("indices");
 static inline const std::string kVerticesName("vertices");
+static inline const std::string kSubmeshPartsName("submeshParts");
+static inline const pxr::TfToken kSubmeshParts(kUsdg + ":" + kSubmeshPartsName);
+static inline const pxr::TfToken kSubmeshPartRigidBones(
+  kUsdg + ":" + kSubmeshPartsName + ":rigidBones"
+);
+static inline const pxr::TfToken kSubmeshPartAabbs(
+  kUsdg + ":" + kSubmeshPartsName + ":aabbs"
+);
 
 enum class Type : uint8_t {
   Undefined,
@@ -622,6 +630,74 @@ public:
 
   pxr::VtVec3fArray& value() {
     return m_value;
+  }
+};
+
+// The name of a buffer of a submesh's part, such as vertices_0,
+// under the path of the submesh's index prim spec
+static inline std::string GetSubmeshPartBufferName(size_t part,
+  const std::string& bufferName) {
+  return bufferName + "_" + std::to_string(part);
+}
+
+// The parts that a skinned submesh is split into.
+// They are stored in the usdg:submeshParts dictionary of
+// the submesh's index prim spec. Each part's vertices and
+// indices are buffers named by GetSubmeshPartBufferName.
+// Its vertices use the mesh's vertex declaration.
+class SubmeshParts {
+  // The bone that moves each part,
+  // or -1 for the part that stays skinned
+  pxr::VtIntArray m_rigidBones;
+  // The minimum and maximum corners of each
+  // part's bounding box
+  pxr::VtVec3fArray m_aabbs;
+public:
+  void addPart(int32_t rigidBone, const pxr::GfVec3f& minPos,
+    const pxr::GfVec3f& maxPos) {
+    m_rigidBones.push_back(rigidBone);
+    m_aabbs.push_back(minPos);
+    m_aabbs.push_back(maxPos);
+  }
+
+  // Returns false when the dictionary is missing or its
+  // arrays do not match, and leaves no parts.
+  bool deserialize(const pxr::SdfPrimSpecHandle& spec) {
+    if (!GetCustomMetadata(spec, kSubmeshPartRigidBones, m_rigidBones)
+        || !GetCustomMetadata(spec, kSubmeshPartAabbs, m_aabbs)
+        || m_aabbs.size() != 2 * m_rigidBones.size()) {
+      m_rigidBones.clear();
+      m_aabbs.clear();
+      return false;
+    }
+    return true;
+  }
+
+  void serialize(const pxr::SdfPrimSpecHandle& spec) const {
+    SetCustomMetadata(spec, kSubmeshPartRigidBones, m_rigidBones);
+    SetCustomMetadata(spec, kSubmeshPartAabbs, m_aabbs);
+  }
+
+  // Removes the dictionary, so a submesh that an earlier conversion split is read whole
+  static void clear(const pxr::SdfPrimSpecHandle& spec) {
+    spec->GetLayer()->EraseFieldDictValueByKey(spec->GetPath(),
+        pxr::SdfFieldKeys->CustomData, kSubmeshParts);
+  }
+
+  size_t size() const {
+    return m_rigidBones.size();
+  }
+
+  int32_t rigidBone(size_t part) const {
+    return m_rigidBones[part];
+  }
+
+  const pxr::GfVec3f& minPos(size_t part) const {
+    return m_aabbs[2 * part];
+  }
+
+  const pxr::GfVec3f& maxPos(size_t part) const {
+    return m_aabbs[2 * part + 1];
   }
 };
 
