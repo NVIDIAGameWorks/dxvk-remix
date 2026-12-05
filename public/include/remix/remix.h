@@ -201,6 +201,9 @@ namespace remix {
     Result< remixapi_LightHandle >    CreateLight(const remixapi_LightInfo& info);
     Result< void >                    DestroyLight(remixapi_LightHandle handle);
     Result< void >                    DrawLightInstance(remixapi_LightHandle handle);
+    Result< remixapi_SceneLightHandle > SceneLightAdd(const remixapi_LightInfo& info);
+    Result< void >                    SceneLightUpdate(remixapi_SceneLightHandle handle, const remixapi_LightInfo& info);
+    Result< void >                    SceneLightRemove(remixapi_SceneLightHandle handle);
     Result< void >                    SetConfigVariable(const char* key, const char* value);
 
     // DXVK interoperability
@@ -238,7 +241,7 @@ namespace remix {
         return status;
       }
 
-      static_assert(sizeof(remixapi_Interface) == 224,
+      static_assert(sizeof(remixapi_Interface) == 248,
                     "Change version, update C++ wrapper when adding new functions");
 
       remix::Interface interfaceInCpp = {};
@@ -1150,6 +1153,32 @@ namespace remix {
 
   inline Result< void > Interface::DrawLightInstance(remixapi_LightHandle handle) {
     return m_CInterface.DrawLightInstance(handle);
+  }
+
+  inline Result< remixapi_SceneLightHandle > Interface::SceneLightAdd(const remixapi_LightInfo& info) {
+    if (!m_CInterface.SceneLightAdd) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    remixapi_SceneLightHandle handle = nullptr;
+    const remixapi_ErrorCode status = m_CInterface.SceneLightAdd(&info, &handle);
+    if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
+      return status;
+    }
+    return handle;
+  }
+
+  inline Result< void > Interface::SceneLightUpdate(remixapi_SceneLightHandle handle, const remixapi_LightInfo& info) {
+    if (!m_CInterface.SceneLightUpdate) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    return m_CInterface.SceneLightUpdate(handle, &info);
+  }
+
+  inline Result< void > Interface::SceneLightRemove(remixapi_SceneLightHandle handle) {
+    if (!m_CInterface.SceneLightRemove) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    return m_CInterface.SceneLightRemove(handle);
   }
 
   namespace detail {

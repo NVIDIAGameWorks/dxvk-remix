@@ -2709,6 +2709,8 @@ namespace dxvk {
       }
       {
         ScopedCpuProfileZoneN("GPU Resident Scene Light Buffers");
+        // Erases removed retained lights and releases the light debug UI lock.
+        m_lightManager.garbageCollection(getCamera());
         m_lightManager.prepareSceneData(ctx, m_cameraManager);
       }
       gpuResidentScenePrepare(*m_gpuResidentScene, ctx, execBarriers);

@@ -1,6 +1,7 @@
 """
 Runs a 32-bit test app against the bridge client, the 64-bit server and the Remix runtime,
 with rtx.gpuResidentScene enabled, and checks the colors of the app's panels in a screenshot.
+With --defaultScene, rtx.gpuResidentScene stays disabled, and only the retained-light panels are checked.
 
 The client and server come from a regular bridge build, and the runtime from a regular runtime build (_output).
 The test is skipped when they are missing.
@@ -27,8 +28,8 @@ TREX_DIR = ".trex"
 # The runtime files that the test does not need, which are skipped to keep the deployment small.
 SKIPPED_RUNTIME_EXTENSIONS = (".pdb", ".lib", ".exp")
 
-RTX_CONF = """rtx.gpuResidentScene = True
-rtx.bloom.enable = False
+GPU_RESIDENT_CONF = "rtx.gpuResidentScene = True\n"
+RTX_CONF = """rtx.bloom.enable = False
 rtx.autoExposure.enabled = False
 """
 
@@ -50,6 +51,11 @@ PROBES = [
     ("emissive texture, right half", 2, 1, 0.5, "blue"),
     ("re-created mesh and material", 2, 2, 0.0, "green"),
 ]
+# The retained-light panels, which are the only ones the app draws with --defaultScene.
+LIGHT_PROBES = [
+    ("retained light updated by SceneLightUpdate", 0, 2, 0.0, "green"),
+    ("panel of a light removed by SceneLightRemove", 1, 2, 0.0, "dark"),
+]
 
 parser = argparse.ArgumentParser(allow_abbrev=False)
 parser.add_argument("--testExe", required=True, help="File name of the test app in --executablesDir.")
@@ -59,6 +65,8 @@ parser.add_argument("--bridgeDir", required=True,
 parser.add_argument("--runtimeDir", required=True, help="Folder with the Remix runtime from a runtime build, usually _output.")
 parser.add_argument("--artifactDir", required=True)
 parser.add_argument("--screenshotFrame", type=int, default=60)
+parser.add_argument("--defaultScene", action="store_true",
+                    help="Leave rtx.gpuResidentScene disabled, and check only the retained-light panels.")
 parser.add_argument("--timeout", type=int, default=600, help="Seconds before a hung run is killed.")
 args = parser.parse_args()
 
@@ -80,7 +88,7 @@ def deploy(run_dir, test_exe, client_dll, server_exe):
     with open(os.path.join(trex_dir, "bridge.conf"), "w") as conf:
         conf.write("exposeRemixApi = True\n")
     with open(os.path.join(run_dir, "rtx.conf"), "w") as conf:
-        conf.write(RTX_CONF)
+        conf.write(RTX_CONF if args.defaultScene else GPU_RESIDENT_CONF + RTX_CONF)
 
 
 def remove_deployed_binaries(run_dir):
@@ -173,7 +181,7 @@ def check_screenshot(run_dir):
         return False
     width, height, pixel = read_dds(max(screenshots, key=os.path.getmtime))
     passed = True
-    for name, column, row, offset, expectation in PROBES:
+    for name, column, row, offset, expectation in (LIGHT_PROBES if args.defaultScene else PROBES + LIGHT_PROBES):
         color = probe_color(width, height, pixel, column, row, offset)
         ok = matches(color, expectation)
         passed = passed and ok
@@ -224,6 +232,8 @@ def run(test_exe, client_dll, server_exe):
     env["RTX_AUTOMATION_DISABLE_BLOCKING_DIALOG_BOXES"] = "1"
     env["RTX_ASYNC_SHADER_PREWARMING"] = "0"
     env["RTX_ENABLE_ASYNC_COMPILATION"] = "0"
+    if args.defaultScene:
+        env["REMIX_TEST_DEFAULT_SCENE"] = "1"
 
     # Write to a file instead of a pipe, so a server that inherited the handle cannot hold the run open.
     log_path = os.path.join(run_dir, "test.log")

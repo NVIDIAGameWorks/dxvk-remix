@@ -96,10 +96,13 @@ constexpr size_t clientInterfaceSize(uint64_t clientVersion) {
   if (clientVersion < REMIXAPI_VERSION_MAKE(0, 6, 12)) {
     return offsetof(remixapi_Interface, SceneInstanceAdd);
   }
+  if (clientVersion < REMIXAPI_VERSION_MAKE(0, 6, 14)) {
+    return offsetof(remixapi_Interface, SceneLightAdd);
+  }
   return sizeof(remixapi_Interface);
 }
 
-static_assert(sizeof(remixapi_Interface) == 28 * sizeof(void*), "Add a branch to clientInterfaceSize for the new interface");
+static_assert(sizeof(remixapi_Interface) == 31 * sizeof(void*), "Add a branch to clientInterfaceSize for the new interface");
 
 // Writes only the part of the interface that the client's version knows, in that version's order.
 inline void writeClientInterface(const remixapi_Interface& interf, uint64_t clientVersion, remixapi_Interface* pOut) {

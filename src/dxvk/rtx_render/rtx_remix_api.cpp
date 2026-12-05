@@ -54,6 +54,8 @@
 #include <cmath>
 #include <cstring>
 #include <optional>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace dxvk {
   HRESULT CreateD3D9(
@@ -82,6 +84,12 @@ namespace {
   IDirect3D9Ex* s_dxvkD3D9 { nullptr };
   dxvk::D3D9DeviceEx* s_dxvkDevice { nullptr };
   dxvk::mutex s_mutex {};
+
+  // Retained lights (SceneLightAdd) are LightManager's externally tracked lights, which are lit until they are removed.
+  // The API thread checks the handed out ids under s_mutex, and only the command stream thread touches the lights.
+  uint64_t s_nextRetainedLightId { 1 };
+  std::unordered_set<uint64_t> s_retainedLightIds;
+  std::unordered_map<uint64_t, dxvk::RtLight*> s_retainedLights;
 
 
   dxvk::D3D9DeviceEx* tryAsDxvk() {
@@ -1687,6 +1695,93 @@ namespace {
     return REMIXAPI_ERROR_CODE_SUCCESS;
   }
 
+  remixapi_ErrorCode REMIXAPI_CALL remixapi_SceneLightAdd(
+    const remixapi_LightInfo* info,
+    remixapi_SceneLightHandle* out_handle) {
+    // A dome light also draws into the sky each frame it is committed, so it stays with CreateLight and DrawLightInstance.
+    if (!info || !out_handle || info->sType != REMIXAPI_STRUCT_TYPE_LIGHT_INFO ||
+        pnext::find<remixapi_LightInfoDomeEXT>(info) != nullptr) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    const auto rtLight = convert::toRtLight(*info);
+    if (!rtLight.has_value()) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+
+    std::lock_guard lock { s_mutex };
+    // The device is read under s_mutex, so a concurrent registration cannot pair a handle with the previous device.
+    dxvk::D3D9DeviceEx* remixDevice = tryAsDxvk();
+    if (!remixDevice) {
+      return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+    }
+    const uint64_t id = s_nextRetainedLightId++;
+    s_retainedLightIds.insert(id);
+    remixDevice->EmitCs([id, cRtLight = *rtLight](dxvk::DxvkContext* ctx) {
+      auto& lightMgr = ctx->getCommonObjects()->getSceneManager().getLightManager();
+      s_retainedLights[id] = lightMgr.createExternallyTrackedLight(cRtLight);
+    });
+    *out_handle = reinterpret_cast<remixapi_SceneLightHandle>(static_cast<uintptr_t>(id));
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
+  remixapi_ErrorCode REMIXAPI_CALL remixapi_SceneLightUpdate(
+    remixapi_SceneLightHandle handle,
+    const remixapi_LightInfo* info) {
+    if (!handle || !info || info->sType != REMIXAPI_STRUCT_TYPE_LIGHT_INFO ||
+        pnext::find<remixapi_LightInfoDomeEXT>(info) != nullptr) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    const auto rtLight = convert::toRtLight(*info);
+    if (!rtLight.has_value()) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+
+    const uint64_t id = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(handle));
+    std::lock_guard lock { s_mutex };
+    dxvk::D3D9DeviceEx* remixDevice = tryAsDxvk();
+    if (!remixDevice) {
+      return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+    }
+    if (s_retainedLightIds.count(id) == 0) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    remixDevice->EmitCs([id, cRtLight = *rtLight](dxvk::DxvkContext* ctx) {
+      const auto found = s_retainedLights.find(id);
+      if (found == s_retainedLights.end()) {
+        return;
+      }
+      ctx->getCommonObjects()->getSceneManager().getLightManager().updateExternallyTrackedLight(found->second, cRtLight);
+    });
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
+  remixapi_ErrorCode REMIXAPI_CALL remixapi_SceneLightRemove(
+    remixapi_SceneLightHandle handle) {
+    if (!handle) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+
+    const uint64_t id = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(handle));
+    std::lock_guard lock { s_mutex };
+    dxvk::D3D9DeviceEx* remixDevice = tryAsDxvk();
+    if (!remixDevice) {
+      return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+    }
+    if (s_retainedLightIds.erase(id) == 0) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    remixDevice->EmitCs([id](dxvk::DxvkContext*) {
+      const auto found = s_retainedLights.find(id);
+      if (found == s_retainedLights.end()) {
+        return;
+      }
+      // The light manager drops it in its next garbage collection.
+      found->second->markForGarbageCollection();
+      s_retainedLights.erase(found);
+    });
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
   remixapi_ErrorCode REMIXAPI_CALL remixapi_SetConfigVariable(
     const char* key,
     const char* value) {
@@ -1850,13 +1945,21 @@ namespace {
       assert(0);
       return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
     }
+    std::lock_guard lock { s_mutex };
     // if D3D9 already exists, check that user-provided D3D9 corresponds to our s_dxvkD3D9
     if (s_dxvkD3D9) {
       assert(s_dxvkD3D9 == dxvkD3d9Ex);
     }
+    // Retained lights live in the previous device's light manager, so their handles must not reach this one.
+    // A new device can reuse the address of a destroyed one, so the handles are dropped on every registration.
+    s_retainedLightIds.clear();
     s_dxvkD3D9 = dxvkD3d9Ex;
     s_dxvkDevice = dxvkDevice;
     dxvk::g_dxvkDeviceNative = dxvkDevice->GetDXVKDevice().ptr();
+    // The map is only touched on the command stream thread, so it is cleared there, after any work queued before.
+    dxvkDevice->EmitCs([](dxvk::DxvkContext*) {
+      s_retainedLights.clear();
+    });
     return REMIXAPI_ERROR_CODE_SUCCESS;
   }
 
@@ -2147,18 +2250,29 @@ namespace {
   }
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_Shutdown(void) {
-    if (s_dxvkDevice) {
-      if (dxvk::D3D9SwapchainExternal* presenter = s_dxvkDevice->GetExternalPresenter()) {
+    // The device is destroyed outside the lock, because its destruction can run object picking callbacks,
+    // which may call back into this API.
+    dxvk::D3D9DeviceEx* remixDevice;
+    {
+      std::lock_guard lock { s_mutex };
+      remixDevice = s_dxvkDevice;
+      s_dxvkDevice = nullptr;
+      s_retainedLightIds.clear();
+    }
+    if (remixDevice) {
+      if (dxvk::D3D9SwapchainExternal* presenter = remixDevice->GetExternalPresenter()) {
         presenter->clearPresentTasks();
       }
       dxvk::g_dxvkDeviceNative = nullptr;
       while (true) {
-        ULONG left = s_dxvkDevice->Release();
+        ULONG left = remixDevice->Release();
         if (left == 0) {
           break;
         }
       }
-      s_dxvkDevice = nullptr;
+
+      // The command stream thread has stopped, and the light manager and its lights went with the device.
+      s_retainedLights.clear();
     }
     if (s_dxvkD3D9) {
       while (true) {
@@ -2298,8 +2412,11 @@ extern "C"
       interf.SceneInstanceUpdate = remixapi_SceneInstanceUpdate;
       interf.SceneInstanceRemove = remixapi_SceneInstanceRemove;
       interf.UpdateMaterial = remixapi_UpdateMaterial;
+      interf.SceneLightAdd = remixapi_SceneLightAdd;
+      interf.SceneLightUpdate = remixapi_SceneLightUpdate;
+      interf.SceneLightRemove = remixapi_SceneLightRemove;
     }
-    static_assert(sizeof(interf) == 224, "Add/remove function registration");
+    static_assert(sizeof(interf) == 248, "Add/remove function registration");
 
     remixapi_version::writeClientInterface(interf, info->version, out_result);
     return REMIXAPI_ERROR_CODE_SUCCESS;

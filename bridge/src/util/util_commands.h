@@ -58,6 +58,9 @@ namespace Commands {
     RemixApi_SceneInstanceAdd,
     RemixApi_SceneInstanceUpdate,
     RemixApi_SceneInstanceRemove,
+    RemixApi_SceneLightAdd,
+    RemixApi_SceneLightUpdate,
+    RemixApi_SceneLightRemove,
 
     Bridge_SharedHeap_AddSeg,
     Bridge_SharedHeap_Alloc,
@@ -504,6 +507,9 @@ namespace Commands {
     case RemixApi_SceneInstanceAdd: return "RemixApi_SceneInstanceAdd";
     case RemixApi_SceneInstanceUpdate: return "RemixApi_SceneInstanceUpdate";
     case RemixApi_SceneInstanceRemove: return "RemixApi_SceneInstanceRemove";
+    case RemixApi_SceneLightAdd: return "RemixApi_SceneLightAdd";
+    case RemixApi_SceneLightUpdate: return "RemixApi_SceneLightUpdate";
+    case RemixApi_SceneLightRemove: return "RemixApi_SceneLightRemove";
 
     case Bridge_SharedHeap_AddSeg: return "SharedHeap_AddSeg";
     case Bridge_SharedHeap_Alloc: return "SharedHeap_Alloc";
