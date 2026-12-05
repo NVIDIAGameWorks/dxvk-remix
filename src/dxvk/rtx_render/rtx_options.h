@@ -1299,6 +1299,12 @@ namespace dxvk {
                "world geometry as sky (due to shared camera positions), causing that geometry to become invisible. "
                "Only effective when Sky Auto-Detect and Reproject Sky to Main Camera are both enabled.");
 
+    RTX_OPTION("rtx", bool, skyReprojectDepthBufferedQuads, false,
+               "When enabled, opaque sky quads that use the depth buffer, meaning depth test and depth write are both on, are reprojected to main camera space instead of being rasterized to the sky cubemap. "
+               "Useful when a 3D skybox contains many small world-like quads, such as ocean tiles, that would otherwise each be rasterized and stall the CPU. "
+               "Real skybox faces normally do not write depth, so they are still rasterized. "
+               "Only effective when Reproject Sky to Main Camera is enabled.");
+
     // TODO (REMIX-656): Remove this once we can transition content to new hash
     RTX_OPTION("rtx", bool, logLegacyHashReplacementMatches, false, "");
 
