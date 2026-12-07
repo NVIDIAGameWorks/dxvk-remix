@@ -220,6 +220,7 @@ RNG createRNGAnywhere(uint temporalIdx, uint offset)
 // generate proper 2D or 3D blue noise samples however, so subsequent samples of this should at least be reasonable as this
 // roughly follows the spatio-temporal blue noise algorithm for scalar generation. This could be improved some day however.
 // See: "Scalar Spatiotemporal Blue Noise Masks": https://arxiv.org/pdf/2112.09629.pdf
+[ForceInline]
 float getNextSampleBlueNoise(inout RNG rng)
 {
   const uint oldSeed = rng.seed++;

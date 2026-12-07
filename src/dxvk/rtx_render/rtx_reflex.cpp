@@ -81,7 +81,7 @@ namespace dxvk {
 
     // Determine Reflex enablement
 
-    m_enabled = RtxOptions::isReflexEnabled();
+    m_enabled = RtxOptions::isReflexEnabled() && m_device->extensions().nvLowLatency;
 
     // Note: Skip initializing Reflex if it is globally disabled at the time of construction.
     if (!reflexEnabled()) {

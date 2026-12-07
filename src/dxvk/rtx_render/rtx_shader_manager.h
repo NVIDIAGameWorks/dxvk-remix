@@ -263,7 +263,13 @@ namespace dxvk {
         info.m_interfaceInputs = T::getInterfaceInputSlots();
         info.m_interfaceOutputs = T::getInterfaceOutputSlots();
 
+#ifdef REMIX_SHADER_DEBUG_INFO_PATH
+        loadDebugSpirv(info);
+#endif
+
         Rc<DxvkShader> shader = createShader(info);
+        // The shader keeps its own copy of the code, and a reload reads fresh code from disk.
+        info.m_staticCode = SpirvCodeBuffer();
 
         std::lock_guard lock(m_shaderMapLock);
         // Another thread may have added the same variant while this one was creating it. The shader that is in the map is
@@ -384,6 +390,12 @@ namespace dxvk {
 
       return shader;
     }
+
+#ifdef REMIX_SHADER_DEBUG_INFO_PATH
+    // Replaces the embedded SPIR-V with the build's debug info version when that file exists.
+    // See the enable_shader_debug_info Meson option.
+    static void loadDebugSpirv(ShaderInfo& info);
+#endif
 
 #ifdef REMIX_DEVELOPMENT
     // Allocates a change notification to watch the shader directory for changes. This function can be called even if

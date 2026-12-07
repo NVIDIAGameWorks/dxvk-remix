@@ -37,6 +37,9 @@
 // NV-DXVK start: Remix message box utilities
 #include "rtx_render/rtx_env.h"
 // NV-DXVK end:
+// NV-DXVK start: Nsight Graphics capture
+#include "rtx_render/rtx_nsight_capture.h"
+// NV-DXVK end
 // NV-DXVK start: Provide error code on exception
 #include <remix/remix_c.h>
 // NV-DXVK end
@@ -408,6 +411,14 @@ namespace dxvk {
 
       enabledFeatures.khrBufferDeviceAddress.bufferDeviceAddress = VK_TRUE;
     }
+
+    // NV-DXVK start: Nsight Graphics capture
+    // The capture layer does not support this extension, so leave it off while it is injected.
+    // External memory and semaphore extensions stay on because Remix API interop requires them.
+    if (NsightGraphicsCapture::isAvailable() && NsightGraphicsCapture::disableIncompatibleFeatures()) {
+      devExtensions.nvLowLatency.setMode(DxvkExtMode::Disabled);
+    }
+    // NV-DXVK end
 
     DxvkNameSet extensionsEnabled;
 
