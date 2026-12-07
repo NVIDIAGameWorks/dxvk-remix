@@ -515,11 +515,24 @@ submodules_dep = declare_dependency(
 )
 
 generated_dxvk_shaders = glsl_generator.process(dxvk_shaders)
+
+# The runtime prefers the debug shaders, so every build of rtx_shaders also refreshes them.
+rtx_shaders_depends = []
+if get_option('enable_shader_debug_info')
+  rtx_shaders_depends += custom_target(
+    'rtx_shaders_debug',
+    build_by_default: true,
+    output: ['_built_shaders_debug.txt'],
+    command: [ python_interpreter ] + rtx_shaders_debug_command_arguments
+  )
+endif
+
 rtx_shaders = custom_target(
   'rtx_shaders',
   build_by_default: true,
   output: ['_built_shaders.txt'],
-  command: [ python_interpreter ] + rtx_shaders_command_arguments
+  command: [ python_interpreter ] + rtx_shaders_command_arguments,
+  depends: rtx_shaders_depends
 )
 
 dxvk_embedded_data_files = files([

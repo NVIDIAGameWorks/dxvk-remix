@@ -21,6 +21,7 @@
 */
 #include "rtx_nrc_context.h"
 #include "dxvk_device.h"
+#include "rtx_nsight_capture.h"
 
 #include <sstream>
 #include <string>
@@ -217,6 +218,12 @@ namespace dxvk {
           s_isNrcSupported = false;
         }
       }
+    }
+
+    // NRC's CUDA interop currently breaks Nsight Graphics captures.
+    if (s_isNrcSupported && NsightGraphicsCapture::isAvailable() && NsightGraphicsCapture::disableIncompatibleFeatures()) {
+      Logger::info("[RTX Neural Radiance Cache] Disabled because it is incompatible with Nsight Graphics capture.");
+      s_isNrcSupported = false;
     }
 
     Logger::info(str::format("[RTX info] Neural Radiance Cache: ", s_isNrcSupported ? "supported" : "not supported"));

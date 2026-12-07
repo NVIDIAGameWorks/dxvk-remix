@@ -2,6 +2,10 @@
 #include "dxvk_device.h"
 #include "dxvk_scoped_annotation.h"
 
+// NV-DXVK start: Nsight Graphics capture
+#include "rtx_render/rtx_nsight_capture.h"
+// NV-DXVK end
+
 namespace dxvk {
     
   DxvkCommandList::DxvkCommandList(DxvkDevice* device)
@@ -216,6 +220,17 @@ namespace dxvk {
   
   
   void DxvkCommandList::reset() {
+    // NV-DXVK start: Nsight Graphics capture
+    // Finished command buffers otherwise stay executable until reuse, still referencing the objects released below.
+    // The capture layer fails to look up those objects when a capture begins.
+    if (NsightGraphicsCapture::isAvailable()) {
+      if ((m_graphicsPool && m_vkd->vkResetCommandPool(m_vkd->device(), m_graphicsPool, 0) != VK_SUCCESS)
+          || (m_transferPool && m_vkd->vkResetCommandPool(m_vkd->device(), m_transferPool, 0) != VK_SUCCESS)) {
+        Logger::err("DxvkCommandList: Failed to reset command pool");
+      }
+    }
+    // NV-DXVK end
+
     // Free resources and other objects
     // that are no longer in use
     m_resources.reset();

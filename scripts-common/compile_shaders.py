@@ -33,6 +33,7 @@ parser.add_argument('-force', action='store_true', dest='force')
 parser.add_argument('-parallel', action='store_true', dest='parallel')
 parser.add_argument('-binary', action='store_true', dest='binary')
 parser.add_argument('-debug', action='store_true', dest='debug')
+parser.add_argument('-debuginfo', action='store_true', dest='debuginfo')
 args = parser.parse_args()
 
 # Set to True to generate Slang repro file when compiling shaders
@@ -54,6 +55,11 @@ glslangFlags = '--quiet --target-env vulkan1.2 -Os'
 # (as otherwise -Od should be passed and be mutually exclusive with -Os), just means to generate debug info.
 if args.debug:
     glslangFlags += ' -g'
+
+# Full debug info with embedded source for profilers. The output is too large to embed as C headers, so use it with -binary.
+if args.debuginfo:
+    glslangFlags += ' -gVS'
+slangDebugFlags = '-g3 ' if args.debuginfo else ''
 
 os.makedirs(args.output, exist_ok = True)
 
@@ -232,7 +238,8 @@ def createSlangTask(inputFile, variantSpec):
     command1 = f'{args.slangc} -entry main -target spirv -zero-initialize -emit-spirv-directly -verbose-paths {includePaths} ' \
             + f'-depfile {depFile} {inputFile} -D__SLANG__ {variantDefines} ' \
             + f'-matrix-layout-column-major ' \
-            + f'-Wno-30081 '
+            + f'-Wno-30081 ' \
+            + slangDebugFlags
 
     # Add SER capability only for variants that use Shader Execution Reordering
     if 'RT_SHADER_EXECUTION_REORDERING' in variantSpec:

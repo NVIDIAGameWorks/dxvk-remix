@@ -52,6 +52,9 @@ namespace dxvk {
 
     RTX_OPTION_ENV("rtx.nsight", bool, graphicsCaptureEnabled, false, "DXVK_NSIGHT_GRAPHICS_CAPTURE",
                    "Enables Nsight Graphics self-injection for programmatic graphics captures. Changes take effect after saving rtx.conf and reloading.");
+    RTX_OPTION_ENV("rtx.nsight", bool, disableIncompatibleFeatures, true, "DXVK_NSIGHT_GRAPHICS_DISABLE_INCOMPATIBLE_FEATURES",
+                   "Disables features that currently break Nsight Graphics capture while capture is enabled: the VK_NV_low_latency extension (makes Reflex unavailable) and the Neural Radiance Cache.\n"
+                   "Changes take effect after saving rtx.conf and reloading.");
     RTX_OPTION_ENV("rtx.nsight", std::string, graphicsCaptureInstallPath, "", "DXVK_NSIGHT_GRAPHICS_PATH",
                    "Path to the Nsight Graphics installation directory used for self-injection. Changes take effect after saving rtx.conf and reloading.");
     RTX_OPTION_ENV("rtx.nsight", std::string, graphicsCaptureOutputDir, "nsight-captures", "DXVK_NSIGHT_GRAPHICS_OUTPUT_DIR",
