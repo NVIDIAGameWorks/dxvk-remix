@@ -107,7 +107,8 @@ ivec2 cameraNDCToPixelCoordinate(Camera camera, vec2 ndc)
 
 // Sum of three terms of which any two may be large and cancel. Each addition's rounding error is recovered
 // exactly (two-sum) and added back at the end, so the result does not depend on the order of the terms.
-// The errors are algebraically zero, so every step is precise: evaluated as written, never reassociated.
+// The two-sum relies on each step being evaluated as written, which precise requests. Slang does not yet emit
+// NoContraction for it on the SPIR-V path (shader-slang/slang#13324), so the driver may still fuse these steps.
 vec3 cameraSumCancellingTerms(vec3 a, vec3 b, vec3 c)
 {
   precise const vec3 ab = a + b;
