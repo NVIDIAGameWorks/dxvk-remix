@@ -57,6 +57,7 @@ namespace dxvk {
     CpuImmediate,   // CPU crash, dialog shown at crash time (bridge server exit).
     CpuNextLaunch,  // Crash detected on the next launch (runtime, no bridge).
     GpuImmediate,   // GPU crash, dialog shown at crash time.
+    CpuNextLaunchUnsent,  // Crash detected on the next launch, and its report has not been sent yet.
   };
 
   // Builds the crash-report dialog message from shared parts so the runtime and bridge produce
@@ -71,6 +72,7 @@ namespace dxvk {
       message = L"The RTX Remix Runtime has encountered an unexpected issue. The application will close.\n\n";
       break;
     case CrashPromptKind::CpuNextLaunch:
+    case CrashPromptKind::CpuNextLaunchUnsent:
       message = L"The RTX Remix Runtime crashed last time.\n\n";
       break;
     case CrashPromptKind::GpuImmediate:
@@ -85,7 +87,11 @@ namespace dxvk {
     }
 
     // Part 2: upload intent / consent request.
-    if (hasPermission) {
+    if (hasPermission && kind == CrashPromptKind::CpuNextLaunchUnsent) {
+      message +=
+        L"Would you like to send the crash report to help improve Remix? "
+        L"Choosing No deletes all unsent crash reports and leaves crash reporting on.\n\n";
+    } else if (hasPermission) {
       message += L"A crash report will be uploaded to help improve Remix. ";
     } else {
       message += L"Would you like to help improve Remix by granting permission to upload crash data?\n\n";

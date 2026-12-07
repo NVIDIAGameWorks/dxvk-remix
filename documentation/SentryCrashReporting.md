@@ -23,6 +23,7 @@ Nothing is sent to the internet until you grant permission.
 
 - **x86 games** (x86 game → bridge → x64 Remix): The bridge shows the dialog **immediately** after the x64 Remix process crashes; if you choose Yes, it uploads the report.
 - **x64 games** (game loads dxvk-remix directly): The permission dialog appears on the **next** launch after a crash. If permission was already granted, it informs you that data was uploaded; otherwise it asks for permission.
+- **x64 games without `crashpad_handler.exe`**: The permission dialog appears on the **next** launch after a crash, and it asks even if permission was already granted.
 
 ### Where data is stored before upload
 
@@ -94,6 +95,49 @@ With these, a crash captured while consent is absent is not discarded: the crash
 
 The upload-only helper (`runUploadHelper`) writes a diagnostic log to `rtx-remix/logs/crash-upload.log`. It uses Sentry's own logger at `INFO` level (not `DEBUG`), which keeps high-level breadcrumbs while omitting the ingest URL (it carries the DSN key).
 
+### Running without the crash handler
+
+`initialize()` starts Sentry without the Crashpad backend when `crashpad_handler.exe` is not beside `d3d9.dll`, and when the handler is there but fails to start. It does so with `sentry_options_set_backend(options, NULL)`, because the Crashpad backend cannot start without its handler and a backend that fails to start fails `sentry_init()` as a whole. The log then reads `crash reporting initialized without the crash handler`. `runUploadHelper()` starts Sentry the same way, through the shared `startSentry()`.
+
+What still works in this mode:
+
+- GPU crash reports and the "App Startup" transaction, under the bridge as well. Both go through the SDK's own transport and never involve the handler.
+- CPU crash reports of a host that loads `d3d9.dll` directly, with the limits below. `installFallbackCrashHandler()` installs a top-level exception filter that hands the crash to a dump thread. The thread writes a minidump from a snapshot of the process and a copy of `remix-dxvk.log` into `.sentry-native/pending/<session id>/`, and the filter then calls the filter that was installed before it.
+- The next-launch dialog. `showCrashReportDialogIfNeeded()` treats a `pending` folder with a `crash.dmp` as a crash of an earlier run and asks with `CrashPromptKind::CpuNextLaunchUnsent`. Yes sends the dump through `sentry_capture_minidumpw()` and waits up to 5 seconds for the upload attempt to finish.
+
+Under the Remix x86-to-x64 bridge, the fallback is not installed and held reports are not sent, because the bridge client owns crash handling for the server process. A bridge deployment without the handler therefore sends no CPU crash reports.
+
+What such a report leaves out, compared with one from the handler:
+
+- Heap corruption (`0xC0000374`) that the heap reports while it holds its lock, such as a block whose neighbour's header was overwritten. Corruption that it reports before it takes the lock, such as a block freed twice, is reported. The heap-lock rule below says why.
+- Fast-fail exits such as `abort()`. Windows does not pass these to any handler in the process. Crashpad catches them with a Windows Error Reporting module that needs the handler process.
+- Crashes after `sentry::shutdown()`. The filter and its thread are removed there, because a host may unload `d3d9.dll` afterwards.
+- Crashes of a player who never launches again.
+- Memory beyond the thread stacks. The dump type is fixed to stacks, thread information and the module list, so it holds neither memory the stacks point to nor the process environment.
+- The Vulkan layer and extension lists. `scope.txt` saves the release, the tags and the string contexts of the session, and the report is sent with those in place of the next session's.
+
+Rules to keep when changing this code:
+
+- The filter runs in a crashed process, so it must not allocate or take locks. Everything it and the dump thread need of their own is prepared in `FallbackCrashHandler` at install time.
+- The dump is written from a process snapshot (`PssCaptureSnapshot`), never from the live process. `MiniDumpWriteDump` on the live process suspends every other thread, the crashing one included, and then takes the heap lock and the loader lock. When a suspended thread holds one of them the process freezes for good, because the thread whose wait would end it is suspended too. A snapshot suspends nothing, so every lock the dump needs is released by a thread that keeps running, or is held by the crashing thread, whose wait then runs out. When no snapshot can be taken there is no dump.
+- A thread that crashes inside the heap still holds the heap lock, and the dump writer allocates. The dump thread therefore takes and releases the heap lock before anything else and then signals `heapAvailable`. A crashing thread waits one second for that signal and only then for the dump, so a crash that the dump thread cannot describe carries on after a second, not after thirty.
+- The dump thread can fault while it writes. It does not wait for its own dump then.
+- Windows ends the process on heap corruption without calling the top-level filter, so `fallbackHeapCorruptionHandler` is registered as a vectored handler as well. It acts on `STATUS_HEAP_CORRUPTION` alone and passes every other exception on, because a vectored handler also sees the exceptions that a host handles itself. It follows the same rules as the filter.
+- The filter copies the exception record and the context into `FallbackCrashHandler` before it wakes the dump thread. The filter stops waiting after 30 seconds, and the crashing thread's own copy can go away while the dump thread still reads it.
+- `d3d9.dll` is pinned when the filter is installed, so it stays loaded for the rest of the process. A filter invocation can be underway when the host unloads the module, and nothing can wait for one that has not started to run yet.
+- `removeFallbackCrashHandler()` releases the events only when no filter is inside and no crash was handed to the dump thread. The filter counts itself in `activeFilters` before it reads `tearingDown`, and teardown sets `tearingDown` before it reads `activeFilters`, so one of the two always sees the other. A filter that enters after teardown has begun uses none of the events. Otherwise the events and the session folder stay for the rest of the process, because the dump thread may still be writing and a crashing thread may still wait for it. Only an idle thread is stopped and joined.
+- The session folder, the log path and the folder that is scanned for held reports are made absolute before they are kept. `DXVK_LOG_PATH` can be relative, and a host can change its working directory after start-up.
+- The dump and `scope.txt` are each written under a temporary name and renamed when complete. The next launch never sends a partial dump, and a crash during a tag update leaves the previous complete `scope.txt`.
+- The log is copied at crash time, because `Logger::initRtxLog()` truncates it on the next launch before Sentry starts.
+- `session.lock` is opened without sharing and deleted by Windows when its owner closes it or ends. A running session holds the lock of its own folder. A launch that handles an earlier session's report opens that folder's lock first and holds it until the report is deleted or given up, so two instances never handle the same report.
+- A report is deleted file by file while its lock is held, and the lock is closed before the folder is removed.
+- A report is only sent or deleted from `showCrashReportDialogIfNeeded()`, after the consent check. The dialog is a Yes/No question even with permission, because the report has not left the machine. Yes sends every held report and grants permission, and No deletes every held report and leaves an earlier permission in place. With permission, No leaves Sentry's own folders alone, because they hold reports of earlier launches that still wait to be sent.
+- A launch that has the handler looks for held reports as well. The handler can come back, for example once security software lets it through, and the reports of the launches without it would otherwise stay on disk. `sentry_capture_minidumpw()` reads the global scope, so that scope carries the crashed session's id, release, tags and log while a held report is captured. A crash that Crashpad catches in that moment is reported with them.
+- A report without a `scope.txt` is sent with the tag `scope_uncertain`. It carries the release and the tags of the launch that sends it, which can be a different version from the one that crashed.
+- A report that Sentry could not capture is kept. `sentry_capture_minidumpw()` returns a nil id then, and only captured reports are deleted.
+- A queued report exists only in memory until the upload attempt finishes, and a process that crashes on every launch may not live that long. The `pending` folder is therefore deleted only after `sentry_flush()` succeeds, or after `sentry_close()` has persisted the queue. A report can be sent twice when the process dies between an upload and that point, which is preferred over losing it.
+- When the handler exists but fails to start, Crashpad's exception filter stays installed underneath the fallback filter. The fallback dump is written first, and Crashpad's filter then ends the process.
+
 **Privacy: metrics and structured logs are disabled**
 
 sentry-native enables metrics and structured logs by default (since 0.14). Remix crash reporting is strictly opt-in crash data only, so `setSentryOptionsCommon()` disables both: `sentry_options_set_enable_metrics(options, 0)` and `sentry_options_set_enable_logs(options, 0)`.
@@ -108,7 +152,9 @@ sentry-native enables metrics and structured logs by default (since 0.14). Remix
 
 - **`RTX_AUTOMATION_DISABLE_BLOCKING_DIALOG_BOXES=1`** is used in CI so that all blocking dialog boxes (crash report consent, first-use guide, etc.) are suppressed and crash reporting consent is granted automatically.
 
-- **`crashpad_handler.exe` and `crashpad_wer.dll` must be deployed next to the dxvk-remix `d3d9.dll`.** Sentry is configured with the handler path relative to the module that contains the Sentry code (d3d9), so the handler has to be in the same directory as d3d9. The main build installs them there; the bridge build copies them into the server output (e.g. `.trex`) so that when the server loads d3d9 for upload-only, the handler is next to it.
+- **`crashpad_handler.exe` and `crashpad_wer.dll` belong next to the dxvk-remix `d3d9.dll`.** Sentry is configured with the handler path relative to the module that contains the Sentry code (d3d9), so the handler has to be in the same directory as d3d9. The main build installs them there; the bridge build copies them into the server output (e.g. `.trex`) so that when the server loads d3d9 for upload-only, the handler is next to it. [Running without the crash handler](#running-without-the-crash-handler) covers a deployment that leaves the handler out.
+
+- **A host that calls RTX Remix on a thread of a managed runtime has to hand faults to the top-level exception filter itself.** Crashpad's filter and the fallback filter of [Running without the crash handler](#running-without-the-crash-handler) are both top-level exception filters, which Windows only calls for an exception that no handler on the thread's stack took. A managed runtime can take a fault on its own threads first. HotSpot does on Windows x64: it writes `hs_err_pid*.log` and ends the process, and no crash report is made. Such a host therefore wraps each call into the runtime in a `__try` block whose filter calls the current top-level filter for a fatal fault and then returns `EXCEPTION_CONTINUE_SEARCH`. `SetUnhandledExceptionFilter` returns the filter it replaces, so setting it twice reads the current one. The filter leaves faults inside the managed runtime's own module alone, because the runtime raises and handles some on purpose. Crashpad's filter does not return. The fallback filter does, and the managed runtime then reports the fault as it always has. Heap corruption and fast-fail exits do not depend on this, because neither is delivered to the handlers on the thread's stack.
 
 ### File layout (conceptual)
 
@@ -125,6 +171,8 @@ sentry-native enables metrics and structured logs by default (since 0.14). Remix
   .sentry-native/                              (crash DB)
     settings.dat, user-consent, installation_id  (identity/consent; preserved on decline)
     reports/, attachments/, cache/               (crash data; deleted on decline/after upload)
+    pending/<session id>/                        (crashes without the handler; deleted on decline/after upload)
+      crash.dmp, remix-dxvk.log, scope.txt, session.lock
 ```
 
 ---
