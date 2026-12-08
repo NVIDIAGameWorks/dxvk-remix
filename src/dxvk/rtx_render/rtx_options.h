@@ -51,11 +51,6 @@
 #include "rtx_hashing.h"
 #include "rtx_mod_manager.h"
 
-enum _NV_GPU_ARCHITECTURE_ID;
-typedef enum _NV_GPU_ARCHITECTURE_ID NV_GPU_ARCHITECTURE_ID;
-enum _NV_GPU_ARCH_IMPLEMENTATION_ID;
-typedef enum _NV_GPU_ARCH_IMPLEMENTATION_ID NV_GPU_ARCH_IMPLEMENTATION_ID;
-
 // RTX specific options
 
 namespace dxvk {
@@ -1463,8 +1458,6 @@ namespace dxvk {
     static void updateUpscalerFromTaauPreset();
     static void updateUpscalerFromXeSSPreset();
     static void updatePresetFromUpscaler();
-    static NV_GPU_ARCHITECTURE_ID getNvidiaArch();
-    static NV_GPU_ARCH_IMPLEMENTATION_ID getNvidiaChipId();
     static void updateGraphicsPresets(DxvkDevice* device);
     static void updateLightingSetting();
     static void updatePathTracerPreset(PathTracerPreset preset);

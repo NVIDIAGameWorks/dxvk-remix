@@ -68,12 +68,22 @@ namespace dxvk {
       return "unknown";
     }
 
+    void queryNvapiArchitecture(NvPhysicalGpuHandle handle, GpuHardwareInfo& info) {
+      NV_GPU_ARCH_INFO archInfo = { };
+      archInfo.version = NV_GPU_ARCH_INFO_VER;
+      const NvAPI_Status status = NvAPI_GPU_GetArchInfo(handle, &archInfo);
+      if (status == NVAPI_OK) {
+        info.nvapiArchitecture = static_cast<uint32_t>(archInfo.architecture_id);
+      } else {
+        Logger::info(str::format("[GPU Profile] NVAPI architecture query failed (", status, ")."));
+      }
+    }
+
     // Fills the NVAPI facts of the GPU matching the Vulkan adapter LUID.
     // Logs every step that fails.
     void queryNvapiGpuInfo(const VkPhysicalDeviceIDProperties& deviceId, GpuHardwareInfo& info) {
       if (!deviceId.deviceLUIDValid) {
         Logger::info("[GPU Profile] Vulkan adapter LUID unavailable.");
-        return;
       }
 
       NvAPI_Status status = NvAPI_Initialize();
@@ -90,7 +100,7 @@ namespace dxvk {
         return;
       }
 
-      for (NvU32 i = 0; i < handleCount; ++i) {
+      for (NvU32 i = 0; deviceId.deviceLUIDValid && i < handleCount; ++i) {
         NvLogicalGpuHandle logicalGpu = nullptr;
         status = NvAPI_GetLogicalGPUFromPhysicalGPU(handles[i], &logicalGpu);
         if (status != NVAPI_OK) {
@@ -114,7 +124,7 @@ namespace dxvk {
         status = NvAPI_GPU_GetGPUType(handles[i], &gpuType);
         if (status != NVAPI_OK) {
           Logger::info(str::format("[GPU Profile] NVAPI GPU type query failed (", status, ")."));
-          return;
+          gpuType = NV_SYSTEM_TYPE_GPU_UNKNOWN;
         }
         info.nvapiIntegrated = gpuType == NV_SYSTEM_TYPE_IGPU;
 
@@ -126,14 +136,7 @@ namespace dxvk {
           Logger::info(str::format("[GPU Profile] NVAPI core count query failed (", status, ")."));
         }
 
-        NV_GPU_ARCH_INFO archInfo = { };
-        archInfo.version = NV_GPU_ARCH_INFO_VER;
-        status = NvAPI_GPU_GetArchInfo(handles[i], &archInfo);
-        if (status == NVAPI_OK) {
-          info.nvapiArchitecture = static_cast<uint32_t>(archInfo.architecture_id);
-        } else {
-          Logger::info(str::format("[GPU Profile] NVAPI architecture query failed (", status, ")."));
-        }
+        queryNvapiArchitecture(handles[i], info);
 
         Logger::info(str::format("[GPU Profile] NVAPI GPU type ", gpuType, ", ", describeCoreCount(info), " cores, architecture ",
                                  describeArchitecture(info), "."));
@@ -141,6 +144,13 @@ namespace dxvk {
       }
 
       Logger::info("[GPU Profile] No NVAPI GPU matches the Vulkan adapter LUID.");
+
+      // A single NVAPI GPU cannot be confused with another, so its architecture is still used.
+      // Its type is not, so it is never taken for RTX Spark.
+      if (handleCount == 1) {
+        queryNvapiArchitecture(handles[0], info);
+        Logger::info(str::format("[GPU Profile] Using the architecture ", describeArchitecture(info), " of the only NVAPI GPU."));
+      }
     }
 
   }
@@ -163,7 +173,7 @@ namespace dxvk {
     return nullptr;
   }
 
-  AutoPresetDecision selectAutoPreset(const GpuHardwareInfo& info, std::optional<GraphicsPreset> gpuOverride, uint32_t nvidiaArch) {
+  AutoPresetDecision selectAutoPreset(const GpuHardwareInfo& info, std::optional<GraphicsPreset> gpuOverride) {
     AutoPresetDecision decision;
     const bool hasOverride = gpuOverride.has_value();
     if (hasOverride) {
@@ -184,6 +194,8 @@ namespace dxvk {
     }
 
     if (!hasOverride && info.vendorId == kNvidiaVendorId) {
+      // An unknown architecture takes Turing's defaults.
+      const uint32_t nvidiaArch = info.nvapiArchitecture.value_or(NV_GPU_ARCHITECTURE_TU100);
       if (nvidiaArch < NV_GPU_ARCHITECTURE_TU100) {
         decision.log.push_back("NVIDIA architecture without HW RTX support detected, setting default graphics settings to Low, but your experience may not be optimal");
         decision.preset = GraphicsPreset::Low;
@@ -254,10 +266,12 @@ namespace dxvk {
       }
     }
 
-    if (info.vendorId == kNvidiaVendorId && info.isIntegrated) {
-      Logger::info(str::format("[GPU Profile] NVIDIA integrated GPU with ", memoryProperties.memoryHeapCount, " memory heap(s), ",
-                               toMiB(info.deviceLocalHeapTotal), " MiB device-local, current budget ",
-                               toMiB(deviceLocalBudget), " MiB."));
+    if (info.vendorId == kNvidiaVendorId) {
+      if (info.isIntegrated) {
+        Logger::info(str::format("[GPU Profile] NVIDIA integrated GPU with ", memoryProperties.memoryHeapCount, " memory heap(s), ",
+                                 toMiB(info.deviceLocalHeapTotal), " MiB device-local, current budget ",
+                                 toMiB(deviceLocalBudget), " MiB."));
+      }
       queryNvapiGpuInfo(deviceInfo.coreDeviceId, info);
     }
 

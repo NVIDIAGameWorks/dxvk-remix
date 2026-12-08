@@ -68,7 +68,6 @@
 #include "imgui/dxvk_imgui.h"
 
 #include <ctime>
-#include <nvapi.h>
 
 #include <NvLowLatencyVk.h>
 #include <pclstats.h>
@@ -1685,9 +1684,6 @@ namespace dxvk {
     const bool isSERSupported = checkIsShaderExecutionReorderingSupported(*m_device);
     
     RtxOptions::enableShaderExecutionReordering = isSERSupported;
-
-    const VkPhysicalDeviceProperties& props = m_device->adapter()->deviceProperties();
-    const NV_GPU_ARCHITECTURE_ID archId = RtxOptions::getNvidiaArch();
 
     Logger::info(str::format("[RTX info] Shader Execution Reordering: ", isSERSupported ? "supported" : "not supported"));
 
