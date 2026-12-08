@@ -149,6 +149,7 @@ vec2 calcMotionVectorForRayMiss(const uvec2 pixelCoordinate)
   return cameraCalcMotionVectorPixel(cb.camera, ndc, prevNDC.xy);
 }
 
+
 // Every pixel is resolved. Under the compacted GBuffer only active pixels have a slot to store a GBuffer at.
 // The other pixels write only the per-pixel outputs. See gbuffer_guides_output.slangh.
 static const uint16_t kNoGBufferSlot = uint16_t(0xFFFF);
@@ -447,7 +448,7 @@ VirtualHitProjection geometryResolverProjectHit(
   VirtualHitProjection projection = projectVirtualHit(pixelCoordinate, displacedHitDistance, virtualMotion);
 
   const Ray originalCameraRay = rayCreatePrimaryFromPixel(cb.camera, pixelCoordinate, false);
-  projection.linearViewZ = cameraWorldPosToLinearViewZ(cb.camera, rayEvaluate(originalCameraRay, virtualHitDistance));
+  projection.linearViewZ = cameraTranslatedWorldPosToLinearViewZ(cb.camera, originalCameraRay.direction * virtualHitDistance);
 
   return projection;
 }
@@ -4069,11 +4070,11 @@ void geometryResolverApplyUnorderedDecalsCompacted(uvec2 pixelCoordinate)
   const Ray primaryRay = rayCreatePrimaryFromPixel(cb.camera, ivec2(pixelCoordinate));
 
   // The GBuffer places the hit at the virtual hit distance along the unjittered camera ray,
-  // so inverting the linear view Z that the GBuffer writes recovers that distance.
+  // so inverting the linear view Z that the GBuffer writes recovers that distance. The camera is at the origin
+  // of translated world space, so the view Z of the ray origin is zero.
   const Ray unjitteredCameraRay = rayCreatePrimaryFromPixel(cb.camera, ivec2(pixelCoordinate), false);
-  const float originLinearViewZ = cameraWorldPosToLinearViewZ(cb.camera, unjitteredCameraRay.origin);
-  const float linearViewZPerDistance = mul(cb.camera.worldToView, vec4(vec3(unjitteredCameraRay.direction), 0.0f)).z;
-  const float hitDistance = (PrimaryLinearViewZ[pixelCoordinate] - originLinearViewZ) / linearViewZPerDistance;
+  const float linearViewZPerDistance = mul(cb.camera.translatedWorldToView, vec4(vec3(unjitteredCameraRay.direction), 0.0f)).z;
+  const float hitDistance = PrimaryLinearViewZ[pixelCoordinate] / linearViewZPerDistance;
   const float coneRadius = primaryRay.coneRadius + primaryRay.spreadAngle * hitDistance;
 
   const uint8_t rayMask = decalPassRayMask(geometryFlags.objectMask, geometryFlags.portalSpace);

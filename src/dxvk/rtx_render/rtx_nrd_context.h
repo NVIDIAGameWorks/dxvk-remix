@@ -112,6 +112,8 @@ namespace dxvk {
     NrdSettings m_settings;
     nrd::Denoiser m_denoiser = nrd::Denoiser::MAX_NUM;
     bool m_resetResources = true;
+    // The frame this instance last set its camera matrices on.
+    uint32_t m_lastCameraFrameId = kInvalidFrameIndex;
     nrd::Instance* m_denoiserInstance = nullptr;
 
     // Resources

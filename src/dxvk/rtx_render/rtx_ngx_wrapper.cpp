@@ -1044,13 +1044,13 @@ namespace dxvk
     evalParams.pOutputInterpFrame = &ngxOutput;
 
     const Matrix4& viewToProjection = camera.getViewToProjection();
-    const Matrix4& viewToWorld = camera.getViewToWorld();
     const Matrix4& projectionToView = camera.getProjectionToView();
-    const Matrix4& prevWorldToView = camera.getPreviousWorldToView();
-    const Matrix4& prevViewToProjection = camera.getPreviousViewToProjection();
 
-    const Matrix4 clipToPrevClip = prevViewToProjection * prevWorldToView * viewToWorld * projectionToView;
-    const Matrix4 prevClipToClip = inverse(clipToPrevClip);
+    // Formed in double, and displaced by the ray origins as the motion vectors are, before the conversion to fp32.
+    const Matrix4d clipToPrevClipDouble =
+      camera.getPreviousViewToProjection() * camera.getViewToPreviousView() * camera.getProjectionToView();
+    const Matrix4 clipToPrevClip { clipToPrevClipDouble };
+    const Matrix4 prevClipToClip { inverse(clipToPrevClipDouble) };
 
     NVSDK_NGX_DLSSG_Opt_Eval_Params consts = {};
     toNGX(consts.cameraViewToClip, viewToProjection);

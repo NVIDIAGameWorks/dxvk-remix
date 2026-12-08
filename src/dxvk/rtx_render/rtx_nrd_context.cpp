@@ -885,14 +885,25 @@ namespace dxvk {
       m_settings.m_commonSettings.rectSize[1] = height;
 
       // Note: Convert camera matrices to Matrix4 for the sake of NRD (only accepts float matrices).
-      const Matrix4 viewMatrix = camera.getWorldToView();
-      const Matrix4 prevViewMatrix = camera.getPreviousWorldToView();
+      // The view matrices are relative to this frame's camera position, with the camera's displacement carried by the
+      // previous one. NRD takes its camera delta from the two, and absolute fp32 matrices round it to the float spacing
+      // at the camera's distance from the world origin.
+      const Vector3d previousPositionDelta = camera.getPreviousPositionDelta();
+      const Matrix4 viewMatrix = camera.getTranslatedWorldToView();
+      const Matrix4 prevViewMatrix = camera.getPreviousTranslatedWorldToView() * Matrix4d { -previousPositionDelta };
       const Matrix4 viewToProjectionMatrix = camera.getViewToProjection();
       const Matrix4 prevViewToProjectionMatrix = camera.getPreviousViewToProjection();
 
-      // Check whether camera has changed
+      // Check whether camera has changed. The view matrices carry no position, and the camera's delta only covers the
+      // frame before this one. Another instance may have rendered the frames in between, so a skipped frame counts as a change.
+      const uint32_t frameId = device()->getCurrentFrameId();
+      const bool skippedFrames = frameId - m_lastCameraFrameId > 1;
+      m_lastCameraFrameId = frameId;
+
       if (m_settings.m_denoiserDesc.denoiser == nrd::Denoiser::REFERENCE &&
           (memcmp(commonSettings.worldToViewMatrix, viewMatrix.data, sizeof(Matrix4)) != 0 ||
+           skippedFrames ||
+           previousPositionDelta != Vector3d { 0.0 } ||
            memcmp(commonSettings.viewToClipMatrix, viewToProjectionMatrix.data, sizeof(Matrix4)) != 0)) {
         m_settings.m_resetHistory = true;
       }

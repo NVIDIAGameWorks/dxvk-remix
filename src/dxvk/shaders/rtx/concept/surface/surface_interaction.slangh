@@ -515,6 +515,7 @@ SurfaceInteraction surfaceInteractionCreateImpl<let GenerateTangents : bool, let
 
   if (ComputeMotionAndShadowTerminator && !surface.isStatic && !usePreviousPositions)
   {
+    const vec3 objectPosition = interpolateHitAttribute(positions, bary);
     vec3 prevPositions[3] = positions;
 
     if (surface.previousPositionBufferIndex != BINDING_INDEX_INVALID)
@@ -542,9 +543,13 @@ SurfaceInteraction surfaceInteractionCreateImpl<let GenerateTangents : bool, let
     }
     const vec3 prevObjectPosition = interpolateHitAttribute(prevPositions, bary);
 
-    const vec3 prevPosition = mul(surface.prevObjectToWorld, vec4(prevObjectPosition, 1.0f));
+    // Translation and local-position deltas are formed separately so the world-sized translations cancel before rounding.
+    const vec3 translationDelta =
+      mul(surface.prevObjectToWorld, vec4(0.0f, 0.0f, 0.0f, 1.0f)) - mul(surface.objectToWorld, vec4(0.0f, 0.0f, 0.0f, 1.0f));
+    const vec3 rotatedDelta =
+      mul(surface.prevObjectToWorld, vec4(prevObjectPosition, 0.0f)) - mul(surface.objectToWorld, vec4(objectPosition, 0.0f));
 
-    surfaceInteraction.motion = prevPosition - hitPosition;
+    surfaceInteraction.motion = translationDelta + rotatedDelta;
   }
   else
   {

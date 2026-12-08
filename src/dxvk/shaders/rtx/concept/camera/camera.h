@@ -57,6 +57,10 @@ struct Camera
   // should be considered if ever mixing them.
   float nearPlane;
   uint flags;
+
+  // Previous minus current fp32 camera position, the primary ray origins.
+  vec3 previousCameraPositionDelta;
+  uint pad0;
 };
 
 struct VolumeDefinitionCamera

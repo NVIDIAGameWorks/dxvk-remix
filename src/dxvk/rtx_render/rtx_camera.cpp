@@ -80,6 +80,17 @@ namespace dxvk
     return Vector3 { getPreviousViewToWorld(freecam)[3].xyz() };
   }
 
+  Vector3d RtCamera::getPreviousPositionDelta(bool freecam) const {
+    return Vector3d { getPreviousPosition(freecam) } - Vector3d { getPosition(freecam) };
+  }
+
+  Matrix4d RtCamera::getViewToPreviousView(bool freecam) const {
+    Matrix4d viewToPreviousTranslatedWorld = getViewToTranslatedWorld(freecam);
+    viewToPreviousTranslatedWorld[3].xyz() -= getPreviousPositionDelta(freecam);
+
+    return getPreviousTranslatedWorldToView(freecam) * viewToPreviousTranslatedWorld;
+  }
+
   std::pair<float, float> RtCamera::calculateNearFarPlanes() const {
     // Note: Converted to floats to interface with MathLib. Ideally this should be a double still.
     Matrix4 floatViewToProj{ getViewToProjection() };
@@ -901,7 +912,7 @@ namespace dxvk
     auto& prevViewToProjectionJittered = getPreviousViewToProjectionJittered();
     auto& prevProjectionToView = getPreviousProjectionToView();
     auto& prevProjectionToViewJittered = getPreviousProjectionToViewJittered();
-    auto viewToPrevView = prevWorldToView * viewToWorld;
+    const Matrix4d viewToPrevView = getViewToPreviousView(freecam);
 
     Camera camera;
     camera.worldToView = worldToView;
@@ -932,6 +943,10 @@ namespace dxvk
     camera.nearPlane = m_context.nearPlane;
 
     camera.flags = ((!m_context.isLHS) ? rightHandedFlag : 0);
+
+    // From the fp32-rounded positions: those are the primary ray origins the shader reprojects from.
+    camera.previousCameraPositionDelta = Vector3 { getPreviousPositionDelta(freecam) };
+    camera.pad0 = 0;
 
     return camera;
   }

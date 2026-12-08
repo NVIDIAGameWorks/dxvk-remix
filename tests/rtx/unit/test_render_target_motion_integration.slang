@@ -43,6 +43,7 @@ void testRenderTargetMotionIntegration()
     cb.camera.projectionToView = inverseProjection;
     cb.camera.worldToProjectionJittered = projection;
     cb.camera.prevWorldToProjection = projection;
+    cb.camera.prevTranslatedWorldToProjection = projection;
     cb.camera.prevProjectionToView = inverseProjection;
     cb.camera.prevViewToWorld = identity;
     cb.camera.resolution = uint2(64,32);
@@ -58,6 +59,10 @@ void testRenderTargetMotionIntegration()
       cb.camera.prevViewToWorld = float4x4(0,0,1,50, 0,1,0,20, -1,0,0,5, 0,0,0,1);
       const float4x4 previousWorldToView = float4x4(0,0,-1,5, 0,1,0,-20, 1,0,0,-50, 0,0,0,1);
       cb.camera.prevWorldToProjection = mul(projection, previousWorldToView);
+      // The current camera is at the origin, so the previous translated space is offset by the previous position alone.
+      const float4x4 previousTranslatedWorldToView = float4x4(0,0,-1,0, 0,1,0,0, 1,0,0,0, 0,0,0,1);
+      cb.camera.prevTranslatedWorldToProjection = mul(projection, previousTranslatedWorldToView);
+      cb.camera.previousCameraPositionDelta = float3(50,20,5);
     }
     if (test == 17)
     {
@@ -67,6 +72,7 @@ void testRenderTargetMotionIntegration()
       cb.camera.prevProjectionToView = rightInverse;
       cb.camera.worldToProjectionJittered = rightProjection;
       cb.camera.prevWorldToProjection = rightProjection;
+      cb.camera.prevTranslatedWorldToProjection = rightProjection;
       cb.camera.flags = rightHandedFlag;
     }
     if (test == 9 || test == 10) { cb.camera.resolution = uint2(63,31); }
