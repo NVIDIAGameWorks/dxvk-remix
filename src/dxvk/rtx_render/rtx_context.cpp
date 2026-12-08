@@ -907,7 +907,9 @@ namespace dxvk {
 
     // apply changes to RtxOptions after the frame has ended
     RtxOptionManager::applyPendingValues(m_device.ptr(), /* forceOnChange */ false);
-    // Option callbacks clear the scene without a context, so release the bindings to its resources here.
+    // Clears before the next frame, so that it does not render the old scene with the new options.
+    getSceneManager().clearIfRequested(this);
+    // The initializer's clear has no context, so release the bindings to its resources here.
     getSceneManager().releaseClearedBindings(*this);
 
     // Update stats

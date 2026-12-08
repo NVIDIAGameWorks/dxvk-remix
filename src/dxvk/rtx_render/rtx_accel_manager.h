@@ -168,9 +168,13 @@ public:
   // Clean up instances which are deemed as no longer required
   void garbageCollection();
 
-  // Moves a BLAS entry's dynamic BLAS into the pool, which keeps it while the previous TLAS may still reference it.
+  // Moves a BLAS entry's dynamic BLAS into the pool, after tracking it for the frames in flight that may still trace it.
   // Call this before destroying the entry.
-  void retireDynamicBlas(BlasEntry& blasEntry);
+  void retireDynamicBlas(const Rc<DxvkContext>& ctx, BlasEntry& blasEntry);
+
+  // Keeps the pooled BLASes and the ones compaction replaced alive until the context's command list completes.
+  // Frames in flight can trace TLASes that reference them without tracking them.
+  void trackBlases(const Rc<DxvkContext>& ctx);
 
   // Prepares instance buffers for rendering by the GPU
   void prepareSceneData(Rc<DxvkContext> ctx, class DxvkBarrierSet& execBarriers, InstanceManager& instanceManager);

@@ -187,13 +187,6 @@ namespace dxvk {
 
     m_device->getCommon()->metaPointInstancerSystem().garbageCollect();
   }
-  
-  void AccelManager::retireDynamicBlas(BlasEntry& blasEntry) {
-    if (blasEntry.dynamicBlas != nullptr) {
-      m_blasPool.push_back(std::move(blasEntry.dynamicBlas));
-      blasEntry.dynamicBlas = nullptr;
-    }
-  }
 
   PooledBlas::PooledBlas() {
     ++g_blasCount;
@@ -2247,6 +2240,31 @@ namespace dxvk {
     }
   }
 
+  void AccelManager::retireDynamicBlas(const Rc<DxvkContext>& ctx, BlasEntry& blasEntry) {
+    if (blasEntry.dynamicBlas != nullptr) {
+      // The pool's garbage collection can drop it in the same frame, so tracking keeps it alive for the frames in flight.
+      ctx->getCommandList()->trackResource<DxvkAccess::Read>(blasEntry.dynamicBlas->accelStructure);
+      trackBoundOmms(ctx, *blasEntry.dynamicBlas);
+      m_blasPool.push_back(std::move(blasEntry.dynamicBlas));
+      blasEntry.dynamicBlas = nullptr;
+    }
+  }
+
+  void AccelManager::trackBlases(const Rc<DxvkContext>& ctx) {
+    for (auto&& blas : m_blasPool) {
+      ctx->getCommandList()->trackResource<DxvkAccess::Read>(blas->accelStructure);
+      trackBoundOmms(ctx, *blas);
+    }
+
+    // Keeps the BLASes that compaction replaced alive for two frames, since earlier TLASes still reference them.
+    const uint32_t currentFrame = m_device->getCurrentFrameId();
+    m_retiredBlas.erase(std::remove_if(m_retiredBlas.begin(), m_retiredBlas.end(), [&](const auto& retired) { return currentFrame > retired.second + 2; }),
+                        m_retiredBlas.end());
+    for (const auto& retired : m_retiredBlas) {
+      ctx->getCommandList()->trackResource<DxvkAccess::Read>(retired.first);
+    }
+  }
+
   void AccelManager::buildTlas(Rc<DxvkContext> ctx) {
     // BLAS and opacity micromap builds can run on frames without TLAS instances.
     if (m_vkInstanceBuffer == nullptr) {
@@ -2278,18 +2296,7 @@ namespace dxvk {
     // The barrier above finishes this frame's BLAS builds, so their compacted sizes can be queried.
     queryCompactedSizes(ctx);
 
-    for (auto&& blas : m_blasPool) {
-      ctx->getCommandList()->trackResource<DxvkAccess::Read>(blas->accelStructure);
-      trackBoundOmms(ctx, *blas);
-    }
-
-    // Keeps the BLASes that compaction replaced alive for two frames, since earlier TLASes still reference them.
-    const uint32_t currentFrame = m_device->getCurrentFrameId();
-    m_retiredBlas.erase(std::remove_if(m_retiredBlas.begin(), m_retiredBlas.end(), [&](const auto& retired) { return currentFrame > retired.second + 2; }),
-                        m_retiredBlas.end());
-    for (const auto& retired : m_retiredBlas) {
-      ctx->getCommandList()->trackResource<DxvkAccess::Read>(retired.first);
-    }
+    trackBlases(ctx);
 
     size_t totalScratchSize = 0;
     internalBuildTlas<Tlas::Opaque>(ctx, totalScratchSize);

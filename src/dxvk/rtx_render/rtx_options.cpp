@@ -106,11 +106,7 @@ namespace dxvk {
 
   void RtxOptions::ViewModel::enableOnChange(DxvkDevice* device) {
     if (device) {
-      // applyPendingValues (which invokes this callback) runs after onFrameEnd,
-      // so no rendering is in flight and we can clear the scene immediately
-      // without a WFI or deferred clear.  Using a delayed clear here would cause
-      // a frame to render with the old scene but the new view model setting.
-      device->getCommon()->getSceneManager().clear(nullptr, false);
+      device->getCommon()->getSceneManager().requestClear();
     }
   }
 

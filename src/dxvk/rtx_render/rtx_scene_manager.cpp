@@ -493,7 +493,7 @@ namespace dxvk {
     }
   }
 
-  void SceneManager::garbageCollection() {
+  void SceneManager::garbageCollection(const Rc<DxvkContext>& ctx) {
     ScopedCpuProfileZone();
 
     // BlasEntry GC: remove entries not touched recently.
@@ -506,7 +506,7 @@ namespace dxvk {
         if (iter->second.frameLastTouched < oldestFrame &&
             iter->second.getLinkedInstances().empty()) {
           unregisterGeometryBuffers(iter->second.modifiedGeometryData);
-          m_accelManager.retireDynamicBlas(iter->second);
+          m_accelManager.retireDynamicBlas(ctx, iter->second);
           iter = m_drawCallCache.erase(iter);
         } else {
           ++iter;
@@ -2727,7 +2727,7 @@ namespace dxvk {
     // Needs to happen before garbageCollection to avoid destroying dynamic lights
     m_lightManager.dynamicLightMatching();
 
-    garbageCollection();
+    garbageCollection(ctx);
 
     // Correct instance identification within clusters of interchangeable
     // instances now that every draw call for the frame has been submitted.
@@ -2771,6 +2771,8 @@ namespace dxvk {
       // Clear the ray portal data before the next frame
       m_rayPortalManager.clear();
 
+      // No TLAS build tracks the pooled BLASes this frame, so track them here before they are released.
+      m_accelManager.trackBlases(ctx);
       // Cached BLASes are released in the merge but if there are no instances then the merge won't be run
       m_accelManager.clear(ctx.ptr());
       return;
@@ -3264,6 +3266,16 @@ namespace dxvk {
 
   void SceneManager::requestVramCompaction() {
     m_forceFreeUnusedDxvkAllocatorChunks.store(true);
+  }
+
+  void SceneManager::requestClear() {
+    m_clearRequested.store(true);
+  }
+
+  void SceneManager::clearIfRequested(const Rc<DxvkContext>& ctx) {
+    if (ifTrue_andThenSetFalse(m_clearRequested)) {
+      clear(ctx, /* needWfi = */ ctx != nullptr);
+    }
   }
 
   void SceneManager::manageTextureVram() {
