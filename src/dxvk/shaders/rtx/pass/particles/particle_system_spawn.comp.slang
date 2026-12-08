@@ -201,7 +201,13 @@ GpuParticle respawn(uint particleIdx, uint spawnCtxIdx, const GpuParticleSystem 
   
   float3 initialVelocity = worldSpawnVelocity * particleSystem.desc.initialVelocityFromMotion + dir * particleSystem.desc.initialVelocityFromNormal * particleCb.sceneScale;
   
-  float3 spawnPosition = lerp(worldPosition, prevWorldPosition, randSeed);
+  const float spawnTimeFraction = sampleParticleRandom(randSeed, ParticleRandomSample::SpawnTime);
+  float3 spawnPosition = lerp(worldPosition, prevWorldPosition, spawnTimeFraction);
+  if (particleSystem.desc.spawnBurstDuration <= 0.f) {
+    // Reuse the emitter interpolation fraction as the time since spawn.
+    const float spawnTimeOffsetSecs = spawnTimeFraction * particleCb.deltaTimeSecs;
+    spawnPosition += initialVelocity * spawnTimeOffsetSecs;
+  }
   
   // Spawn a particle
   newParticle.reset(particleSystem, spawnPosition, initialVelocity, uvMinMax, color, randSeed);

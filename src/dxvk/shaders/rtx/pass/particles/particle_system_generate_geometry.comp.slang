@@ -95,7 +95,7 @@ float3 projectOntoPlaneDir(float3 v, float3 n, float3 fallbackDir)
   return (l2 > 1e-12f) ? p * rsqrt(l2) : fallbackDir;
 }
 
-float2 computeRandomFlip(ParticleRandomFlipAxis mode, float randSeed)
+float2 computeRandomFlip(ParticleRandomFlipAxis mode, float flipSample)
 {
   switch (mode)
   {
@@ -103,19 +103,19 @@ float2 computeRandomFlip(ParticleRandomFlipAxis mode, float randSeed)
     case ParticleRandomFlipAxis::None:
       return float2(1.0f, 1.0f);
     case ParticleRandomFlipAxis::Horizontal:
-      return float2((randSeed < 0.5f) ? -1.0f : 1.0f, 1.f);
+      return float2((flipSample < 0.5f) ? -1.0f : 1.0f, 1.f);
     case ParticleRandomFlipAxis::Vertical:
-      return float2(1.f, (randSeed < 0.5f) ? -1.0f : 1.0f);
+      return float2(1.f, (flipSample < 0.5f) ? -1.0f : 1.0f);
     case ParticleRandomFlipAxis::Both:
-      if (randSeed < 0.25f)
+      if (flipSample < 0.25f)
       {
         return float2(-1.0f, -1.0f);
       }
-      else if (randSeed < 0.50f)
+      else if (flipSample < 0.50f)
       {
         return float2( 1.0f, -1.0f);
       }
-      else if (randSeed < 0.75f)
+      else if (flipSample < 0.75f)
       {
         return float2(-1.0f,  1.0f);
       }
@@ -291,8 +291,8 @@ void main(uint2 threadIdx : SV_DispatchThreadID)
       } break;
       case ParticleSpriteSheetMode::OverrideMaterial_Random:
       {
-        // Use randSeed (stable while the particle lives) as a seed.
-        frameIndex = min(totalFrames - 1, uint(particle.randSeed * totalFrames));
+        const float spriteFrameSample = sampleParticleRandom(particle.randSeed, ParticleRandomSample::SpriteFrame);
+        frameIndex = min(totalFrames - 1, uint(spriteFrameSample * totalFrames));
       } break;
     }
   }
@@ -308,6 +308,8 @@ void main(uint2 threadIdx : SV_DispatchThreadID)
   float2 frameUvMin = baseUvMin + float2(frameCol, frameRow) * cellSize;
   
   const uint colorEnc = float4x32ToUnorm4x8(color.zyxw);
+  const float flipSample = sampleParticleRandom(particle.randSeed, ParticleRandomSample::TextureFlip);
+  const float2 textureFlip = computeRandomFlip(particleSystem.desc.randomFlipAxis, flipSample);
   
   [unroll]
   for (uint i = 0; i < particleSystem.numVerticesPerParticle; i++) 
@@ -350,7 +352,7 @@ void main(uint2 threadIdx : SV_DispatchThreadID)
     // For standard billboards, negate offset.y in UV so that screen-top maps to V=0 (texture top).
     // Motion trails don't need this because motionDir naturally inverts the Y axis in position computation.
     float2 uvOffset = particleSystem.desc.enableMotionTrail ? offset : float2(offset.x, -offset.y);
-    vertex.texcoord = (uvOffset * computeRandomFlip(particleSystem.desc.randomFlipAxis, particle.randSeed) + 0.5f) * cellSize + frameUvMin;
+    vertex.texcoord = (uvOffset * textureFlip + 0.5f) * cellSize + frameUvMin;
     
     // Always keep active particle vertices in the 0 ~ N range of buffer (unlike particles themselves)
     Vertices[threadIdx.x * particleSystem.numVerticesPerParticle + i] = vertex;
