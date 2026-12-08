@@ -89,7 +89,7 @@ class AccelManager : public CommonDeviceObject {
     uint8_t instanceMask = 0;
     bool usesUnorderedApproximations = false;
     bool isSubsurface = false;
-    uint8_t pad = 0;
+    bool isChanging = false;
 
     bool operator==(const BlasBucketKey& other) const {
       return instanceMask == other.instanceMask &&
@@ -97,7 +97,8 @@ class AccelManager : public CommonDeviceObject {
              customIndexFlags == other.customIndexFlags &&
              instanceFlags == other.instanceFlags &&
              usesUnorderedApproximations == other.usesUnorderedApproximations &&
-             isSubsurface == other.isSubsurface;
+             isSubsurface == other.isSubsurface &&
+             isChanging == other.isChanging;
     }
   };
 
@@ -110,7 +111,7 @@ class AccelManager : public CommonDeviceObject {
           &BlasBucketKey::instanceMask,
           &BlasBucketKey::usesUnorderedApproximations,
           &BlasBucketKey::isSubsurface,
-          &BlasBucketKey::pad>(k));
+          &BlasBucketKey::isChanging>(k));
     }
   };
 
@@ -132,6 +133,15 @@ public:
     RTX_OPTION("rtx.staticBlas", uint32_t, minPrims, 10000, "The minimum number of triangles a mesh needs to get its own compact ray tracing data.");
     RTX_OPTION("rtx.staticBlas", uint32_t, minStaticFrames, 60, "The number of frames a mesh must go without changes to its vertices before it gets its own compact ray tracing data. Values below 1 count as 1.");
     RTX_OPTION("rtx.staticBlas", uint32_t, compactionBudgetMB, 32, "The maximum size in MB of the ray tracing data that one frame compacts, counting its size before compaction. The rest is compacted in later frames. Data larger than this limit is compacted alone in a frame. 0 removes the limit.");
+  };
+
+  // Merged BLASes: geometry that changed recently is merged apart from static geometry.
+  // A merged BLAS is rebuilt whenever any of its geometry changes, so mixing the two would rebuild the static geometry with every change.
+  struct MergedBlasOptions {
+    RTX_OPTION_ARGS("rtx.mergedBlas", uint32_t, separateChangingFrames, 30, "Geometry that changed within this many frames, or that moves this frame, goes into merged BLASes of its own, so that its changes do not rebuild the merged BLASes of static geometry. 0 merges them together.",
+                    args.minValue = static_cast<uint32_t>(0));
+    RTX_OPTION_ARGS("rtx.mergedBlas", uint32_t, newGeometryChangingFrames, 1, "Geometry not updated since it was created counts as changing for this many frames instead of rtx.mergedBlas.separateChangingFrames, so that a new view, such as one after a camera cut, does not stay in the changing merged BLASes. 0 uses rtx.mergedBlas.separateChangingFrames.",
+                    args.minValue = static_cast<uint32_t>(0));
   };
 
   // Returns a GPU buffer containing the surface data for active instances
