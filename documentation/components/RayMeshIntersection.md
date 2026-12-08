@@ -30,7 +30,7 @@ The direction of the ray in world space\. Should be normalized\.
 
 ### Target
 
-The mesh prim to test intersection against\. Must be a mesh prim\.
+The mesh prim to test intersection against\. Must be a mesh prim\. The prim must be part of the same replacement as the graph\. An ignored mesh is not a valid target\. A hidden mesh is not rendered, but it is still a valid target\. Hide a mesh with the \`remix\_category:hidden\` attribute or the \`Hide Texture Instance\` texture category\.
 
 
 ### Intersection Type

@@ -34,7 +34,10 @@ namespace dxvk {
 namespace components {
 
 #define LIST_INPUTS(X) \
-  X(RtComponentPropertyType::Prim, kInvalidPrimTarget, target, "Target", "The mesh or light prim to read the transform from.", \
+  X(RtComponentPropertyType::Prim, kInvalidPrimTarget, target, "Target", "The mesh or light prim to read the transform from." \
+    " The prim must be part of the same replacement as the graph." \
+    " An ignored mesh is not a valid target." \
+    " A hidden mesh is not rendered, but it is still a valid target. Hide a mesh with the `remix_category:hidden` attribute or the `Hide Texture Instance` texture category.", \
     property.allowedPrimTypes = {PrimType::UsdGeomMesh, PrimType::UsdLuxSphereLight, PrimType::UsdLuxCylinderLight, PrimType::UsdLuxDiskLight, PrimType::UsdLuxDistantLight, PrimType::UsdLuxRectLight})
 
 #define LIST_STATES(X)

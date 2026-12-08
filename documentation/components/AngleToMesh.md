@@ -29,7 +29,7 @@ The direction vector of the ray \(does not need to be normalized\)\.
 
 ### Target
 
-The mesh prim to get the centroid from\. Must be a mesh prim\.
+The mesh prim to get the centroid from\. Must be a mesh prim\. The prim must be part of the same replacement as the graph\. An ignored mesh is not a valid target\. A hidden mesh is not rendered, but it is still a valid target\. Hide a mesh with the \`remix\_category:hidden\` attribute or the \`Hide Texture Instance\` texture category\.
 
 
 ## Output Properties

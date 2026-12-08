@@ -17,7 +17,7 @@ Reads the transform \(position, rotation, scale\) of a mesh or light in world sp
 
 ### Target
 
-The mesh or light prim to read the transform from\.
+The mesh or light prim to read the transform from\. The prim must be part of the same replacement as the graph\. An ignored mesh is not a valid target\. A hidden mesh is not rendered, but it is still a valid target\. Hide a mesh with the \`remix\_category:hidden\` attribute or the \`Hide Texture Instance\` texture category\.
 
 
 ## Output Properties

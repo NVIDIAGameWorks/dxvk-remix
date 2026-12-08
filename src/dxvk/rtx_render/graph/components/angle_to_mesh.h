@@ -36,7 +36,10 @@ namespace components {
 #define LIST_INPUTS(X) \
   X(RtComponentPropertyType::Float3, Vector3(0.0f, 0.0f, 0.0f), worldPosition, "World Position", "The world space position to use as the origin of the ray.") \
   X(RtComponentPropertyType::Float3, Vector3(0.0f, 0.0f, 1.0f), direction, "Direction", "The direction vector of the ray (does not need to be normalized).") \
-  X(RtComponentPropertyType::Prim, kInvalidPrimTarget, target, "Target", "The mesh prim to get the centroid from. Must be a mesh prim.", \
+  X(RtComponentPropertyType::Prim, kInvalidPrimTarget, target, "Target", "The mesh prim to get the centroid from. Must be a mesh prim." \
+    " The prim must be part of the same replacement as the graph." \
+    " An ignored mesh is not a valid target." \
+    " A hidden mesh is not rendered, but it is still a valid target. Hide a mesh with the `remix_category:hidden` attribute or the `Hide Texture Instance` texture category.", \
     property.allowedPrimTypes = {PrimType::UsdGeomMesh})
 
 #define LIST_STATES(X)
