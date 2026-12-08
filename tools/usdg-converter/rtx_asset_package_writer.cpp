@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <thread>
 #include <atomic>
+#include <filesystem>
 #include <future>
 
 #if WITH_RTXIO
@@ -166,6 +167,9 @@ class AsyncAssetPackager {
 
   std::atomic_uint32_t m_finalizeState{0};
 
+  // Stays Failed when the finalization job cannot be scheduled.
+  std::atomic<PackageResult> m_result{PackageResult::Failed};
+
   // Upper bound on the number of data blobs in-flight
   std::atomic_uint32_t m_queuedBlobUpperBound{0};
 
@@ -196,7 +200,8 @@ public:
       } while(true);
 
       // Finalize the package
-      const bool result = m_writer.finalizePackageImpl(desc.package);
+      const PackageResult result = m_writer.finalizePackageImpl(desc.package);
+      m_result.store(result);
       ++m_numFinished;
 
       Logger::info(str::format("[", desc.package->getBaseFilename(), "] completed."));
@@ -204,22 +209,32 @@ public:
       // Nothing may touch this object after this point, since the waiter releases it.
       m_finalizeState.fetch_or(kFinalized, std::memory_order_release);
 
-      return result;
+      return result == PackageResult::Written;
     }
 
     m_writer.packageJob(desc);
 
     m_queuedBlobUpperBound -= getBlobCountUpperBound(desc.type);
-    ++m_numFinished;
 
     Logger::info(str::format("[", desc.package->getBaseFilename(), "] progress: ",
-      m_numFinished.load(), " / ", m_numQueued.load()));
+      m_numFinished.load() + 1, " / ", m_numQueued.load()));
+
+    ++m_numFinished;
 
     return true;
   }
 
   bool isFinalized() const {
     return (m_finalizeState.load(std::memory_order_acquire) & kFinalized) != 0;
+  }
+
+  // Returns the finalization result once the package is finalized.
+  PackageResult getResult() const {
+    return m_result.load();
+  }
+
+  bool isIdle() const {
+    return m_numFinished.load() == m_numQueued.load();
   }
 
   // Returns true when no job can touch this object anymore.
@@ -333,7 +348,7 @@ bool AssetPackageWriter::writeFile(const PackageJobDesc& jobDesc) {
   // Files always go to the base volume
   const uint32_t volume = 0;
 
-  if (!package->createFile(volume)) {
+  if (!createVolume(package, volume)) {
     Logger::err(str::format("Fatal: unable create package volume ", volume, " file."));
     return false;
   }
@@ -377,7 +392,7 @@ bool AssetPackageWriter::writeBuffer(const PackageJobDesc& jobDesc) {
 
   const uint32_t volume = jobDesc.volume;
 
-  if (!package->createFile(volume)) {
+  if (!createVolume(package, volume)) {
     Logger::err(str::format("Fatal: unable create package volume ", volume, " file."));
     return false;
   }
@@ -492,7 +507,7 @@ bool AssetPackageWriter::writeImage(const PackageJobDesc& jobDesc) {
       auto lock = lockPackage(package);
 
       if (handle == nullptr) {
-        if (!package->createFile(volume)) {
+        if (!createVolume(package, volume)) {
           Logger::err(str::format("Fatal: unable create package volume ", volume, " file."));
           return false;
         }
@@ -552,7 +567,7 @@ bool AssetPackageWriter::writeImage(const PackageJobDesc& jobDesc) {
     auto lock = lockPackage(package);
 
     if (handle == nullptr) {
-      if (!package->createFile(volume)) {
+      if (!createVolume(package, volume)) {
         Logger::err(str::format("Fatal: unable create package volume ", volume, " file."));
         return false;
       }
@@ -590,13 +605,37 @@ bool AssetPackageWriter::writeImage(const PackageJobDesc& jobDesc) {
   return true;
 }
 
-bool AssetPackageWriter::finalizePackageImpl(const PackageHandle& package) {
+PackageResult AssetPackageWriter::finalizePackageImpl(const PackageHandle& package) {
   auto handle = package->getVolumeHandle(0);
 
   if (handle == nullptr)
-    return false;
+    return PackageResult::Failed;
 
   auto lock = lockPackage(package);
+
+  // The names of the assets that failed to package map to kNoAssetIdx,
+  // so those assets stay unnamed and are left out.
+  std::vector<const std::string*> sortedNames(package->getAssetCount());
+  for (const auto& [name, index] : package->m_nameHash) {
+    if (index != AssetPackage::kNoAssetIdx) {
+      sortedNames[index] = &name;
+    }
+  }
+
+  std::vector<AssetPackage::AssetDesc> assetDescs;
+  std::vector<const std::string*> assetNames;
+  for (uint32_t assetIdx = 0; assetIdx < package->getAssetCount(); assetIdx++) {
+    const AssetPackage::AssetDesc* pAssetDesc = package->getAssetDesc(assetIdx);
+    if (sortedNames[assetIdx] != nullptr && pAssetDesc->type != AssetPackage::AssetDesc::Type::UNKNOWN) {
+      assetDescs.push_back(*pAssetDesc);
+      assetNames.push_back(sortedNames[assetIdx]);
+    }
+  }
+
+  if (assetDescs.empty()) {
+    discardPackage(package);
+    return PackageResult::Discarded;
+  }
 
   fseek64(handle, 0, SEEK_END);
 
@@ -605,51 +644,109 @@ bool AssetPackageWriter::finalizePackageImpl(const PackageHandle& package) {
   header.version = AssetPackage::kVersion;
   header.dictOffset = ftell64(handle);
 
-  const uint16_t numAssets = static_cast<uint16_t>(package->getAssetCount());
+  const uint16_t numAssets = static_cast<uint16_t>(assetDescs.size());
   fwrite(&numAssets, sizeof(numAssets), 1, handle);
 
   const uint16_t numBlobs = static_cast<uint16_t>(package->getBlobCount());
   fwrite(&numBlobs, sizeof(numBlobs), 1, handle);
 
-  fwrite(package->m_assetDescs.data(), sizeof(AssetPackage::AssetDesc), numAssets, handle);
+  fwrite(assetDescs.data(), sizeof(AssetPackage::AssetDesc), numAssets, handle);
   fwrite(package->m_blobDescs.data(), sizeof(AssetPackage::BlobDesc), numBlobs, handle);
 
-  std::vector<const std::string*> sortedNames;
-  sortedNames.resize(numAssets);
-  for (auto& [name, index] : package->m_nameHash) {
-    sortedNames[index] = &name;
-  }
-
-  for (auto namePtr : sortedNames) {
-    if (namePtr) {
-      fwrite(namePtr->c_str(), 1, namePtr->length() + 1, handle);
-    } else {
-      static uint8_t zeroByte = 0;
-      fwrite(&zeroByte, 1, 1, handle);
-    }
+  for (auto namePtr : assetNames) {
+    fwrite(namePtr->c_str(), 1, namePtr->length() + 1, handle);
   }
 
   fseek64(handle, 0, SEEK_SET);
   fwrite(&header, 1, sizeof(header), handle);
 
+  const bool writeFailed = ferror(handle) != 0;
+
   package->closeAllFiles();
+
+  if (writeFailed) {
+    Logger::err(str::format("Fatal: unable to write the dictionary of package ", package->getBaseFilename()));
+    return PackageResult::Failed;
+  }
+
+  return PackageResult::Written;
+}
+
+bool AssetPackageWriter::createVolume(const PackageHandle& package, uint32_t volume) {
+  if (!package->createFile(volume)) {
+    return false;
+  }
+
+  std::lock_guard<std::recursive_mutex> lock(m_mutex);
+  m_createdVolumes[package->getBaseFilename()] |= 1u << volume;
 
   return true;
 }
 
+void AssetPackageWriter::removePackageFiles(const PackageHandle& package) {
+  uint32_t createdVolumes = 0;
+  {
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    auto it = m_createdVolumes.find(package->getBaseFilename());
+    if (it != m_createdVolumes.end()) {
+      createdVolumes = it->second;
+    }
+  }
+
+  package->closeAllFiles();
+
+  for (uint32_t volume = 0; volume < AssetPackage::kMaxVolumes; volume++) {
+    if ((createdVolumes & (1u << volume)) != 0) {
+      std::error_code error;
+      std::filesystem::remove(package->getVolumeFilename(volume), error);
+    }
+  }
+}
+
+void AssetPackageWriter::discardPackage(const PackageHandle& package) {
+  removePackageFiles(package);
+
+  Logger::warn(str::format("Package ", package->getBaseFilename(), " has no valid assets and is discarded."));
+}
+
 bool AssetPackageWriter::packageJob(const PackageJobDesc& jobDesc) {
+  bool result = false;
+
   switch (jobDesc.type) {
   default:
   case AssetSourceType::None:
-    break;
+    return finalizePackageImpl(jobDesc.package) == PackageResult::Written;
   case AssetSourceType::File:
-    return writeFile(jobDesc);
+    result = writeFile(jobDesc);
+    break;
   case AssetSourceType::Buffer:
-    return writeBuffer(jobDesc);
+    result = writeBuffer(jobDesc);
+    break;
   case AssetSourceType::Image:
-    return writeImage(jobDesc);
+    result = writeImage(jobDesc);
+    break;
   }
-  return finalizePackageImpl(jobDesc.package);
+
+  if (!result) {
+    discardAsset(jobDesc.package, jobDesc.assetIndex);
+  }
+
+  return result;
+}
+
+void AssetPackageWriter::discardAsset(const PackageHandle& package, uint32_t assetIndex) {
+  auto lock = lockPackage(package);
+
+  // The slot stays reserved so other asset indices do not shift.
+  // The name stays reserved but maps to kNoAssetIdx, so lookups and finalization skip the asset.
+  for (auto& [name, index] : package->m_nameHash) {
+    if (index == assetIndex) {
+      Logger::warn(str::format("Asset ", name, " failed to package and is left out of ",
+        package->getBaseFilename()));
+      index = AssetPackage::kNoAssetIdx;
+      break;
+    }
+  }
 }
 
 void AssetPackageWriter::scheduleJob(PackageJobDesc&& jobDesc) {
@@ -830,6 +927,13 @@ uint32_t AssetPackageWriter::transferAssetDescriptors(
 
     auto lock = lockPackage(dst);
 
+    // The name of an asset that failed to package maps to kNoAssetIdx.
+    // Freeing the name lets the original asset take its place.
+    auto it = dst->m_nameHash.find(name);
+    if (it != dst->m_nameHash.end() && it->second == AssetPackage::kNoAssetIdx) {
+      dst->m_nameHash.erase(it);
+    }
+
     uint32_t dstIdx;
     if (dst->reserveAsset(name, dstIdx)) {
       continue;
@@ -877,7 +981,7 @@ AssetPackageWriter::PackageHandle AssetPackageWriter::createPackage(
 
   auto package = std::make_shared<AssetPackage>(filename);
 
-  if (!package->createFile(0))
+  if (!createVolume(package, 0))
     return nullptr;
 
   static AssetPackage::Header tmp;
@@ -897,16 +1001,33 @@ void AssetPackageWriter::finalizePackage(const PackageHandle& package) {
   scheduleJob(std::move(jobDesc));
 }
 
-void AssetPackageWriter::waitPackageCompletion(const PackageHandle& package) {
+void AssetPackageWriter::waitPackageJobs(const PackageHandle& package) {
   using namespace std::chrono_literals;
 
   auto& packager = getPackager(package);
-  while (packager && !packager->isFinalized()) {
+  while (packager && !packager->isIdle()) {
+    std::this_thread::sleep_for(50ms);
+  }
+}
+
+PackageResult AssetPackageWriter::waitPackageCompletion(const PackageHandle& package) {
+  using namespace std::chrono_literals;
+
+  auto& packager = getPackager(package);
+  if (!packager) {
+    return PackageResult::Failed;
+  }
+
+  while (!packager->isFinalized() || !packager->isIdle()) {
     std::this_thread::sleep_for(50ms);
   }
 
+  const PackageResult result = packager->getResult();
+
   std::lock_guard<std::recursive_mutex> lock(m_mutex);
   m_asyncPackagers.erase(package->getBaseFilename());
+
+  return result;
 }
 
 const std::unique_ptr<AsyncAssetPackager>&

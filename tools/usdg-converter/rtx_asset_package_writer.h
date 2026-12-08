@@ -45,6 +45,13 @@ enum class AssetSourceType {
   Buffer
 };
 
+enum class PackageResult {
+  Written,
+  // The package had no valid assets, so its files were removed.
+  Discarded,
+  Failed
+};
+
 class AssetPackageWriter {
   friend class AsyncAssetPackager;
 public:
@@ -56,8 +63,19 @@ public:
   float getProgressApprox() const;
 
   PackageHandle createPackage(const std::string& filename);
+
+  // Closes the package and removes only the volume files that this writer created for it.
+  // An update shares the other volume names with the original package, so those files stay.
+  void removePackageFiles(const PackageHandle& package);
+
   void finalizePackage(const PackageHandle& package);
-  void waitPackageCompletion(const PackageHandle& package);
+
+  // Waits until the package is finalized.
+  // Returns Failed for a package that this writer does not finalize.
+  PackageResult waitPackageCompletion(const PackageHandle& package);
+
+  // Waits until the jobs queued for the package have finished.
+  void waitPackageJobs(const PackageHandle& package);
 
   uint32_t addUsdAsset(const PackageHandle& package,
     const std::string& name, const std::string& usdFile);
@@ -87,11 +105,16 @@ public:
 private:
   void scheduleJob(PackageJobDesc&& jobDesc);
   bool packageJob(const PackageJobDesc& jobDesc);
+  void discardAsset(const PackageHandle& package, uint32_t assetIndex);
 
-  bool finalizePackageImpl(const PackageHandle& package);
+  PackageResult finalizePackageImpl(const PackageHandle& package);
+  void discardPackage(const PackageHandle& package);
   bool writeImage(const PackageJobDesc& jobDesc);
   bool writeBuffer(const PackageJobDesc& jobDesc);
   bool writeFile(const PackageJobDesc& jobDesc);
+
+  // Opens a package volume for writing and records it as created.
+  bool createVolume(const PackageHandle& package, uint32_t volume);
 
   std::tuple<uint32_t, bool> reserveAsset(const PackageHandle& package,
     const std::string& name, AssetSourceType type);
@@ -100,6 +123,11 @@ private:
   std::unique_lock<std::recursive_mutex> lockPackage(const PackageHandle& package) const;
 
   std::unordered_map<std::string, std::unique_ptr<AsyncAssetPackager>> m_asyncPackagers;
+
+  // A bit for each volume that createVolume has opened, keyed by the package's base filename.
+  // The bits outlive the packager, so a rollback after finalization still finds them.
+  std::unordered_map<std::string, uint32_t> m_createdVolumes;
+  static_assert(dxvk::AssetPackage::kMaxVolumes <= 32, "The created volume mask is too narrow.");
 
   mutable std::recursive_mutex m_mutex;
 };
