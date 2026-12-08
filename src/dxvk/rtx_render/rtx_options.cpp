@@ -23,7 +23,6 @@
 
 #include <filesystem>
 #include <mutex>
-#include <nvapi.h>
 #include "../imgui/imgui.h"
 #include "rtx_bridge_message_channel.h"
 #include "rtx_gpu_overrides.h"
@@ -277,47 +276,6 @@ namespace dxvk {
     }
   }
 
-  static bool queryNvidiaArchInfo(NV_GPU_ARCH_INFO& archInfo) {
-    NvAPI_Status status;
-    status = NvAPI_Initialize();
-    if (status != NVAPI_OK) {
-      return false;
-    }
-    
-    NvPhysicalGpuHandle nvGPUHandle[NVAPI_MAX_PHYSICAL_GPUS];
-    NvU32 GpuCount;
-    status = NvAPI_EnumPhysicalGPUs(nvGPUHandle, &GpuCount);
-    if (status != NVAPI_OK) {
-      return false;
-    }
-    
-    assert(GpuCount > 0);
-
-    archInfo.version = NV_GPU_ARCH_INFO_VER;
-    // Note: Currently only using the first returned GPU Handle. Ideally this should use the GPU Handle Vulkan is using
-    // though in the case of a mixed architecture multi-GPU system.
-    status = NvAPI_GPU_GetArchInfo(nvGPUHandle[0], &archInfo);
-    return status == NVAPI_OK;
-  }
-
-  NV_GPU_ARCHITECTURE_ID RtxOptions::getNvidiaArch() {
-    NV_GPU_ARCH_INFO archInfo;
-    if (queryNvidiaArchInfo(archInfo) == false) {
-      return NV_GPU_ARCHITECTURE_TU100;
-    }
-    
-    return archInfo.architecture_id;
-  }
-
-  NV_GPU_ARCH_IMPLEMENTATION_ID RtxOptions::getNvidiaChipId() {
-    NV_GPU_ARCH_INFO archInfo;
-    if (queryNvidiaArchInfo(archInfo) == false) {
-      return NV_GPU_ARCH_IMPLEMENTATION_TU100;
-    }
-    
-    return archInfo.implementation_id;
-  }
-
   void RtxOptions::updatePathTracerPreset(PathTracerPreset preset) {
     // Code-driven changes for path tracer preset (automatically routes to User layer when preset is Custom)
     RtxOptionLayerTarget layerTarget(RtxOptionEditTarget::Derived);
@@ -436,11 +394,7 @@ namespace dxvk {
                                  GpuOverrides::graphicsPresetName(*overridePreset), "."));
       }
 
-      // The NVAPI architecture query only runs when the discrete-GPU heuristics use it.
-      const bool isRtxSpark = GpuProfile::isRtxSpark();
-      const bool needsArch = !hasMatchingOverride && !isRtxSpark && vendorID == static_cast<uint32_t>(DxvkGpuVendor::Nvidia);
-      const uint32_t archId = needsArch ? static_cast<uint32_t>(getNvidiaArch()) : 0;
-      const AutoPresetDecision decision = selectAutoPreset(GpuProfile::getHardwareInfo(), overridePreset, archId);
+      const AutoPresetDecision decision = selectAutoPreset(GpuProfile::getHardwareInfo(), overridePreset);
       for (const std::string& line : decision.log) {
         Logger::info(line);
       }

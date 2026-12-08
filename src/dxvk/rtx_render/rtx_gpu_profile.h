@@ -39,7 +39,7 @@ namespace dxvk {
     uint32_t vendorId = 0;
     bool isIntegrated = false;
     // These are the NVAPI facts of the GPU that matches the Vulkan adapter LUID.
-    // They are only queried for NVIDIA integrated GPUs.
+    // They are only queried for NVIDIA GPUs.
     bool nvapiIntegrated = false;
     std::optional<uint32_t> nvapiArchitecture;
     // Logged for diagnostics only, because the core count differs between RTX Spark SKUs.
@@ -66,8 +66,8 @@ namespace dxvk {
   // Returns nullptr when it is RTX Spark.
   const char* describeRtxSparkMismatch(const GpuHardwareInfo& info);
 
-  // nvidiaArch is only read for NVIDIA GPUs without an override that are not RTX Spark.
-  AutoPresetDecision selectAutoPreset(const GpuHardwareInfo& info, std::optional<GraphicsPreset> gpuOverride, uint32_t nvidiaArch);
+  // Reads info.nvapiArchitecture only for NVIDIA GPUs without an override that are not RTX Spark.
+  AutoPresetDecision selectAutoPreset(const GpuHardwareInfo& info, std::optional<GraphicsPreset> gpuOverride);
 
   std::optional<DLSSProfile> selectAutoDlssMode(std::optional<DLSSProfile> gpuOverride, bool isRtxSpark);
 

@@ -50,9 +50,10 @@ namespace gpu_profile_test {
   constexpr uint32_t kAmd = 0x1002;
   constexpr uint64_t kGiB = 1024ull * 1024 * 1024;
 
-  GpuHardwareInfo discreteNvidia(uint64_t vram) {
+  GpuHardwareInfo discreteNvidia(uint64_t vram, std::optional<uint32_t> architecture = std::nullopt) {
     GpuHardwareInfo info;
     info.vendorId = kNvidia;
+    info.nvapiArchitecture = architecture;
     info.exactDeviceLocalTypeHeapSize = vram;
     info.deviceLocalHeapTotal = vram;
     return info;
@@ -136,7 +137,7 @@ namespace gpu_profile_test {
     GpuHardwareInfo info = spark(49140ull * 1024 * 1024);
     info.exactDeviceLocalTypeHeapSize = 49140ull * 1024 * 1024;
     TEST_ASSERT(isRtxSpark(info), "observed Spark");
-    const AutoPresetDecision decision = selectAutoPreset(info, std::nullopt, NV_GPU_ARCHITECTURE_GB200);
+    const AutoPresetDecision decision = selectAutoPreset(info, std::nullopt);
     TEST_ASSERT(decision.preset == GraphicsPreset::Medium && !decision.lowMemoryGpu, "observed Spark defaults");
     TEST_ASSERT(!logContains(decision, "Blackwell architecture detected"), "discrete ladder skipped");
   }
@@ -152,62 +153,62 @@ namespace gpu_profile_test {
       { NV_GPU_ARCHITECTURE_GB200, GraphicsPreset::Ultra, "Blackwell" },
     };
     for (const Case& c : cases) {
-      const AutoPresetDecision decision = selectAutoPreset(discreteNvidia(16 * kGiB), std::nullopt, c.arch);
+      const AutoPresetDecision decision = selectAutoPreset(discreteNvidia(16 * kGiB, c.arch), std::nullopt);
       TEST_ASSERT(decision.preset == c.preset, "arch 0x" << std::hex << c.arch);
       TEST_ASSERT(logContains(decision, c.log), "log for arch 0x" << std::hex << c.arch);
       TEST_ASSERT(!decision.lowMemoryGpu && !decision.applyNonNvidiaDefaults, "large discrete GPU flags");
     }
 
-    // The architecture query falls back to Turing when NVAPI fails.
-    TEST_ASSERT(selectAutoPreset(discreteNvidia(16 * kGiB), std::nullopt, NV_GPU_ARCHITECTURE_TU100).preset == GraphicsPreset::Low, "Turing fallback");
+    // An unknown architecture falls back to Turing.
+    TEST_ASSERT(selectAutoPreset(discreteNvidia(16 * kGiB), std::nullopt).preset == GraphicsPreset::Low, "Turing fallback");
 
     // 8 GiB threshold is inclusive and demotes by one step, never below Low and never above Medium.
-    AutoPresetDecision decision = selectAutoPreset(discreteNvidia(kLowMemoryGpuThreshold), std::nullopt, NV_GPU_ARCHITECTURE_GB200);
+    AutoPresetDecision decision = selectAutoPreset(discreteNvidia(kLowMemoryGpuThreshold, NV_GPU_ARCHITECTURE_GB200), std::nullopt);
     TEST_ASSERT(decision.preset == GraphicsPreset::Medium && decision.lowMemoryGpu, "Ultra at 8 GiB demotes to Medium");
     TEST_ASSERT(logContains(decision, "lowering quality setting"), "demotion log");
-    decision = selectAutoPreset(discreteNvidia(kLowMemoryGpuThreshold + 1), std::nullopt, NV_GPU_ARCHITECTURE_GB200);
+    decision = selectAutoPreset(discreteNvidia(kLowMemoryGpuThreshold + 1, NV_GPU_ARCHITECTURE_GB200), std::nullopt);
     TEST_ASSERT(decision.preset == GraphicsPreset::Ultra && !decision.lowMemoryGpu, "one byte over 8 GiB");
-    decision = selectAutoPreset(discreteNvidia(8 * kGiB), std::nullopt, NV_GPU_ARCHITECTURE_AD100);
+    decision = selectAutoPreset(discreteNvidia(8 * kGiB, NV_GPU_ARCHITECTURE_AD100), std::nullopt);
     TEST_ASSERT(decision.preset == GraphicsPreset::Medium, "Ada at 8 GiB demotes to Medium");
-    decision = selectAutoPreset(discreteNvidia(8 * kGiB), std::nullopt, NV_GPU_ARCHITECTURE_TU100);
+    decision = selectAutoPreset(discreteNvidia(8 * kGiB, NV_GPU_ARCHITECTURE_TU100), std::nullopt);
     TEST_ASSERT(decision.preset == GraphicsPreset::Low, "Turing at 8 GiB stays Low");
 
     // No memory type is exactly DEVICE_LOCAL, as in ReBAR-only layouts.
     // The legacy rule then sees 0 bytes.
-    GpuHardwareInfo info = discreteNvidia(0);
+    GpuHardwareInfo info = discreteNvidia(0, NV_GPU_ARCHITECTURE_GB200);
     info.deviceLocalHeapTotal = 16 * kGiB;
-    decision = selectAutoPreset(info, std::nullopt, NV_GPU_ARCHITECTURE_GB200);
+    decision = selectAutoPreset(info, std::nullopt);
     TEST_ASSERT(decision.lowMemoryGpu && decision.preset == GraphicsPreset::Medium, "no exact device-local type");
   }
 
   void test_overridesAndOtherVendors() {
-    AutoPresetDecision decision = selectAutoPreset(discreteNvidia(4 * kGiB), GraphicsPreset::Ultra, 0);
+    AutoPresetDecision decision = selectAutoPreset(discreteNvidia(4 * kGiB), GraphicsPreset::Ultra);
     TEST_ASSERT(decision.preset == GraphicsPreset::Ultra, "override prevents demotion");
     TEST_ASSERT(decision.lowMemoryGpu, "override keeps memory-based low memory mode");
     TEST_ASSERT(logContains(decision, "keeping the matched graphics preset override"), "override log");
 
     GpuHardwareInfo amd = discreteNvidia(16 * kGiB);
     amd.vendorId = kAmd;
-    decision = selectAutoPreset(amd, std::nullopt, 0);
+    decision = selectAutoPreset(amd, std::nullopt);
     TEST_ASSERT(decision.preset == GraphicsPreset::Low && decision.applyNonNvidiaDefaults, "non-NVIDIA default");
     TEST_ASSERT(logContains(decision, "Non-NVIDIA architecture detected"), "non-NVIDIA log");
-    decision = selectAutoPreset(amd, GraphicsPreset::High, 0);
+    decision = selectAutoPreset(amd, GraphicsPreset::High);
     TEST_ASSERT(decision.preset == GraphicsPreset::High && decision.applyNonNvidiaDefaults, "non-NVIDIA with override keeps side effects");
   }
 
   void test_sparkPresets() {
-    AutoPresetDecision decision = selectAutoPreset(spark(128 * kGiB), std::nullopt, 0);
+    AutoPresetDecision decision = selectAutoPreset(spark(128 * kGiB), std::nullopt);
     TEST_ASSERT(decision.preset == GraphicsPreset::Medium && !decision.lowMemoryGpu, "Spark default");
     TEST_ASSERT(logContains(decision, "RTX Spark detected"), "Spark log");
 
-    decision = selectAutoPreset(spark(128 * kGiB), GraphicsPreset::High, 0);
+    decision = selectAutoPreset(spark(128 * kGiB), GraphicsPreset::High);
     TEST_ASSERT(decision.preset == GraphicsPreset::High, "per-GPU override wins on Spark");
 
-    decision = selectAutoPreset(spark(8 * kGiB), std::nullopt, 0);
+    decision = selectAutoPreset(spark(8 * kGiB), std::nullopt);
     TEST_ASSERT(decision.preset == GraphicsPreset::Medium && decision.lowMemoryGpu, "8 GiB carve-out enables low memory mode");
-    decision = selectAutoPreset(spark(8 * kGiB - 64 * 1024 * 1024), std::nullopt, 0);
+    decision = selectAutoPreset(spark(8 * kGiB - 64 * 1024 * 1024), std::nullopt);
     TEST_ASSERT(decision.lowMemoryGpu, "slightly under 8 GiB");
-    decision = selectAutoPreset(spark(8 * kGiB + 1), std::nullopt, 0);
+    decision = selectAutoPreset(spark(8 * kGiB + 1), std::nullopt);
     TEST_ASSERT(!decision.lowMemoryGpu, "one byte over 8 GiB");
   }
 
@@ -256,7 +257,8 @@ namespace gpu_profile_test {
         TEST_ASSERT(info.vendorId == vendorId && info.isIntegrated, "Vulkan facts collected");
         TEST_ASSERT(info.exactDeviceLocalTypeHeapSize == (hasExactType ? 4 * kGiB : 0), "first exact device-local type or zero");
         TEST_ASSERT(info.deviceLocalHeapTotal == 12 * kGiB, "local heaps counted once, without host heaps or budgets");
-        TEST_ASSERT(!info.nvapiIntegrated && !info.nvapiArchitecture.has_value() && !info.nvapiCoreCount.has_value(), "NVAPI facts remain empty");
+        // The architecture may come from the host's only NVAPI GPU, so only the facts that need a LUID match are checked.
+        TEST_ASSERT(!info.nvapiIntegrated && !info.nvapiCoreCount.has_value(), "NVAPI facts that need a LUID match remain empty");
         TEST_ASSERT(!GpuProfile::isRtxSpark() && !isRtxSpark(info), "unconfirmed hardware is not Spark");
 
         if (vendorId == kNvidia) {
