@@ -1,6 +1,6 @@
 # Mesh Proximity
 
-Measures how far a point is from a mesh's bounding box\. This can be used to determine if the camera is close to a mesh, or inside of a room\.<br/><br/>Calculates the signed distance from a world position to a mesh's bounding box\. Positive values indicate the point is outside the bounding box, negative values indicate it's inside\.<br/><br/>Note that the output is in object space, so if the mesh is scaled, the distance may not correspond to world units\.
+Measures how far a point is from a mesh's bounding box\. This can be used to determine if the camera is close to a mesh, or inside of a room\.<br/><br/>Calculates the signed distance from a world position to a mesh's bounding box\. Positive values indicate the point is outside the bounding box, negative values indicate it's inside\.<br/><br/>Note that the output is in object space, so if the mesh is scaled, the distance may not correspond to world units\.<br/><br/>To use an invisible box as a trigger volume, put the box mesh in the same replacement as the graph and set its \`remix\_category:hidden\` attribute to true\. The mesh will not render, but it can still be selected as the \`Target\`\. A mesh in a different replacement cannot be targeted\.
 
 ## Component Information
 
@@ -21,7 +21,7 @@ Measures how far a point is from a mesh's bounding box\. This can be used to det
 
 ### Target
 
-The mesh prim to get bounding box from\. Must be a UsdGeomMesh prim \(the actual geometry\)\.
+The mesh prim to get bounding box from\. Must be a UsdGeomMesh prim \(the actual geometry\)\. The prim must be part of the same replacement as the graph\. An ignored mesh is not a valid target\. A hidden mesh is not rendered, but it is still a valid target\. Hide a mesh with the \`remix\_category:hidden\` attribute or the \`Hide Texture Instance\` texture category\.
 
 
 ### World Position

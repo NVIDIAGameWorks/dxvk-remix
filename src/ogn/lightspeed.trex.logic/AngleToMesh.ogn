@@ -20,7 +20,7 @@
         "uiName": "Direction"
       },
       "target": {
-        "description": ["The mesh prim to get the centroid from. Must be a mesh prim."],
+        "description": ["The mesh prim to get the centroid from. Must be a mesh prim. The prim must be part of the same replacement as the graph. An ignored mesh is not a valid target. A hidden mesh is not rendered, but it is still a valid target. Hide a mesh with the `remix_category:hidden` attribute or the `Hide Texture Instance` texture category."],
         "type": "target",
         "metadata": {
           "filterPrimTypes": ["UsdGeomMesh"]

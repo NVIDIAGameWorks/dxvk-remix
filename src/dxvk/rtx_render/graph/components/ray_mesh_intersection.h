@@ -44,7 +44,10 @@ inline const auto kIntersectionTypeEnumValues = RtComponentPropertySpec::EnumPro
 #define LIST_INPUTS(X) \
   X(RtComponentPropertyType::Float3, Vector3(0.0f, 0.0f, 0.0f), rayOrigin, "Ray Origin", "The origin point of the ray in world space.") \
   X(RtComponentPropertyType::Float3, Vector3(0.0f, 0.0f, 1.0f), rayDirection, "Ray Direction", "The direction of the ray in world space. Should be normalized.") \
-  X(RtComponentPropertyType::Prim, kInvalidPrimTarget, target, "Target", "The mesh prim to test intersection against. Must be a mesh prim.", \
+  X(RtComponentPropertyType::Prim, kInvalidPrimTarget, target, "Target", "The mesh prim to test intersection against. Must be a mesh prim." \
+    " The prim must be part of the same replacement as the graph." \
+    " An ignored mesh is not a valid target." \
+    " A hidden mesh is not rendered, but it is still a valid target. Hide a mesh with the `remix_category:hidden` attribute or the `Hide Texture Instance` texture category.", \
     property.allowedPrimTypes = {PrimType::UsdGeomMesh}) \
   X(RtComponentPropertyType::Enum, static_cast<uint32_t>(IntersectionType::BoundingBox), intersectionType, "Intersection Type", \
     "The type of intersection test to perform.", \
