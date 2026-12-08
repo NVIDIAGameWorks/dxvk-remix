@@ -253,7 +253,9 @@ public:
   };
 
   virtual ~UsdProcessor() = default;
-  virtual void process(const std::string& stagePath) = 0;
+
+  // Returns false when the conversion fails.
+  virtual bool process(const std::string& stagePath) = 0;
 };
 
 template<bool kConvertingToUsdg>
@@ -263,6 +265,7 @@ class UsdgConverter : public UsdProcessor {
 
   std::shared_ptr<dxvk::AssetPackage> m_package;
 
+  // Existing packages, which are read-only.
   std::list<std::shared_ptr<dxvk::AssetPackage>> m_auxPackages;
   std::shared_ptr<dxvk::AssetPackage> m_imagePackage;
   std::shared_ptr<dxvk::AssetPackage> m_geometryPackage;
@@ -279,6 +282,9 @@ class UsdgConverter : public UsdProcessor {
   std::unordered_set<uint64_t> m_processedPrimSet;
   std::unordered_set<uint64_t> m_processedAssetSet;
   std::list<std::string> m_tmpFilesToRemove;
+
+  // Split packages created by this conversion.
+  std::list<std::shared_ptr<dxvk::AssetPackage>> m_newPackages;
 
   int32_t m_imageCompressionLevel = 8;
   int32_t m_geometryCompressionLevel = 0;
@@ -337,14 +343,16 @@ class UsdgConverter : public UsdProcessor {
     if (m_imagePackage && (m_imageDataSize > m_imagePkgSplit || force)) {
       m_writer->finalizePackage(m_imagePackage);
 
-      m_auxPackages.emplace_back(std::move(m_imagePackage));
+      m_imagePackage.reset();
     }
 
     if (!m_imagePackage) {
       auto packageFilename = getNextPackageName();
       m_imagePackage = m_writer->createPackage(packageFilename);
 
-      if (!m_imagePackage) {
+      if (m_imagePackage) {
+        m_newPackages.push_back(m_imagePackage);
+      } else {
         Logger::err(str::format("Fatal: unable to create image package at ", packageFilename));
       }
 
@@ -369,14 +377,16 @@ class UsdgConverter : public UsdProcessor {
     if (m_geometryPackage && (m_geometryDataSize > m_geometryPkgSplit || force)) {
       m_writer->finalizePackage(m_geometryPackage);
 
-      m_auxPackages.emplace_back(std::move(m_geometryPackage));
+      m_geometryPackage.reset();
     }
 
     if (!m_geometryPackage) {
       auto packageFilename = getNextPackageName();
       m_geometryPackage = m_writer->createPackage(packageFilename);
 
-      if (!m_geometryPackage) {
+      if (m_geometryPackage) {
+        m_newPackages.push_back(m_geometryPackage);
+      } else {
         Logger::err(str::format("Fatal: unable to create geometry package at ", packageFilename));
       }
 
@@ -476,7 +486,8 @@ class UsdgConverter : public UsdProcessor {
       }
     }
 
-    if (m_package) {
+    // A conversion writes m_package, so it is searched only when unpacking.
+    if (!kConvertingToUsdg && m_package) {
       const uint32_t assetIdx = m_package->findAsset(cpath);
       if (assetIdx != dxvk::AssetPackage::kNoAssetIdx) {
         outPackage = m_package;
@@ -551,6 +562,12 @@ class UsdgConverter : public UsdProcessor {
       const std::string& strPath = path.GetResolvedPath();
       if (!strPath.empty()) {
         auto name = Canonize(strPath.substr(m_basePath.length()));
+
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(strPath, ec)) {
+          Logger::warn(str::format("\tSkipping image: ", name, " (", ec ? ec.message() : "not a regular file", ")"));
+          return;
+        }
 
         if (m_update) {
           std::shared_ptr<dxvk::AssetPackage> package;
@@ -1304,14 +1321,39 @@ class UsdgConverter : public UsdProcessor {
     processLayer(rootLayer);
   }
 
+  // Removes the packages written by this conversion and restores the original package of an update.
+  void rollBack() {
+    for (const auto& package : m_newPackages) {
+      m_writer->removePackageFiles(package);
+    }
+
+    m_writer->removePackageFiles(m_package);
+
+    if (m_update) {
+      std::filesystem::rename(m_tmpFilesToRemove.front(), m_package->getBaseFilename());
+      m_tmpFilesToRemove.pop_front();
+      Logger::err("The USDG update failed. The original package is restored.");
+    } else {
+      Logger::err("The USDG conversion failed. No package is written.");
+    }
+  }
+
   // Carries the descriptors of the unchanged assets of the original package into the new one.
-  // The data stays in the original resource volumes. Assets that were re-added are not carried over.
+  // The data stays in the original resource volumes.
+  // Assets that were re-added are not carried over, unless they failed to package.
   void transferBaseAssets() {
     if (!m_update) {
       return;
     }
 
     auto basePackage = m_auxPackages.front();
+
+    // A failed asset is known only after its job has finished.
+    for (const auto& package : m_newPackages) {
+      m_writer->waitPackageJobs(package);
+    }
+
+    m_writer->waitPackageJobs(m_package);
 
     auto isOverridden = [this, basePackage](const std::string& name) {
       for (const auto& package : m_auxPackages) {
@@ -1324,8 +1366,8 @@ class UsdgConverter : public UsdProcessor {
         }
       }
 
-      for (const auto& package : { m_imagePackage, m_geometryPackage }) {
-        if (package && package->findAsset(name) != dxvk::AssetPackage::kNoAssetIdx) {
+      for (const auto& package : m_newPackages) {
+        if (package->findAsset(name) != dxvk::AssetPackage::kNoAssetIdx) {
           return true;
         }
       }
@@ -1409,10 +1451,12 @@ class UsdgConverter : public UsdProcessor {
         m_auxPackages.emplace_back(std::move(package));
       }
 
-      // If updating - find the index of last package
+      // An update continues after the highest index of the existing update packages.
       if (m_update) {
-        if (auto updatePtr = strstr(entryString.c_str(), "update_")) {
-          m_auxPackageIndex = atoi(updatePtr + strlen("update_"));
+        const std::string prefix = m_outputPackagePath.filename().string() + "_";
+        const std::string filename = entry.path().filename().string();
+        if (filename.rfind(prefix, 0) == 0) {
+          m_auxPackageIndex = std::max<int32_t>(m_auxPackageIndex, atoi(filename.c_str() + prefix.length()) + 1);
         }
       }
     }
@@ -1429,8 +1473,9 @@ public:
   UsdgConverter(const std::string& dstUsdgFilename, const Config& config);
   ~UsdgConverter() override = default;
 
-  void process(const std::string& stageFile) override {
+  bool process(const std::string& stageFile) override {
     uint64_t startUs = NowCountUs();
+    bool succeeded = true;
 
     // Load stage
     pxr::ArResolverScopedCache scopedCache;
@@ -1439,7 +1484,7 @@ public:
     if (!stage) {
       Logger::err(str::format("Fatal: unable to open a ", kConvertingToUsdg ? "USD" : "USDG",
                               " stage at ", stageFile));
-      return;
+      return false;
     }
 
     g_stageTimeUs = NowCountUs() - startUs;
@@ -1456,7 +1501,7 @@ public:
 
     // Mount packages
     if (!mountStagePackages(stage, stageFile)) {
-      return;
+      return false;
     }
 
     // Process geometry
@@ -1495,20 +1540,29 @@ public:
       // Finalize image package if any
       if (m_imagePackage) {
         m_writer->finalizePackage(m_imagePackage);
-        m_auxPackages.emplace_back(std::move(m_imagePackage));
+        m_imagePackage.reset();
       }
 
       // Finalize geometry package if any
       if (m_geometryPackage) {
         m_writer->finalizePackage(m_geometryPackage);
-        m_auxPackages.emplace_back(std::move(m_geometryPackage));
+        m_geometryPackage.reset();
       }
 
-      for (auto& package : m_auxPackages) {
-        m_writer->waitPackageCompletion(package);
+      // A discarded split package is fine, but the main package must be written.
+      for (const auto& package : m_newPackages) {
+        if (m_writer->waitPackageCompletion(package) == PackageResult::Failed) {
+          succeeded = false;
+        }
       }
 
-      m_writer->waitPackageCompletion(m_package);
+      if (m_writer->waitPackageCompletion(m_package) != PackageResult::Written) {
+        succeeded = false;
+      }
+
+      if (!succeeded) {
+        rollBack();
+      }
 
       for (auto file : m_tmpFilesToRemove) {
         std::filesystem::remove(file);
@@ -1533,6 +1587,8 @@ public:
       Logger::info(str::format("USD stage parse time: ", g_stageTimeUs, " us"));
       Logger::info(str::format("total time: ", g_totalTimeUs, " us"));
     }
+
+    return succeeded;
   }
 };
 
@@ -1782,7 +1838,9 @@ int main(int argc, char* argv[]) {
       processor = std::make_unique<UsdgConverter<false>>(dstFilename, config);
     }
 
-    processor->process(srcFilename);
+    if (!processor->process(srcFilename)) {
+      return -1;
+    }
   } catch (const dxvk::DxvkError& e) {
     Logger::err(str::format("Fatal exception: ", e.message()));
     return -1;
