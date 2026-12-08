@@ -94,6 +94,8 @@ Use NV-DXVK start/end blocks for changes to upstream-derived DXVK code, based on
 
 Remix-owned files do not use these blocks. Reuse an enclosing block without nesting. Extend an adjacent block for the same divergence. Use a separate block for an unrelated change.
 
+Keep copyright and license notices in upstream-derived and vendored code exactly as written, including any contact details in them.
+
 See [the full rule](documentation/CONTRIBUTING-style-guide.md#changes-to-upstream-derived-dxvk-code) for provenance checks, scoped profiling and application-defaults exceptions, and vendored-library conventions.
 
 ```cpp
@@ -184,6 +186,7 @@ When modifying shared headers, ensure both C++ and Slang code paths remain consi
 - Squash into a single commit before submitting.
 - Limit changes to those required for the PR goal — no drive-by style fixes.
 - Do not add AI-tool attribution to commit messages, MR descriptions or code comments, including `Co-Authored-By` trailers naming AI tools.
+- Do not put email addresses or other personal information, such as names or usernames of non-contributors, local paths containing user names or machine names, in commit messages, MR descriptions, code or comments. This includes `Co-authored-by` trailers. Give only the co-author's name in them.
 - Credit contributors in `src/dxvk/imgui/dxvk_imgui_about.cpp` under the appropriate category (A-Z by last name). NVIDIA employees belong in their respective category, such as "Engineering", "Art", or "Production", not "Github Contributors". Check existing credits before adding a name to avoid duplicates.
 
 
