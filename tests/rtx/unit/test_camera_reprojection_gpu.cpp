@@ -37,11 +37,11 @@
 #include "rtx_render/rtx_context.h"
 #include "rtx_render/rtx_shader_manager.h"
 #include "rtx/concept/camera/camera.h"
-#include "rtx/pass/camera_test/camera_reprojection_test.h"
+#include "camera_reprojection_test.h"
 #include "../../../src/util/log/log.h"
 #include "../../../src/util/util_filesys.h"
 
-#include <rtx_shaders/camera_reprojection_test.h>
+#include "camera_reprojection_test_spv.h"
 
 namespace dxvk {
   namespace {
@@ -55,7 +55,7 @@ namespace dxvk {
     } s_rtxFileSysBootstrap;
 
     class CameraReprojectionTestShader : public ManagedShader {
-      SHADER_SOURCE(CameraReprojectionTestShader, VK_SHADER_STAGE_COMPUTE_BIT, camera_reprojection_test)
+      SHADER_SOURCE(CameraReprojectionTestShader, VK_SHADER_STAGE_COMPUTE_BIT, camera_reprojection_test_spv)
 
       BEGIN_PARAMETER()
         CONSTANT_BUFFER(CAMERA_REPROJECTION_TEST_CAMERA)

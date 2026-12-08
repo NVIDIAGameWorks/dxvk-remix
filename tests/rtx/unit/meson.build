@@ -72,9 +72,8 @@ render_target_motion_integration_cpu = custom_target('render_target_motion_integ
   command : [slang_compiler, '@INPUT@', '-I', shader_directory,
     '-target', 'cpp', '-entry', 'testRenderTargetMotionIntegration', '-Wno-30081', '-o', '@OUTPUT@'])
 # The pinned Slang CPU prelude omits U16_min; unsigned promotion preserves min for 16-bit operands.
-# Slang's C++ target emits the HLSL precise modifier verbatim; C++ without fast-math already keeps the operations as written.
 exe = executable('test_render_target_motion_integration', files('test_render_target_motion_integration.cpp'), render_target_motion_integration_cpu,
-  cpp_args : ['-DU16_min=U32_min', '-Dprecise='],
+  cpp_args : ['-DU16_min=U32_min'],
   win_subsystem : 'console', override_options : ['cpp_std='+dxvk_cpp_std])
 test('test_render_target_motion_integration', exe, env : test_env)
 tests += exe
@@ -231,7 +230,19 @@ exe = executable('test_f16tof32',  files('test_f16tof32.cpp'),  include_director
 test('test_f16tof32', exe, env: test_env)
 tests += exe
 
-exe = executable('test_camera_reprojection_gpu', files('test_camera_reprojection_gpu.cpp'), rtx_shaders,
+# The test shader is compiled here with the RTX shader flags, so it stays out of the shipped shader set.
+camera_reprojection_test_spv = custom_target('camera_reprojection_test_spv',
+  input : 'camera_reprojection_test.comp.slang',
+  output : 'camera_reprojection_test.spv',
+  depfile : 'camera_reprojection_test.d',
+  command : [slang_compiler, '-entry', 'main', '-target', 'spirv', '-zero-initialize',
+    '-emit-spirv-directly', '-D__SLANG__', '-matrix-layout-column-major', '-Wno-30081', '-fvk-use-scalar-layout',
+    '-I', shader_directory, '-depfile', '@DEPFILE@', '@INPUT@', '-o', '@OUTPUT@'])
+camera_reprojection_test_header = custom_target('camera_reprojection_test_header',
+  input : camera_reprojection_test_spv,
+  output : 'camera_reprojection_test_spv.h',
+  command : [python_interpreter, files('../../../scripts-common/shader_xxd.py'), '-i', '@INPUT@', '-o', '@OUTPUT@'])
+exe = executable('test_camera_reprojection_gpu', files('test_camera_reprojection_gpu.cpp'), camera_reprojection_test_header,
   include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_camera_reprojection_gpu', exe, env: test_env, suite: 'gpu', timeout: 60)
 tests += exe

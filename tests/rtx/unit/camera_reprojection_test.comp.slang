@@ -24,7 +24,7 @@
 // The linear view Z and motion follow projectVirtualHit, and the recovered distance follows
 // geometryResolverApplyUnorderedDecalsCompacted.
 
-#include "rtx/pass/camera_test/camera_reprojection_test.h"
+#include "camera_reprojection_test.h"
 #include "rtx/concept/camera/camera.slangh"
 
 [[vk::binding(CAMERA_REPROJECTION_TEST_CAMERA)]]

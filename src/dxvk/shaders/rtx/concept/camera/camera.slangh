@@ -107,22 +107,35 @@ ivec2 cameraNDCToPixelCoordinate(Camera camera, vec2 ndc)
 
 // Addition and subtraction decorated NoContraction, which stops the driver from simplifying them algebraically.
 // Slang's direct SPIR-V output drops the `precise` modifier, so the decoration is emitted here.
+// Other targets, such as the C++ target of the unit tests, evaluate them as written already.
 vec3 cameraPreciseAdd(vec3 a, vec3 b)
 {
-  return spirv_asm {
-    %sum:$$vec3 = OpFAdd $a $b;
-    OpDecorate %sum NoContraction;
-    result:$$vec3 = OpCopyObject %sum
-  };
+  __target_switch
+  {
+  case spirv:
+    return spirv_asm {
+      %sum:$$vec3 = OpFAdd $a $b;
+      OpDecorate %sum NoContraction;
+      result:$$vec3 = OpCopyObject %sum
+    };
+  default:
+    return a + b;
+  }
 }
 
 vec3 cameraPreciseSub(vec3 a, vec3 b)
 {
-  return spirv_asm {
-    %difference:$$vec3 = OpFSub $a $b;
-    OpDecorate %difference NoContraction;
-    result:$$vec3 = OpCopyObject %difference
-  };
+  __target_switch
+  {
+  case spirv:
+    return spirv_asm {
+      %difference:$$vec3 = OpFSub $a $b;
+      OpDecorate %difference NoContraction;
+      result:$$vec3 = OpCopyObject %difference
+    };
+  default:
+    return a - b;
+  }
 }
 
 // Returns the exact rounding error of a + b from their rounded sum (two-sum).
