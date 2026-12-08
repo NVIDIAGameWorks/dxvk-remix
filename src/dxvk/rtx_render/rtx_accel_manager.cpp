@@ -1103,6 +1103,16 @@ namespace dxvk {
         bucketKey.usesUnorderedApproximations = instance->usesUnorderedApproximations();
         bucketKey.isSubsurface = instance->isSubsurface();
 
+        // Geometry that changed recently, or that moves this frame, gets merged BLASes of its own, so that its changes do not rebuild those of static geometry.
+        // Geometry not updated since it was created leaves them sooner, so that the view after a camera cut does not stay in them.
+        const bool neverUpdated = blasEntry->frameLastUpdated == blasEntry->frameCreated;
+        const uint32_t changingFrames = neverUpdated && MergedBlasOptions::newGeometryChangingFrames() > 0
+          ? MergedBlasOptions::newGeometryChangingFrames()
+          : MergedBlasOptions::separateChangingFrames();
+        // rtx.forceMergeAllMeshes asks for as few BLASes as possible, so it does not separate them.
+        bucketKey.isChanging = !RtxOptions::forceMergeAllMeshes() && MergedBlasOptions::separateChangingFrames() > 0 &&
+                               (instance->isBlasDirty() || currentFrame - blasEntry->frameLastUpdated < changingFrames);
+
         bool merged = false;
         auto bucketIt = bucketMap.find(bucketKey);
         if (bucketIt != bucketMap.end()) {
