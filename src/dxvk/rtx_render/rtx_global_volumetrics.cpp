@@ -50,6 +50,8 @@ namespace dxvk {
         COMMON_RAYTRACING_BINDINGS
 
         TEXTURE3D(VOLUME_INTEGRATE_BINDING_PREV_VOLUME_RESERVOIRS_INPUT)
+        SAMPLERCUBE(VOLUME_INTEGRATE_BINDING_SKY_PROBE)
+        SAMPLER(VOLUME_INTEGRATE_BINDING_LINEAR_WRAP_SAMPLER)
 
         RW_TEXTURE3D(VOLUME_INTEGRATE_BINDING_VOLUME_RESERVOIRS_OUTPUT)
       END_PARAMETER()
@@ -64,6 +66,9 @@ namespace dxvk {
 
         BEGIN_PARAMETER()
         COMMON_RAYTRACING_BINDINGS
+
+        SAMPLERCUBE(VOLUME_INTEGRATE_BINDING_SKY_PROBE)
+        SAMPLER(VOLUME_INTEGRATE_BINDING_LINEAR_WRAP_SAMPLER)
 
         RW_TEXTURE3D(VOLUME_INTEGRATE_BINDING_VOLUME_RESERVOIRS_OUTPUT)
         END_PARAMETER()
@@ -80,6 +85,8 @@ namespace dxvk {
         COMMON_RAYTRACING_BINDINGS
 
         TEXTURE3D(VOLUME_INTEGRATE_BINDING_PREV_VOLUME_RESERVOIRS_INPUT)
+        SAMPLERCUBE(VOLUME_INTEGRATE_BINDING_SKY_PROBE)
+        SAMPLER(VOLUME_INTEGRATE_BINDING_LINEAR_WRAP_SAMPLER)
 
         RW_TEXTURE3D(VOLUME_INTEGRATE_BINDING_VOLUME_RESERVOIRS_OUTPUT)
         END_PARAMETER()
@@ -96,6 +103,8 @@ namespace dxvk {
         COMMON_RAYTRACING_BINDINGS
 
         TEXTURE3D(VOLUME_INTEGRATE_BINDING_PREV_VOLUME_RESERVOIRS_INPUT)
+        SAMPLERCUBE(VOLUME_INTEGRATE_BINDING_SKY_PROBE)
+        SAMPLER(VOLUME_INTEGRATE_BINDING_LINEAR_WRAP_SAMPLER)
 
         RW_TEXTURE3D(VOLUME_INTEGRATE_BINDING_VOLUME_RESERVOIRS_OUTPUT)
       END_PARAMETER()
@@ -115,6 +124,8 @@ namespace dxvk {
         SAMPLER3D(VOLUME_INTEGRATE_BINDING_PREV_ACCUMULATED_RADIANCE_INPUT_CO_CG)
         SAMPLER3D(VOLUME_INTEGRATE_BINDING_PREV_ACCUMULATED_RADIANCE_INPUT_AGE)
         TEXTURE3D(VOLUME_INTEGRATE_BINDING_VOLUME_RESERVOIRS_OUTPUT)
+        SAMPLERCUBE(VOLUME_INTEGRATE_BINDING_SKY_PROBE)
+        SAMPLER(VOLUME_INTEGRATE_BINDING_LINEAR_WRAP_SAMPLER)
 
         RW_TEXTURE3D(VOLUME_INTEGRATE_BINDING_ACCUMULATED_RADIANCE_OUTPUT_Y)
         RW_TEXTURE3D(VOLUME_INTEGRATE_BINDING_ACCUMULATED_RADIANCE_OUTPUT_CO_CG)
@@ -123,6 +134,13 @@ namespace dxvk {
     };
 
     PREWARM_SHADER_PIPELINE(VolumeIntegrateShader);
+
+    RemixGui::ComboWithKey<EnvironmentLightSamplingDistribution> environmentLightSamplingDistributionCombo {
+      "Environment Light Sampling Distribution",
+      RemixGui::ComboWithKey<EnvironmentLightSamplingDistribution>::ComboEntries { {
+          {EnvironmentLightSamplingDistribution::UniformUpperHemisphere, "Uniform Upper Hemisphere"},
+          {EnvironmentLightSamplingDistribution::UniformSphere, "Uniform Sphere"},
+      } } };
   }
 
   static const std::array<RtxGlobalVolumetrics::Preset, RtxGlobalVolumetrics::PresetCount> Presets = {
@@ -246,6 +264,10 @@ namespace dxvk {
 
         RemixGui::Separator();
         RemixGui::Checkbox("Enable Reference Mode", &enableReferenceModeObject());
+        RemixGui::Checkbox("Enable Environment Light Sampling", &environmentLightSamplingEnabledObject());
+        ImGui::BeginDisabled(!environmentLightSamplingEnabled());
+        environmentLightSamplingDistributionCombo.getKey(&environmentLightSamplingDistributionObject());
+        ImGui::EndDisabled();
         RemixGui::Separator();
 
         ImGui::BeginDisabled(enableReferenceMode());
@@ -591,6 +613,8 @@ namespace dxvk {
     volumeArgs.maxFilteredRadianceU = 1.f - volumeArgs.minFilteredRadianceU;
     volumeArgs.multiScatteringEstimate = multiScatteringEstimate;
     volumeArgs.enableReferenceMode = enableReferenceMode();
+    volumeArgs.environmentLightSamplingEnabled = environmentLightSamplingEnabled();
+    volumeArgs.environmentLightSamplingDistribution = environmentLightSamplingDistribution();
     volumeArgs.volumetricFogAnisotropy = anisotropy();
 
     volumeArgs.enableNoiseFieldDensity = enableHeterogeneousFog();
@@ -671,6 +695,12 @@ namespace dxvk {
     ctx->bindResourceSampler(VOLUME_INTEGRATE_BINDING_PREV_ACCUMULATED_RADIANCE_INPUT_CO_CG, linearSampler);
     ctx->bindResourceView(VOLUME_INTEGRATE_BINDING_PREV_ACCUMULATED_RADIANCE_INPUT_AGE, getPreviousVolumeAccumulatedRadianceAge().view, nullptr);
     ctx->bindResourceSampler(VOLUME_INTEGRATE_BINDING_PREV_ACCUMULATED_RADIANCE_INPUT_AGE, linearSampler);
+
+    // The environment light reads the sky like a ray miss does, see environment_light.slangh.
+    Rc<DxvkSampler> linearWrapSampler = ctx->getResourceManager().getSampler(VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_NEAREST, VK_SAMPLER_ADDRESS_MODE_REPEAT);
+    ctx->bindResourceView(VOLUME_INTEGRATE_BINDING_SKY_PROBE, ctx->getResourceManager().getSkyProbe(ctx).view, nullptr);
+    ctx->bindResourceSampler(VOLUME_INTEGRATE_BINDING_SKY_PROBE, linearSampler);
+    ctx->bindResourceSampler(VOLUME_INTEGRATE_BINDING_LINEAR_WRAP_SAMPLER, linearWrapSampler);
 
     ctx->bindResourceView(VOLUME_INTEGRATE_BINDING_ACCUMULATED_RADIANCE_OUTPUT_Y, getCurrentVolumeAccumulatedRadianceY().view, nullptr);
     ctx->bindResourceView(VOLUME_INTEGRATE_BINDING_ACCUMULATED_RADIANCE_OUTPUT_CO_CG, getCurrentVolumeAccumulatedRadianceCoCg().view, nullptr);

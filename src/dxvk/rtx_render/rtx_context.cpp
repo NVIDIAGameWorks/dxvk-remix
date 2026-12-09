@@ -1516,6 +1516,11 @@ namespace dxvk {
       RtxGlobalVolumetrics::initialRISSampleCount(),
       RtxOptions::risLightSampleCount());
 
+    // The environment is one more volume RIS candidate, which the library's per-type normalization counts in the total.
+    if (constants.volumeArgs.environmentLightSamplingEnabled) {
+      constants.volumeRISTotalSampleCount += 1;
+    }
+
     constants.resolveTransparencyThreshold = RtxOptions::resolveTransparencyThreshold();
     constants.resolveOpaquenessThreshold = RtxOptions::resolveOpaquenessThreshold();
     constants.resolveStochasticAlphaBlendThreshold = m_common->metaComposite().stochasticAlphaBlendOpacityThreshold();

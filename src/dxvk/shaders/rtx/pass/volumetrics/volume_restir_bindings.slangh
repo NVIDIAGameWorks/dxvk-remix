@@ -28,6 +28,11 @@
 layout(rgba32ui, binding = VOLUME_INTEGRATE_BINDING_PREV_VOLUME_RESERVOIRS_INPUT)
 Texture3D<uint4> PrevVolumeReservoirs;
 
+layout(binding = VOLUME_INTEGRATE_BINDING_SKY_PROBE)
+SamplerCube<float3> SkyProbe;
+layout(binding = VOLUME_INTEGRATE_BINDING_LINEAR_WRAP_SAMPLER)
+SamplerState LinearWrapSampler;
+
 
 // Outputs
 

@@ -38,8 +38,13 @@
 #define VOLUME_INTEGRATE_BINDING_ACCUMULATED_RADIANCE_OUTPUT_AGE      46
 #define VOLUME_INTEGRATE_BINDING_VOLUME_RESERVOIRS_OUTPUT             47
 
+// Environment light inputs, see environment_light.slangh
+
+#define VOLUME_INTEGRATE_BINDING_SKY_PROBE                            48
+#define VOLUME_INTEGRATE_BINDING_LINEAR_WRAP_SAMPLER                  49
+
 #define VOLUME_INTEGRATE_MIN_BINDING                           VOLUME_INTEGRATE_BINDING_PREV_ACCUMULATED_RADIANCE_INPUT_Y
-#define VOLUME_INTEGRATE_MAX_BINDING                           VOLUME_INTEGRATE_BINDING_VOLUME_RESERVOIRS_OUTPUT
+#define VOLUME_INTEGRATE_MAX_BINDING                           VOLUME_INTEGRATE_BINDING_LINEAR_WRAP_SAMPLER
 
 #if VOLUME_INTEGRATE_MIN_BINDING <= COMMON_MAX_BINDING
 #error "Increase the base index of Volume Integrate bindings to avoid overlap with common bindings!"

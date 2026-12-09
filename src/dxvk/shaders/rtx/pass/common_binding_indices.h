@@ -69,9 +69,11 @@
 #define SAMPLER_FEEDBACK_REFERENCE_SIZE_LOG2 15 // levels are relative to a 32768 texture, the largest one streamed
 #define SAMPLER_FEEDBACK_LEVEL_COUNT (SAMPLER_FEEDBACK_REFERENCE_SIZE_LOG2 + 1) // per texture a sample count per level
 
-// Note: Light array may only be up to a size of 2^16-1, allowing the last index to be
+// Note: Light array may only be up to a size of 2^16-2, allowing the last index to be
 // used for an invalid index similar to the max binding index for materials.
 #define LIGHT_INDEX_INVALID (0xFFFF)
+// The index before the invalid index is reserved for the environment light in volumetric ReSTIR reservoirs.
+#define LIGHT_INDEX_ENVIRONMENT (0xFFFE)
 
 #ifdef __cplusplus
 

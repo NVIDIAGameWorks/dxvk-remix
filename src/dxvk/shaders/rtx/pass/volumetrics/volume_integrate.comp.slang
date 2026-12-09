@@ -29,6 +29,8 @@
 // with respect to volumetrics solely (if mixing of volumetric and non-volumetric lighting is
 // done, a new approach will be needed).
 #define ENABLE_VOLUMETRIC_RADIANCE_SCALE 1
+// Exposes the environment light as an extra light type through the RTXDI application bridge, which only volume passes sample.
+#define VOLUME_ENVIRONMENT_LIGHT_SAMPLING 1
 
 #include "rtx/pass/common_bindings.slangh"
 #include "rtx/pass/volumetrics/volume_integrate_bindings.slangh"
