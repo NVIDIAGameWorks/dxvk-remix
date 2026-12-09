@@ -172,8 +172,8 @@ struct ReplacementInstance {
 
   // Per-submission update routing. Lookup-drift bits (Transform, VertexPosHash,
   // MaterialHash, Other) reflect LookupKey changes; cleared on the first exact-match
-  // lookup each frame. Dynamic-feature bits (ParticleSystem, EffectLight) are set
-  // during processDrawCallState and cleared only when entering the dynamic path.
+  // lookup each frame. Dynamic-feature bits are set while processing a draw and
+  // cleared on entry to the dynamic path.
   //
   // Note: distinct from boundingBoxDirty. That flag is a "pending work" signal
   // set externally and cleared by the consumer (recalculateBoundingBox).
@@ -186,6 +186,7 @@ struct ReplacementInstance {
     
     // These bits indicate that something in the previous frame's update required the next frame to be dynamic.
     ParticleSystem,
+    NewMeshRoot,
   };
   using DirtyFlags = Flags<DirtyFlag>;
   inline static const DirtyFlags kLookupDriftMask{
@@ -196,6 +197,7 @@ struct ReplacementInstance {
   };
   inline static const DirtyFlags kDynamicFeatureMask{
     DirtyFlag::ParticleSystem,
+    DirtyFlag::NewMeshRoot,
   };
   inline static const DirtyFlags kAllDirtyFlags = kLookupDriftMask | kDynamicFeatureMask;
 
@@ -216,6 +218,16 @@ struct ReplacementInstance {
   // the underlying replacement data has changed across frames.
   void setup(PrimInstance newRoot, size_t numPrims,
              std::shared_ptr<const ReplacementBucket> replacements);
+
+  void promoteMeshRoot(size_t index) {
+    if (root.getUntyped() == nullptr) {
+      assert(prims[index].getInstance() != nullptr);
+      root = prims[index];
+
+      // Give a graph reset after root creation one dynamic submission before preserving.
+      dirtyFlags.set(DirtyFlag::NewMeshRoot);
+    }
+  }
 
   // Frame-to-frame tracking fields (used by SceneManager two-level lookup)
   uint32_t id = 0;
