@@ -149,6 +149,10 @@
 #define GBUFFER_BINDING_PRIMARY_SKY_ATTENUATION_OUTPUT                          158
 #define GBUFFER_BINDING_VIEW_DISTANCE_FOREGROUND_OUTPUT                         159
 
+// These hold the motion vector and depth that frame generation reads. They only exist while frame generation is on.
+#define GBUFFER_BINDING_DLFG_SCREEN_SPACE_MOTION_OUTPUT                         160
+#define GBUFFER_BINDING_DLFG_DEPTH_OUTPUT                                       161
+
 #define GBUFFER_MIN_BINDING                         GBUFFER_BINDING_LINEAR_WRAP_SAMPLER
 
 #if GBUFFER_MIN_BINDING <= COMMON_MAX_BINDING

@@ -99,6 +99,7 @@ void outputRenderTargetMotion(GeometryPSRResolverState state, float3 objectMotio
   {
     PrimaryScreenSpaceMotionVector[state.pixelCoordinate] = projection.screenSpaceMotion;
     PrimaryDepth[state.pixelCoordinate] = projection.depth;
+    geometryResolverOutputDlfgMotion(state.pixelCoordinate, projection.screenSpaceMotion, projection.depth);
     PrimaryLinearViewZ[state.pixelCoordinate] = projection.linearViewZ;
     if (state.compactedCoordinate.x != uint16_t(0xFFFF))
     {

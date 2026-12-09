@@ -800,7 +800,8 @@ namespace dxvk {
           if (!swapchainAcquire(swapchainImage)) {
             // got an error, bail until it's handled
             commandList->reset();
-            continue;
+            // A later successful acquire would reset m_lastPresentStatus and record into the reset command list.
+            break;
           }
 
           interpolateFrame(commandList, swapchainImage, present, fgInterpolateIndex);
