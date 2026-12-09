@@ -186,6 +186,12 @@ exe = executable('test_graph_usd_parser',  files('graph/test_component.h', 'grap
 test('test_graph_usd_parser', exe, env: test_env)
 tests += exe
 
+exe = executable('test_replacement_graph_lifetime', files('test_replacement_graph_lifetime.cpp'),
+  include_directories : test_include_path, dependencies : [ test_unit_deps, d3d9_dep ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options : ['cpp_std='+dxvk_cpp_std])
+test('test_replacement_graph_lifetime', exe, env: test_env)
+test('test_replacement_graph_submission', exe, args : ['--submit'], env : test_env, suite : 'gpu')
+tests += exe
+
 exe = executable('test_hot_reload', files('test_hot_reload.cpp'),
   include_directories : test_include_path, dependencies : [ test_unit_deps, d3d9_dep ], link_with: [ dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_hot_reload', exe, env: test_env)
