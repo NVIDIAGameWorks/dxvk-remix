@@ -159,7 +159,9 @@ namespace {
   // Delete pending crash data so a declined crash is not uploaded later (e.g. if the user grants
   // permission after clicking No here). Removes the crashpad reports/attachments, the offline
   // envelope cache, and per-run session dirs; preserves identity/consent files (settings.dat,
-  // user-consent, installation_id). Mirrors sentry::clearPendingCrashReports() in the runtime.
+  // user-consent, installation_id). sentry::clearPendingCrashReports() in the runtime deletes the
+  // same data, but keeps the reports and attachments folders themselves and every run that is in
+  // use. This copy removes those as well.
   void clearPendingCrashData(const std::filesystem::path& sentryDbDir) {
     namespace fs = std::filesystem;
     if (!fs::exists(sentryDbDir)) {

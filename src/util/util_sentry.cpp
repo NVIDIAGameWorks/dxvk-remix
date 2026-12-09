@@ -46,6 +46,7 @@
 #include "util_string.h"
 #include "util_local_data.h"
 #include "util_crash_report.h"
+#include "util_sentry_database.h"
 
 #ifndef REMIX_SENTRY_ENABLED
 #define REMIX_SENTRY_ENABLED 1
@@ -200,42 +201,11 @@ namespace sentry {
     // Sentry has no public API to delete pending crash reports when the user declines/revokes
     // consent. sentry_user_consent_revoke() only disables uploads, and with offline caching enabled
     // a declined crash would otherwise sit on disk and get uploaded if consent is granted later. So
-    // when the user clicks "No" we delete the crash data ourselves: the crashpad reports and
-    // attachments, the offline envelope cache, and the per-run session dirs. We preserve the
-    // database identity and consent files (settings.dat, user-consent, installation_id).
+    // when the user clicks "No" we delete the crash data ourselves. removeCrashDataFromDatabase()
+    // says what goes and what a running session keeps.
     void clearPendingCrashReports() {
       const auto sentryDbDir = util::RtxFileSys::path(util::RtxFileSys::Logs) / ".sentry-native";
-      if (!std::filesystem::exists(sentryDbDir)) {
-        return;
-      }
-      std::error_code ec;
-      bool anyFailed = false;
-
-      for (const char* subDir : { "reports", "attachments", "cache" }) {
-        std::filesystem::remove_all(sentryDbDir / subDir, ec);
-        if (ec) {
-          anyFailed = true;
-          ec.clear();
-        }
-      }
-
-      std::vector<std::filesystem::path> runPaths;
-      for (auto it = std::filesystem::directory_iterator(sentryDbDir, ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
-        const auto name = it->path().filename().string();
-        if ((name.size() >= 4 && name.compare(name.size() - 4, 4, ".run") == 0)
-            || (name.size() >= 9 && name.compare(name.size() - 9, 9, ".run.lock") == 0)) {
-          runPaths.push_back(it->path());
-        }
-      }
-      for (const auto& runPath : runPaths) {
-        std::filesystem::remove_all(runPath, ec);
-        if (ec) {
-          anyFailed = true;
-          ec.clear();
-        }
-      }
-
-      if (anyFailed) {
+      if (!removeCrashDataFromDatabase(sentryDbDir)) {
         const std::string msg = "Failed to remove some pending crash reports. You can manually delete the folder:\n\n" + sentryDbDir.string();
         MessageBoxW(nullptr, str::tows(msg.c_str()).c_str(), L"RTX Remix Crash Report", MB_OK | MB_ICONWARNING);
       }
