@@ -83,6 +83,7 @@ using MeshHandle = Handle<remixapi_MeshHandle>;
 using LightHandle = Handle<remixapi_LightHandle>;
 using SceneInstanceHandle = Handle<remixapi_SceneInstanceHandle>;
 using SceneLightHandle = Handle<remixapi_SceneLightHandle>;
+using TextureHandle = Handle<remixapi_TextureHandle>;
 
 struct AnyInfoPrototype {
   remixapi_StructType sType;
@@ -173,6 +174,10 @@ using LightInfoDome = bridge_util::Serializable<remixapi_LightInfoDomeEXT,false>
 using LightInfoUSD = bridge_util::Serializable<remixapi_LightInfoUSDEXT,false>;
 
 }
+
+// Returns the serialized size of the mesh info without its size prefix.
+// Surfaces can share vertex arrays, so the size can exceed the address space of a 32-bit client.
+uint64_t calcMeshInfoSize(const remixapi_MeshInfo& info);
 
 }
 

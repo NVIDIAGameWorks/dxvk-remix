@@ -500,12 +500,17 @@ namespace {
       return { ((px + py) * 0.5f + 0.5f) * 255.0f, ((px - py) * 0.5f + 0.5f) * 255.0f, 0.0f, 0.0f };
     }
 
+    // The textures stay loaded until the runtime shuts down.
+    remixapi_TextureHandle loadTexture(const std::filesystem::path& path) {
+      return check(g_remix->CreateTextureFromFile(path.c_str()), "CreateTextureFromFile");
+    }
+
     remixapi_MaterialHandle createTexturedMaterial(const std::filesystem::path& albedo, float roughness) {
       remix::MaterialInfoOpaqueEXT opaque;
       opaque.roughnessConstant = roughness;
       remix::MaterialInfo info;
       info.pNext = &opaque;
-      info.set_albedoTexture(albedo);
+      info.set_albedoTexture(loadTexture(albedo));
       return createMaterial(info, "CreateMaterial(albedo texture)");
     }
 
@@ -582,14 +587,14 @@ namespace {
         opaque.roughnessConstant = 0.35f;
         remix::MaterialInfo info;
         info.pNext = &opaque;
-        info.set_normalTexture(normalPath);
+        info.set_normalTexture(loadTexture(normalPath));
         addPanel(createMesh({ panel }, { createMaterial(info, "CreateMaterial(normal texture)") }), 1);
       }
       {
         remix::MaterialInfoOpaqueEXT opaque;
         opaque.albedoConstant = { 0.95f, 0.75f, 0.3f };
-        opaque.set_roughnessTexture(roughnessPath);
-        opaque.set_metallicTexture(metallicPath);
+        opaque.set_roughnessTexture(loadTexture(roughnessPath));
+        opaque.set_metallicTexture(loadTexture(metallicPath));
         remix::MaterialInfo info;
         info.pNext = &opaque;
         addPanel(createMesh({ panel }, { createMaterial(info, "CreateMaterial(roughness and metallic textures)") }), 2);
@@ -599,7 +604,7 @@ namespace {
         opaque.albedoConstant = { 0.1f, 0.1f, 0.1f };
         remix::MaterialInfo info;
         info.pNext = &opaque;
-        info.set_emissiveTexture(emissivePath);
+        info.set_emissiveTexture(loadTexture(emissivePath));
         info.emissiveColorConstant = { 1.0f, 1.0f, 1.0f };
         info.emissiveIntensity = 4.0f;
         addPanel(createMesh({ panel }, { createMaterial(info, "CreateMaterial(emissive texture)") }), 3);
@@ -626,7 +631,7 @@ namespace {
         translucent.transmittanceColor = { 1.0f, 1.0f, 1.0f };
         translucent.transmittanceMeasurementDistance = 0.5f;
         translucent.set_thinWallThickness(0.02f);
-        translucent.set_transmittanceTexture(transmittancePath);
+        translucent.set_transmittanceTexture(loadTexture(transmittancePath));
         remix::MaterialInfo info;
         info.pNext = &translucent;
         addPanel(createMesh({ panel }, { createMaterial(info, "CreateMaterial(transmittance texture)") }), 6);

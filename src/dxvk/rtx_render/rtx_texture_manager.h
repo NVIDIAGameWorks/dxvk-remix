@@ -90,6 +90,9 @@ namespace dxvk {
     */
     Rc<ManagedTexture> preloadTextureAsset(const Rc<AssetData>& assetData, ColorSpace colorSpace, bool forceLoad);
 
+    // Returns true when the adapter can upload and sample a texture asset of the format.
+    static bool isFormatSupported(const DxvkAdapter& adapter, VkFormat format);
+
     /**
       * \brief Adds a texture to the resource manager.
       * \param [in] inputTexture The texture to be added.

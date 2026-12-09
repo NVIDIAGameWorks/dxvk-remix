@@ -20,7 +20,8 @@ Set `rtx.gpuResidentScene = True`, for example in `rtx.conf`.
 |---|---|---|
 | `UpdateMaterial`, `SceneInstanceAdd`, `SceneInstanceUpdate`, `SceneInstanceRemove` | Return `REMIXAPI_ERROR_CODE_GENERAL_FAILURE` and log a warning once. | Supported. |
 | `SetWaterSim`, `AddWaterDisturbance` | Supported. | Have no effect, and log a warning once. |
-| `CreateMaterial`, `CreateMesh` | Use `hash` as the handle. | Ignore `hash` and return a handle that Remix generates. See [Handles](#handles). |
+| `CreateMaterial` | Uses `hash` as the handle. | Ignores `hash` and returns a handle that Remix generates. See [Handles](#handles). |
+| `CreateMesh` | Ignores `hash` and returns a handle that Remix generates. | Ignores `hash` and returns a handle that Remix generates. See [Handles](#handles). |
 | D3D9 draw calls | Ray traced. | Not ray traced, and log a warning once. |
 
 All other functions work in both modes. Content that the GPU-resident scene does not render yet is listed in [Known gaps](#known-gaps).
@@ -91,7 +92,6 @@ Unsupported content logs one warning and renders as follows:
 - Particle systems render as their base triangles.
 - Portal materials render as default opaque materials.
 - Texture transforms of materials (scale, offset, rotation and scrolling) are ignored.
-- Sky-category instances are not rendered.
 - The water simulation does not run, so `SetWaterSim` and `AddWaterDisturbance` have no effect.
 
 These are not implemented yet either, but Remix does not log a warning for them:

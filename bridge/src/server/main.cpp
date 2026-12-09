@@ -189,6 +189,22 @@ static void deserializeFromQueue(SerializableT& serializableT) {
   serializableT = std::move(dslz);
 }
 
+// Replaces a bridge texture handle with the Remix one.
+// A null handle stays null.
+// A handle without a Remix texture, such as one from a failed create, becomes null.
+void mapTextureHandle(remixapi_TextureHandle& handle, const char* pCommand) {
+  if (handle == nullptr) {
+    return;
+  }
+  const auto it = TextureHandle::s_handleMap.find(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(handle)));
+  if (it == TextureHandle::s_handleMap.end()) {
+    Logger::err(format_string("[%s] Invalid texture handle!", pCommand));
+    handle = nullptr;
+    return;
+  }
+  handle = it->second;
+}
+
 // Holds the deserialized extensions of a material info, so they need no heap allocations.
 struct MaterialExtensions {
   serialize::MaterialInfoOpaque opaque;
@@ -197,7 +213,8 @@ struct MaterialExtensions {
   serialize::MaterialInfoPortal portal;
 };
 
-// Reads a material info and its extensions from the queue, and chains the extensions to the info.
+// Reads a material info and its extensions from the queue, chains the extensions to the info,
+// and replaces the bridge texture handles with the Remix ones.
 void pullMaterialInfo(serialize::MaterialInfo& matInfo, MaterialExtensions& exts, const char* pCommand) {
   memset(&exts, 0, sizeof(MaterialExtensions));
 
@@ -250,6 +267,17 @@ void pullMaterialInfo(serialize::MaterialInfo& matInfo, MaterialExtensions& exts
       }
     }
     bMatExtExists = remixapi::pullBool();
+  }
+
+  for (remixapi_TextureHandle* pTexture : { &matInfo.albedoTexture, &matInfo.normalTexture, &matInfo.tangentTexture,
+                                            &matInfo.emissiveTexture, &exts.opaque.roughnessTexture,
+                                            &exts.opaque.metallicTexture, &exts.opaque.heightTexture,
+                                            &exts.opaqueSubsurface.subsurfaceTransmittanceTexture,
+                                            &exts.opaqueSubsurface.subsurfaceThicknessTexture,
+                                            &exts.opaqueSubsurface.subsurfaceSingleScatteringAlbedoTexture,
+                                            &exts.opaqueSubsurface.subsurfaceRadiusTexture,
+                                            &exts.translucent.transmittanceTexture }) {
+    mapTextureHandle(*pTexture, pCommand);
   }
 }
 
@@ -373,7 +401,8 @@ struct LightExtensions {
   serialize::LightInfoUSD usd;
 };
 
-// Reads a light info and its extensions from the queue, and chains the extensions to the info.
+// Reads a light info and its extensions from the queue, chains the extensions to the info,
+// and replaces the bridge texture handle of a dome light with the Remix one.
 void pullLightInfo(serialize::LightInfo& lightInfo, LightExtensions& exts, const char* pCommand) {
   memset(&exts, 0, sizeof(LightExtensions));
 
@@ -451,6 +480,8 @@ void pullLightInfo(serialize::LightInfo& lightInfo, LightExtensions& exts, const
     }
     bLightExtExists = remixapi::pullBool();
   }
+
+  mapTextureHandle(exts.dome.colorTexture, pCommand);
 }
 }
 
@@ -3574,6 +3605,39 @@ void ProcessDeviceCommandQueue() {
           }
           handle.invalidate();
         }
+        break;
+      }
+
+      case RemixApi_CreateTextureFromFile:
+      {
+        void* pPath = nullptr;
+        const uint32_t pathSize = DeviceBridge::getReaderChannel().data->pull(&pPath);
+        const std::wstring path(static_cast<const wchar_t*>(pPath), pathSize / sizeof(wchar_t));
+
+        auto bridgeHandle = DeviceBridge::get_data();
+        remixapi_TextureHandle remixApiHandle = nullptr;
+        if (remixapi::g_remix.CreateTextureFromFile &&
+            remixapi::g_remix.CreateTextureFromFile(path.c_str(), &remixApiHandle) == REMIXAPI_ERROR_CODE_SUCCESS) {
+          TextureHandle(bridgeHandle, remixApiHandle);
+        } else {
+          Logger::err("[RemixApi_CreateTextureFromFile] Remix API call failed!");
+        }
+        break;
+      }
+
+      case RemixApi_DestroyTexture:
+      {
+        // A failed create leaves its ID unmapped, and the handle constructor asserts on an unmapped ID.
+        const uint32_t uid = DeviceBridge::get_data();
+        if (TextureHandle::s_handleMap.find(uid) == TextureHandle::s_handleMap.cend()) {
+          Logger::err("[RemixApi_DestroyTexture] Invalid texture handle!");
+          break;
+        }
+        TextureHandle handle(uid);
+        if (remixapi::g_remix.DestroyTexture) {
+          remixapi::g_remix.DestroyTexture(handle);
+        }
+        handle.invalidate();
         break;
       }
 

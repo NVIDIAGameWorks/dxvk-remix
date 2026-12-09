@@ -86,7 +86,6 @@ public:
   const Rc<DxvkBuffer> getLightIdentityBuffer() const { return m_lightIdentityBuffer; }
   bool isLightIdentityTableBuilt() const { return !m_lightIdentityData.empty(); }
   const uint32_t getActiveCount() const { return m_currentActiveLightCount; }
-  const DomeLightArgs& getDomeLightArgs();
 
   void clear();
   void clearFromUIThread();
@@ -110,6 +109,7 @@ public:
   void addExternalDomeLight(remixapi_LightHandle handle, const DomeLight& domeLight);
   void removeExternalLight(remixapi_LightHandle handle);
   void addExternalLightInstance(remixapi_LightHandle enabledLight);
+  const DomeLight* getExternalDomeLight(remixapi_LightHandle handle) const;
 
   void setRaytraceArgs(RaytraceArgs& raytraceArgs, uint32_t rtxdiInitialLightSamples, uint32_t volumeRISInitialLightSamples, uint32_t risLightSamples) const;
   
@@ -133,8 +133,6 @@ private:
   std::unordered_map<remixapi_LightHandle, RtLight> m_externalLights;
   std::unordered_map<remixapi_LightHandle, DomeLight> m_externalDomeLights;
   std::unordered_set<remixapi_LightHandle> m_externalActiveLightList;
-  remixapi_LightHandle m_externalActiveDomeLight = nullptr;
-  DomeLightArgs m_gpuDomeLightArgs;
 
   Rc<DxvkBuffer> m_lightBuffer;
   Rc<DxvkBuffer> m_previousLightBuffer;
@@ -155,8 +153,6 @@ private:
   // Mutex to prevent the debugging UI from accessing the light data after it's been deleted.
   mutable std::mutex m_lightUIMutex;
   std::unique_lock<std::mutex> m_lightDebugUILock = std::unique_lock<std::mutex>(m_lightUIMutex, std::defer_lock);
-
-  bool getActiveDomeLight(DomeLight& lightOut);
 
   void garbageCollectionInternal();
 

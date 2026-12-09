@@ -61,6 +61,8 @@ namespace Commands {
     RemixApi_SceneLightAdd,
     RemixApi_SceneLightUpdate,
     RemixApi_SceneLightRemove,
+    RemixApi_CreateTextureFromFile,
+    RemixApi_DestroyTexture,
 
     Bridge_SharedHeap_AddSeg,
     Bridge_SharedHeap_Alloc,
@@ -510,6 +512,8 @@ namespace Commands {
     case RemixApi_SceneLightAdd: return "RemixApi_SceneLightAdd";
     case RemixApi_SceneLightUpdate: return "RemixApi_SceneLightUpdate";
     case RemixApi_SceneLightRemove: return "RemixApi_SceneLightRemove";
+    case RemixApi_CreateTextureFromFile: return "RemixApi_CreateTextureFromFile";
+    case RemixApi_DestroyTexture: return "RemixApi_DestroyTexture";
 
     case Bridge_SharedHeap_AddSeg: return "SharedHeap_AddSeg";
     case Bridge_SharedHeap_Alloc: return "SharedHeap_Alloc";

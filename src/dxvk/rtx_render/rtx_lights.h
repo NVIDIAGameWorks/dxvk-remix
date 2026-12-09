@@ -464,6 +464,8 @@ struct DomeLight {
   Vector3 radiance;
   TextureRef texture;
   Matrix4 worldToLight;
+  float opacity = 1.f;
+  BlendType blendType = BlendType::kAlpha;
 };
 
 struct RtLight {

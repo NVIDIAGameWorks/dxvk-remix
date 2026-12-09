@@ -84,6 +84,7 @@ namespace {
   IDirect3D9Ex* s_dxvkD3D9 { nullptr };
   dxvk::D3D9DeviceEx* s_dxvkDevice { nullptr };
   dxvk::mutex s_mutex {};
+  std::atomic<uint64_t> s_nextMeshId { 1 };
 
   // Retained lights (SceneLightAdd) are LightManager's externally tracked lights, which are lit until they are removed.
   // The API thread checks the handed out ids under s_mutex, and only the command stream thread touches the lights.
@@ -212,86 +213,65 @@ namespace {
     // --
 
     struct PreloadSource {
-      std::filesystem::path albedoTexture;
-      std::filesystem::path normalTexture;
-      std::filesystem::path tangentTexture;
-      std::filesystem::path emissiveTexture;
-      std::filesystem::path transmittanceTexture;
-      std::filesystem::path roughnessTexture;
-      std::filesystem::path metallicTexture;
-      std::filesystem::path heightTexture;
-      std::filesystem::path subsurfaceTransmittanceTexture;
-      std::filesystem::path subsurfaceThicknessTexture;
-      std::filesystem::path subsurfaceSingleScatteringAlbedoTexture;
-      std::filesystem::path subsurfaceRadiusTexture;
+      remixapi_TextureHandle albedoTexture;
+      remixapi_TextureHandle normalTexture;
+      remixapi_TextureHandle tangentTexture;
+      remixapi_TextureHandle emissiveTexture;
+      remixapi_TextureHandle transmittanceTexture;
+      remixapi_TextureHandle roughnessTexture;
+      remixapi_TextureHandle metallicTexture;
+      remixapi_TextureHandle heightTexture;
+      remixapi_TextureHandle subsurfaceTransmittanceTexture;
+      remixapi_TextureHandle subsurfaceThicknessTexture;
+      remixapi_TextureHandle subsurfaceSingleScatteringAlbedoTexture;
+      remixapi_TextureHandle subsurfaceRadiusTexture;
     };
 
     PreloadSource makePreloadSource(const remixapi_MaterialInfo& info) {
-      // TODO: C++20 designated initializers
       if (auto extOpaque = pnext::find<remixapi_MaterialInfoOpaqueEXT>(&info)) {
         auto extSubsurface = pnext::find<remixapi_MaterialInfoOpaqueSubsurfaceEXT>(&info);
         return PreloadSource {
-          topath(info.albedoTexture),   // albedoTexture;
-          topath(info.normalTexture),   // normalTexture;
-          topath(info.tangentTexture),  // tangentTexture;
-          topath(info.emissiveTexture), // emissiveTexture;
-          {},                           // transmittanceTexture;
-          topath(extOpaque->roughnessTexture),  // roughnessTexture;
-          topath(extOpaque->metallicTexture),   // metallicTexture;
-          topath(extOpaque->heightTexture),     // heightTexture;
-          topath(extSubsurface ? extSubsurface->subsurfaceTransmittanceTexture          : nullptr), // subsurfaceTransmittanceTexture;
-          topath(extSubsurface ? extSubsurface->subsurfaceThicknessTexture              : nullptr), // subsurfaceThicknessTexture;
-          topath(extSubsurface ? extSubsurface->subsurfaceSingleScatteringAlbedoTexture : nullptr), // subsurfaceSingleScatteringAlbedoTexture;
-          topath(s_apiVersion >= REMIXAPI_VERSION_MAKE(0, 5, 1) && extSubsurface ? extSubsurface->subsurfaceRadiusTexture : nullptr), // subsurfaceRadiusTexture;
+          info.albedoTexture,
+          info.normalTexture,
+          info.tangentTexture,
+          info.emissiveTexture,
+          nullptr,
+          extOpaque->roughnessTexture,
+          extOpaque->metallicTexture,
+          extOpaque->heightTexture,
+          extSubsurface ? extSubsurface->subsurfaceTransmittanceTexture : nullptr,
+          extSubsurface ? extSubsurface->subsurfaceThicknessTexture : nullptr,
+          extSubsurface ? extSubsurface->subsurfaceSingleScatteringAlbedoTexture : nullptr,
+          (s_apiVersion >= REMIXAPI_VERSION_MAKE(0, 5, 1) && extSubsurface) ? extSubsurface->subsurfaceRadiusTexture : nullptr,
         };
       }
       if (auto extTranslucent = pnext::find<remixapi_MaterialInfoTranslucentEXT>(&info)) {
         return PreloadSource {
-          topath(info.albedoTexture),   // albedoTexture;
-          topath(info.normalTexture),   // normalTexture;
-          topath(info.tangentTexture),  // tangentTexture;
-          topath(info.emissiveTexture), // emissiveTexture;
-          topath(extTranslucent->transmittanceTexture), // transmittanceTexture;
-          {}, // roughnessTexture;
-          {}, // metallicTexture;
-          {}, // heightTexture;
-          {}, // subsurfaceTransmittanceTexture;
-          {}, // subsurfaceThicknessTexture;
-          {}, // subsurfaceSingleScatteringAlbedoTexture;
-          {}, // subsurfaceRadiusTexture;
+          info.albedoTexture,
+          info.normalTexture,
+          info.tangentTexture,
+          info.emissiveTexture,
+          extTranslucent->transmittanceTexture,
+          nullptr, nullptr, nullptr,
+          nullptr, nullptr, nullptr, nullptr,
         };
       }
       if (auto extPortal = pnext::find<remixapi_MaterialInfoPortalEXT>(&info)) {
         return PreloadSource {
-          topath(info.albedoTexture),   // albedoTexture;
-          topath(info.normalTexture),   // normalTexture;
-          topath(info.tangentTexture),  // tangentTexture;
-          topath(info.emissiveTexture), // emissiveTexture;
-          {}, // transmittanceTexture;
-          {}, // roughnessTexture;
-          {}, // metallicTexture;
-          {}, // heightTexture;
-          {}, // subsurfaceTransmittanceTexture;
-          {}, // subsurfaceThicknessTexture;
-          {}, // subsurfaceSingleScatteringAlbedoTexture;
-          {}, // subsurfaceRadiusTexture;
+          info.albedoTexture,
+          info.normalTexture,
+          info.tangentTexture,
+          info.emissiveTexture,
+          nullptr, nullptr, nullptr, nullptr,
+          nullptr, nullptr, nullptr, nullptr,
         };
       }
       return {};
     }
 
     MaterialData toRtMaterialFinalized(dxvk::DxvkContext& ctx, const MaterialData& materialWithoutPreload, const PreloadSource& preload) {
-      auto preloadTexture = [&ctx](const std::filesystem::path& path)->TextureRef {
-        if (path.empty()) {
-          return {};
-        }
-        auto assetData = AssetDataManager::get().findAsset(path.string());
-        if (assetData == nullptr) {
-          return {};
-        }
-        auto uploadedTexture = ctx.getCommonObjects()->getTextureManager()
-          .preloadTextureAsset(assetData, dxvk::ColorSpace::AUTO, false);
-        return TextureRef { uploadedTexture };
+      auto preloadTexture = [&ctx](remixapi_TextureHandle handle) {
+        return ctx.getCommonObjects()->getSceneManager().getAssetReplacer()->accessExternalTexture(handle);
       };
 
       // The GPU-resident scene creates surface materials without a draw call to take a sampler from,
@@ -426,10 +406,8 @@ namespace {
     }
 
     MaterialData toRtMaterialWithoutTexturePreload(const remixapi_MaterialInfo& info) {
-      const bool hasTextureTransform = s_apiVersion >= REMIXAPI_VERSION_MAKE(0, 6, 6);
       if (auto extOpaque = pnext::find<remixapi_MaterialInfoOpaqueEXT>(&info)) {
         auto extSubsurface = pnext::find<remixapi_MaterialInfoOpaqueSubsurfaceEXT>(&info);
-        const bool hasDlssControlMask = s_apiVersion >= REMIXAPI_VERSION_MAKE(0, 6, 5);
         return MaterialData { OpaqueMaterialData {
           {},
           {},
@@ -476,15 +454,15 @@ namespace {
           info.filterMode,
           info.wrapModeU,
           info.wrapModeV,
-          hasDlssControlMask ? tobool(extOpaque->enableDlssControlMask) : true,
-          hasDlssControlMask ? extOpaque->dlssControlMaskIntensity : 1.f,
-          hasDlssControlMask ? extOpaque->dlssControlMaskToneStrength : 1.f,
-          hasDlssControlMask ? extOpaque->dlssControlMaskStructuralStrength : 1.f,
-          hasTextureTransform ? extOpaque->textureScrollRate : 0.f,
-          hasTextureTransform ? extOpaque->textureScrollAngle : 0.f,
-          hasTextureTransform && extOpaque->textureScale_hasvalue ? tovec2(extOpaque->textureScale_value) : Vector2(1.f),
-          hasTextureTransform ? tovec2(extOpaque->textureOffset) : Vector2(0.f),
-          hasTextureTransform ? extOpaque->textureRotation : 0.f,
+          tobool(extOpaque->enableDlssControlMask),
+          extOpaque->dlssControlMaskIntensity,
+          extOpaque->dlssControlMaskToneStrength,
+          extOpaque->dlssControlMaskStructuralStrength,
+          extOpaque->textureScrollRate,
+          extOpaque->textureScrollAngle,
+          extOpaque->textureScale_hasvalue ? tovec2(extOpaque->textureScale_value) : Vector2(1.f),
+          tovec2(extOpaque->textureOffset),
+          extOpaque->textureRotation,
         } };
       }
       if (auto extTranslucent = pnext::find<remixapi_MaterialInfoTranslucentEXT>(&info)) {
@@ -507,11 +485,11 @@ namespace {
           info.filterMode,
           info.wrapModeU,
           info.wrapModeV,
-          hasTextureTransform ? extTranslucent->textureScrollRate : 0.f,
-          hasTextureTransform ? extTranslucent->textureScrollAngle : 0.f,
-          hasTextureTransform && extTranslucent->textureScale_hasvalue ? tovec2(extTranslucent->textureScale_value) : Vector2(1.f),
-          hasTextureTransform ? tovec2(extTranslucent->textureOffset) : Vector2(0.f),
-          hasTextureTransform ? extTranslucent->textureRotation : 0.f,
+          extTranslucent->textureScrollRate,
+          extTranslucent->textureScrollAngle,
+          extTranslucent->textureScale_hasvalue ? tovec2(extTranslucent->textureScale_value) : Vector2(1.f),
+          tovec2(extTranslucent->textureOffset),
+          extTranslucent->textureRotation,
         } };
       }
       if (auto extPortal = pnext::find<remixapi_MaterialInfoPortalEXT>(&info)) {
@@ -1065,6 +1043,101 @@ namespace {
     return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
   }
 
+  remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateTextureFromFile(
+    remixapi_Path filePath,
+    remixapi_TextureHandle* out_handle) {
+    if (!out_handle || !filePath) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+
+    std::string path;
+    dxvk::Rc<dxvk::AssetData> assetData;
+    // Exceptions must not cross the C API.
+    // The path conversion throws for characters outside the code page.
+    // The loader throws when the process runs out of file handles.
+    try {
+      path = convert::topath(filePath).string();
+      assetData = dxvk::AssetDataManager::get().findAsset(path);
+    } catch (const dxvk::DxvkError& e) {
+      dxvk::Logger::warn("CreateTextureFromFile: " + e.message());
+      return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+    } catch (const std::exception& e) {
+      dxvk::Logger::warn(std::string("CreateTextureFromFile: ") + e.what());
+      return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+    }
+    if (assetData == nullptr) {
+      dxvk::Logger::warn("CreateTextureFromFile: Failed to find asset: " + path);
+      return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+    }
+
+    XXH64_hash_t assetHash = assetData->hash();
+    static_assert(sizeof(remixapi_TextureHandle) == sizeof(assetHash));
+    auto handle = reinterpret_cast<remixapi_TextureHandle>(static_cast<uintptr_t>(assetHash));
+    if (!handle) {
+      handle = reinterpret_cast<remixapi_TextureHandle>(static_cast<uintptr_t>(1ULL));
+    }
+
+    std::lock_guard lock { s_mutex };
+    // The device is read under s_mutex, so a concurrent shutdown cannot release it before EmitCs.
+    dxvk::D3D9DeviceEx* remixDevice = tryAsDxvk();
+    if (!remixDevice) {
+      return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+    }
+    // The render thread would reject the format later, so the caller gets the failure here.
+    if (!dxvk::RtxTextureManager::isFormatSupported(*remixDevice->GetDXVKDevice()->adapter(), assetData->info().format)) {
+      dxvk::Logger::warn("CreateTextureFromFile: Unsupported texture format: " + path);
+      return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+    }
+    remixDevice->EmitCs([cHandle = handle,
+                         cAssetData = assetData](dxvk::DxvkContext* ctx) {
+      auto& assets = ctx->getCommonObjects()->getSceneManager().getAssetReplacer();
+
+      auto device = ctx->getDevice();
+      auto& textureManager = device->getCommon()->getTextureManager();
+      // The texture streams like a material texture.
+      // A dome light still requests all mips, because it tracks the texture without sampler feedback.
+      dxvk::Rc<dxvk::ManagedTexture> managedTexture = textureManager.preloadTextureAsset(cAssetData, dxvk::ColorSpace::AUTO, false);
+      if (managedTexture == nullptr) {
+        dxvk::Logger::warn("CreateTextureFromFile: Failed to create texture");
+        // Counts the reference, so DestroyTexture stays balanced. The handle keeps its previous texture.
+        assets->registerExternalTexture(cHandle, {});
+        return;
+      }
+
+      dxvk::TextureRef texture(managedTexture);
+      if (!texture.isValid()) {
+        dxvk::Logger::warn("CreateTextureFromFile: Invalid texture data");
+        assets->registerExternalTexture(cHandle, {});
+        return;
+      }
+
+      assets->registerExternalTexture(cHandle, std::move(texture));
+    });
+
+    *out_handle = handle;
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
+  remixapi_ErrorCode REMIXAPI_CALL remixapi_DestroyTexture(
+    remixapi_TextureHandle handle) {
+    if (!handle) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+
+    std::lock_guard lock { s_mutex };
+    // The device is read under s_mutex, so a concurrent shutdown cannot release it before EmitCs.
+    dxvk::D3D9DeviceEx* remixDevice = tryAsDxvk();
+    if (!remixDevice) {
+      return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+    }
+    remixDevice->EmitCs([cHandle = handle](dxvk::DxvkContext* ctx) {
+      auto& assets = ctx->getCommonObjects()->getSceneManager().getAssetReplacer();
+      assets->destroyExternalTexture(cHandle);
+    });
+
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
   // Returns true when the surface's counts and data pointers can form a triangle list.
   bool validateSurface(const remixapi_MeshInfoSurfaceTriangles& src) {
     constexpr uint64_t kMaxCount = std::numeric_limits<uint32_t>::max();
@@ -1181,6 +1254,9 @@ namespace {
     dst.normalBuffer = dxvk::RasterBuffer { vertexSlice, offsetof(remixapi_HardcodedVertex, normal), sizeof(remixapi_HardcodedVertex), VK_FORMAT_R32G32B32_SFLOAT };
     dst.texcoordBuffer = dxvk::RasterBuffer { vertexSlice, offsetof(remixapi_HardcodedVertex, texcoord), sizeof(remixapi_HardcodedVertex), VK_FORMAT_R32G32_SFLOAT };
     dst.color0Buffer = dxvk::RasterBuffer { vertexSlice, offsetof(remixapi_HardcodedVertex, color), sizeof(remixapi_HardcodedVertex), VK_FORMAT_B8G8R8A8_UNORM };
+    if (src.flags & REMIXAPI_MESH_INFO_SURFACE_TRIANGLES_BIT_TEXCOORD_BOUNDS) {
+      dst.texcoordBoundsBuffer = dxvk::RasterBuffer { vertexSlice, offsetof(remixapi_HardcodedVertex, texcoordBounds), sizeof(remixapi_HardcodedVertex), VK_FORMAT_R16G16B16A16_SFLOAT };
+    }
     if (src.skinning_hasvalue) {
       dst.numBonesPerVertex = src.skinning_value.bonesPerVertex;
       // Skinning advances by the stride per vertex, so it spans the whole tuple of each vertex.
@@ -1258,12 +1334,7 @@ namespace {
     if (dxvk::GpuResidentScene* scene = tryGpuResidentScene(remixDevice)) {
       return createGpuResidentMesh(remixDevice, *scene, *info, out_handle);
     }
-    static_assert(sizeof(remixapi_MeshHandle) == sizeof(info->hash));
-    auto handle = reinterpret_cast<remixapi_MeshHandle>(info->hash);
-    if (!handle) {
-      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
-    }
-    if (info->surfaces_count > 0 && info->surfaces_values == nullptr) {
+    if (info->surfaces_count == 0 || info->surfaces_values == nullptr) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
     for (size_t i = 0; i < info->surfaces_count; i++) {
@@ -1278,7 +1349,8 @@ namespace {
       allocatedSurfaces.push_back(allocateSurfaceGeometry(remixDevice, info->surfaces_values[i]));
     }
     std::lock_guard lock { s_mutex };
-
+    const auto handle = reinterpret_cast<remixapi_MeshHandle>(
+      static_cast<uintptr_t>(s_nextMeshId++));
     remixDevice->EmitCs([cHandle = handle, cSurfaces = std::move(allocatedSurfaces)](dxvk::DxvkContext* ctx) mutable {
       auto& assets = ctx->getCommonObjects()->getSceneManager().getAssetReplacer();
       assets->registerExternalMesh(cHandle, std::move(cSurfaces));
@@ -1606,32 +1678,31 @@ namespace {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
 
+    const auto* dome = pnext::find<remixapi_LightInfoDomeEXT>(info);
+    if (dome != nullptr && (
+        !std::isfinite(dome->opacity) ||
+        dome->blendType < static_cast<int>(BlendType::kMinValue) ||
+        dome->blendType > static_cast<int>(BlendType::kMaxValue))) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+
     // async load
     std::lock_guard lock { s_mutex };
-    if (auto src = pnext::find<remixapi_LightInfoDomeEXT>(info)) {
+    if (dome != nullptr) {
       // Special case for dome lights
       remixDevice->EmitCs([cHandle = handle, 
                           cRadiance = convert::tovec3(info->radiance), 
-                          cTransform = convert::tomat4(src->transform), 
-                          cTexturePath = convert::topath(src->colorTexture)]
+                          cTransform = convert::tomat4(dome->transform),
+                          cTextureHandle = dome->colorTexture,
+                          cOpacity = std::clamp(dome->opacity, 0.f, 1.f),
+                          cBlendType = static_cast<BlendType>(dome->blendType)]
                           (dxvk::DxvkContext* ctx) {
-        auto preloadTexture = [&ctx](const std::filesystem::path& path)->dxvk::TextureRef {
-          if (path.empty()) {
-            return {};
-          }
-          auto assetData = dxvk::AssetDataManager::get().findAsset(path.string().c_str());
-          if (assetData == nullptr) {
-            return {};
-          }
-          auto uploadedTexture = ctx->getCommonObjects()->getTextureManager()
-            .preloadTextureAsset(assetData, dxvk::ColorSpace::AUTO, true);
-          return dxvk::TextureRef { uploadedTexture };
-        };
-
         dxvk::DomeLight domeLight;
         domeLight.radiance = cRadiance;
         domeLight.worldToLight = inverse(cTransform);
-        domeLight.texture = preloadTexture(cTexturePath);
+        domeLight.texture = ctx->getCommonObjects()->getSceneManager().getAssetReplacer()->accessExternalTexture(cTextureHandle);
+        domeLight.opacity = cOpacity;
+        domeLight.blendType = cBlendType;
 
         // Ensures a texture stays in VidMem
         uint32_t unused;
@@ -1687,9 +1758,9 @@ namespace {
 
     // async load
     std::lock_guard lock { s_mutex };
-    remixDevice->EmitCs([lightHandle](dxvk::DxvkContext* ctx) {
-      auto& lightMgr = ctx->getCommonObjects()->getSceneManager().getLightManager();
-      lightMgr.addExternalLightInstance(lightHandle);
+    remixDevice->EmitCs([lightHandle](dxvk::DxvkContext* dxvkCtx) {
+      auto* ctx = static_cast<dxvk::RtxContext*>(dxvkCtx);
+      ctx->commitExternalLightToRT(lightHandle);
     });
 
     return REMIXAPI_ERROR_CODE_SUCCESS;
@@ -2415,8 +2486,10 @@ extern "C"
       interf.SceneLightAdd = remixapi_SceneLightAdd;
       interf.SceneLightUpdate = remixapi_SceneLightUpdate;
       interf.SceneLightRemove = remixapi_SceneLightRemove;
+      interf.CreateTextureFromFile = remixapi_CreateTextureFromFile;
+      interf.DestroyTexture = remixapi_DestroyTexture;
     }
-    static_assert(sizeof(interf) == 248, "Add/remove function registration");
+    static_assert(sizeof(interf) == 264, "Add/remove function registration");
 
     remixapi_version::writeClientInterface(interf, info->version, out_result);
     return REMIXAPI_ERROR_CODE_SUCCESS;

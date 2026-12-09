@@ -20,22 +20,23 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
+#include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <limits>
 
 #include "log/log.h"
 #include "util_bridgecommand.h"
 #include "util_devicecommand.h"
 #include "util_remixapi.h"
 #include "../../../src/util/util_remix_api_version.h"
+#include "../../../src/dxvk/shaders/rtx/concept/surface/surface_shared.h"
 
 using namespace remixapi::util;
 
 namespace remixapi {
 
 namespace {
-
-uint64_t g_appRemixApiVersion = 0;
 
 bool isRemixApiVersionCompatible(uint64_t appVersion) {
   constexpr uint64_t kCompiledVersion = REMIXAPI_VERSION_MAKE(
@@ -111,20 +112,8 @@ void sendMaterialInfo(ClientMessage& c, const remixapi_MaterialInfo& info, const
       case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_EXT:
       {
         auto* pOpaqueMat = static_cast<const remixapi_MaterialInfoOpaqueEXT* const>(infoItr);
-        remixapi_MaterialInfoOpaqueEXT opaqueMat = { };
-        if (g_appRemixApiVersion < REMIXAPI_VERSION_MAKE(0, 6, 5)) {
-          std::memcpy(&opaqueMat, pOpaqueMat, offsetof(remixapi_MaterialInfoOpaqueEXT, enableDlssControlMask));
-          opaqueMat.enableDlssControlMask = true;
-          opaqueMat.dlssControlMaskIntensity = 1.f;
-          opaqueMat.dlssControlMaskToneStrength = 1.f;
-          opaqueMat.dlssControlMaskStructuralStrength = 1.f;
-        } else if (g_appRemixApiVersion < REMIXAPI_VERSION_MAKE(0, 6, 6)) {
-          std::memcpy(&opaqueMat, pOpaqueMat, offsetof(remixapi_MaterialInfoOpaqueEXT, textureScrollRate));
-        } else {
-          opaqueMat = *pOpaqueMat;
-        }
         send(c, Bool::True); 
-        serializeAndSend<serialize::MaterialInfoOpaque>(c, opaqueMat);
+        serializeAndSend<serialize::MaterialInfoOpaque>(c, *pOpaqueMat);
         break;
       }
       case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SUBSURFACE_EXT:
@@ -137,14 +126,8 @@ void sendMaterialInfo(ClientMessage& c, const remixapi_MaterialInfo& info, const
       case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TRANSLUCENT_EXT:
       {
         auto* pTranslucentMat = static_cast<const remixapi_MaterialInfoTranslucentEXT* const>(infoItr);
-        remixapi_MaterialInfoTranslucentEXT translucentMat = { };
-        if (g_appRemixApiVersion < REMIXAPI_VERSION_MAKE(0, 6, 6)) {
-          std::memcpy(&translucentMat, pTranslucentMat, offsetof(remixapi_MaterialInfoTranslucentEXT, textureScrollRate));
-        } else {
-          translucentMat = *pTranslucentMat;
-        }
         send(c, Bool::True);
-        serializeAndSend<serialize::MaterialInfoTranslucent>(c, translucentMat);
+        serializeAndSend<serialize::MaterialInfoTranslucent>(c, *pTranslucentMat);
         break;
       }
       case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_PORTAL_EXT:
@@ -296,7 +279,15 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateMesh(
   remixapi_MeshHandle*     out_handle) {
 
   ASSERT_REMIXAPI_PFN_TYPE(remixapi_CreateMesh);
-  assert(info->sType == REMIXAPI_STRUCT_TYPE_MESH_INFO);
+  // The server does not send the runtime's result back, so the client rejects the meshes that the runtime rejects.
+  if (!info || !out_handle || info->sType != REMIXAPI_STRUCT_TYPE_MESH_INFO ||
+      info->surfaces_count == 0 || info->surfaces_values == nullptr) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  // The serialized mesh and its 32-bit size prefix must fit the 32-bit size that the bridge sends.
+  if (calcMeshInfoSize(*info) > std::numeric_limits<uint32_t>::max() - sizeof(uint32_t)) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
 
   MeshHandle newHandle;
   {
@@ -469,7 +460,21 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateLight(
   remixapi_LightHandle*     out_handle) {
     
   ASSERT_REMIXAPI_PFN_TYPE(remixapi_CreateLight);
-  assert(info->sType == REMIXAPI_STRUCT_TYPE_LIGHT_INFO);
+  if (!info || !out_handle || info->sType != REMIXAPI_STRUCT_TYPE_LIGHT_INFO) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  // The server does not send the runtime's result back, so the client rejects the domes that the runtime rejects.
+  for (const void* pNext = getPNext(info); pNext != nullptr; pNext = getPNext(pNext)) {
+    if (getSType(pNext) == REMIXAPI_STRUCT_TYPE_LIGHT_INFO_DOME_EXT) {
+      const auto* pDome = static_cast<const remixapi_LightInfoDomeEXT*>(pNext);
+      if (!std::isfinite(pDome->opacity) ||
+          pDome->blendType < static_cast<int>(BlendType::kMinValue) ||
+          pDome->blendType > static_cast<int>(BlendType::kMaxValue)) {
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+      break;
+    }
+  }
 
   LightHandle newHandle;
   {
@@ -555,6 +560,39 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_SceneLightRemove(remixapi_SceneLightHa
   {
     ClientMessage c(Commands::RemixApi_SceneLightRemove);
     sendHandle(c, lightHandle);
+  }
+  return REMIXAPI_ERROR_CODE_SUCCESS;
+}
+
+remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateTextureFromFile(
+  remixapi_Path           filePath,
+  remixapi_TextureHandle* out_handle) {
+  ASSERT_REMIXAPI_PFN_TYPE(remixapi_CreateTextureFromFile);
+  if (!filePath || !out_handle) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+
+  TextureHandle newHandle;
+  {
+    ClientMessage c(Commands::RemixApi_CreateTextureFromFile);
+    send(c, filePath);
+    sendHandle(c, newHandle);
+  }
+
+  *out_handle = newHandle;
+
+  return REMIXAPI_ERROR_CODE_SUCCESS;
+}
+
+remixapi_ErrorCode REMIXAPI_CALL remixapi_DestroyTexture(remixapi_TextureHandle handle) {
+  ASSERT_REMIXAPI_PFN_TYPE(remixapi_DestroyTexture);
+  TextureHandle textureHandle(handle);
+  if (!textureHandle.isValid()) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  {
+    ClientMessage c(Commands::RemixApi_DestroyTexture);
+    sendHandle(c, textureHandle);
   }
   return REMIXAPI_ERROR_CODE_SUCCESS;
 }
@@ -698,6 +736,8 @@ extern "C" {
       interf.SceneLightAdd = remixapi_SceneLightAdd;
       interf.SceneLightUpdate = remixapi_SceneLightUpdate;
       interf.SceneLightRemove = remixapi_SceneLightRemove;
+      interf.CreateTextureFromFile = remixapi_CreateTextureFromFile;
+      interf.DestroyTexture = remixapi_DestroyTexture;
       interf.dxvk_CreateD3D9 = remixapi_dxvk_CreateD3D9;
       interf.dxvk_RegisterD3D9Device = remixapi_dxvk_RegisterD3D9Device;
       // interf.dxvk_GetExternalSwapchain = remixapi_dxvk_GetExternalSwapchain;
@@ -709,7 +749,6 @@ extern "C" {
     }
 
     remixapi_version::writeClientInterface(interf, info->version, out_result);
-    remixapi::g_appRemixApiVersion = info->version;
     remixapi::g_bInterfaceInitialized = true;
 
     return REMIXAPI_ERROR_CODE_SUCCESS;

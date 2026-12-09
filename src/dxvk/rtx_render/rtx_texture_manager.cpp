@@ -1507,6 +1507,12 @@ namespace dxvk {
     return false;
   }
 
+  bool RtxTextureManager::isFormatSupported(const DxvkAdapter& adapter, VkFormat format) {
+    const VkFormatProperties properties = adapter.formatProperties(format);
+    return (properties.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) != 0 &&
+           (properties.optimalTilingFeatures & VK_FORMAT_FEATURE_TRANSFER_DST_BIT) != 0;
+  }
+
   Rc<ManagedTexture> RtxTextureManager::preloadTextureAsset(const Rc<AssetData>& assetData,
                                                             ColorSpace colorSpace,
                                                             bool forceLoad) {
@@ -1529,10 +1535,7 @@ namespace dxvk {
     }
 
     {
-      VkFormatProperties properties = m_device->adapter()->formatProperties(assetData->info().format);
-
-      if (!(properties.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) ||
-          !(properties.optimalTilingFeatures & VK_FORMAT_FEATURE_TRANSFER_DST_BIT)) {
+      if (!isFormatSupported(*m_device->adapter(), assetData->info().format)) {
         std::ostringstream formatStr;
         formatStr << assetData->info().format;
 

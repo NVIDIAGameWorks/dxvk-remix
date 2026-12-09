@@ -262,5 +262,28 @@ void AssetReplacer::destroyExternalMesh(remixapi_MeshHandle handle) {
   m_extMeshes.erase(handle);
 }
 
+void AssetReplacer::registerExternalTexture(remixapi_TextureHandle handle, TextureRef&& texture) {
+  ExternalTextureInfo& entry = m_extTextures[handle];
+  ++entry.refCount;
+  if (texture.isValid()) {
+    entry.texture = std::move(texture);
+  }
+}
+
+TextureRef AssetReplacer::accessExternalTexture(remixapi_TextureHandle handle) const {
+  auto found = m_extTextures.find(handle);
+  if (found == m_extTextures.end()) {
+    return {};
+  }
+  return found->second.texture;
+}
+
+void AssetReplacer::destroyExternalTexture(remixapi_TextureHandle handle) {
+  auto found = m_extTextures.find(handle);
+  if (found != m_extTextures.end() && --found->second.refCount == 0) {
+    m_extTextures.erase(found);
+  }
+}
+
 } // namespace dxvk
 

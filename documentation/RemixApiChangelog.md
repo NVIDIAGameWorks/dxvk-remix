@@ -5,6 +5,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+- The texture fields of `remixapi_MaterialInfo`, `remixapi_MaterialInfoOpaqueEXT`, `remixapi_MaterialInfoTranslucentEXT` and `remixapi_MaterialInfoOpaqueSubsurfaceEXT`, and `remixapi_LightInfoDomeEXT::colorTexture`, are `remixapi_TextureHandle` instead of file paths.
+- remixapi_LightInfoDomeEXT.opacity and remixapi_LightInfoDomeEXT.blendType set how the dome is drawn over the sky behind it. A zeroed `opacity` makes the dome transparent. `CreateLight` rejects an `opacity` that is not finite and a `blendType` outside 0 to 10.
+- remixapi_MeshInfoSurfaceTriangles.flags and remixapi_MeshInfoSurfaceTriangles.reserved. `reserved` must be 0.
+- remixapi_HardcodedVertex.texcoordBounds replaces `_pad5` and `_pad6`. The vertex size stays 64 bytes.
+- `CreateMesh` always returns a handle that Remix generates, also while `rtx.gpuResidentScene` is disabled. It ignores `remixapi_MeshInfo::hash`, which is deprecated, and returns `REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS` for a mesh without surfaces.
+- `remixapi_InitializeLibrary` rejects clients built against 0.6.x.
+
+### Added
+- remixapi_TextureHandle
+- REMIXAPI_MESH_INFO_SURFACE_TRIANGLES_BIT_TEXCOORD_BOUNDS. When a surface sets it, each vertex's `texcoordBounds` holds a texture atlas region as half-floats. With `rtx.materials.enableUvBoundsLooping`, texture coordinates wrap within that region.
+- remixapi_Interface.CreateTextureFromFile. The handle is the file's asset hash, so every call with the same path string returns the same handle.
+- remixapi_Interface.DestroyTexture. It releases one `CreateTextureFromFile` call, and the last release removes the texture.
+- The 32-bit bridge forwards both functions, and maps the texture handles in materials and dome lights. Like its other create calls, it does not wait for the runtime's result, so every call returns success and its own handle.
+
+### Changed
+- Dome lights and instances with the `Sky` category are drawn into the sky each frame as layers, in the order they were submitted. In a frame with any of them, they replace the sky that a Direct3D 9 game draws. With `rtx.gpuResidentScene`, the `Sky` instances are drawn together right after the first dome. See [RemixSDK.md](RemixSDK.md#resources).
+
+### Migration from 0.6.x
+- Load each texture with `CreateTextureFromFile` before the material or dome light that uses it, and pass the handle where the path was.
+- Set `remixapi_LightInfoDomeEXT::opacity` to 1. The C++ wrapper in `remix.h` does this by default.
+- Draw a mesh with the handle that `CreateMesh` returns, not with `remixapi_MeshInfo::hash`.
+- Zero-initialize `remixapi_MeshInfoSurfaceTriangles`, or set `flags` and `reserved` to 0.
+
+## [0.6.14]
+
 ### Fixed
 - Clients built against 0.6.3 get `remixapi_Interface` in the 0.6.3 order, with `SetCameraMediumMaterial` after `SetupCamera`.
 

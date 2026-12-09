@@ -58,23 +58,24 @@ float2 pomGetBoxSize(uint level, uint2 fullBoxSize)
   return 1.f / levelSize;
 }
 
-float pomGetBoxHeight(Texture2D texture, SamplerState sampler, float2 boxCenter, uint level) 
+float pomGetBoxHeight(Texture2D texture, SamplerState sampler, float2 boxCenter, uint level, float4 texcoordBounds)
 {
-  return texture.SampleLevel(sampler, boxCenter, level - cb.totalMipBias).r;
+  const float2 sampleCoord = wrapTextureCoordinateIfBounded(boxCenter, texcoordBounds);
+  return texture.SampleLevel(sampler, sampleCoord, level - cb.totalMipBias).r;
 }
 
-float4 pomGetPatchCorners(Texture2D texture, SamplerState sampler, float2 boxCenter, float2 boxStep, float height, uint level)
+float4 pomGetPatchCorners(Texture2D texture, SamplerState sampler, float2 boxCenter, float2 boxStep, float height, uint level, float4 texcoordBounds)
 {
   // Read the 3x3 patch around the current box
-  const float box00 = pomGetBoxHeight(texture, sampler, boxCenter + boxStep * float2(-1.f, -1.f), level);
-  const float box01 = pomGetBoxHeight(texture, sampler, boxCenter + boxStep * float2(-1.f,  0.f), level);
-  const float box02 = pomGetBoxHeight(texture, sampler, boxCenter + boxStep * float2(-1.f,  1.f), level);
-  const float box10 = pomGetBoxHeight(texture, sampler, boxCenter + boxStep * float2( 0.f, -1.f), level);
+  const float box00 = pomGetBoxHeight(texture, sampler, boxCenter + boxStep * float2(-1.f, -1.f), level, texcoordBounds);
+  const float box01 = pomGetBoxHeight(texture, sampler, boxCenter + boxStep * float2(-1.f,  0.f), level, texcoordBounds);
+  const float box02 = pomGetBoxHeight(texture, sampler, boxCenter + boxStep * float2(-1.f,  1.f), level, texcoordBounds);
+  const float box10 = pomGetBoxHeight(texture, sampler, boxCenter + boxStep * float2( 0.f, -1.f), level, texcoordBounds);
   // const float box11 = height;
-  const float box12 = pomGetBoxHeight(texture, sampler, boxCenter + boxStep * float2( 0.f,  1.f), level);
-  const float box20 = pomGetBoxHeight(texture, sampler, boxCenter + boxStep * float2( 1.f, -1.f), level);
-  const float box21 = pomGetBoxHeight(texture, sampler, boxCenter + boxStep * float2( 1.f,  0.f), level);
-  const float box22 = pomGetBoxHeight(texture, sampler, boxCenter + boxStep * float2( 1.f,  1.f), level);
+  const float box12 = pomGetBoxHeight(texture, sampler, boxCenter + boxStep * float2( 0.f,  1.f), level, texcoordBounds);
+  const float box20 = pomGetBoxHeight(texture, sampler, boxCenter + boxStep * float2( 1.f, -1.f), level, texcoordBounds);
+  const float box21 = pomGetBoxHeight(texture, sampler, boxCenter + boxStep * float2( 1.f,  0.f), level, texcoordBounds);
+  const float box22 = pomGetBoxHeight(texture, sampler, boxCenter + boxStep * float2( 1.f,  1.f), level, texcoordBounds);
 
   // Set each corner of the box to the min of the surrounding boxes.  This is needed because the mip values are maximum heights,
   // and we want each box to share corners.
@@ -96,7 +97,8 @@ float3 pomTraceRay(
   float2 textureGradientX,
   float2 textureGradientY,
   inout uint iterations,
-  float neutralHeight)
+  float neutralHeight,
+  float4 texcoordBounds)
 {
   // Potential future improvements for outwards rays:
   // 1) calculate starting height the same way the box intersection code does instead of just sampling at a pixel.
@@ -127,7 +129,7 @@ float3 pomTraceRay(
     iterations++;
     const float2 boxSize = pomGetBoxSize(level, fullBoxSize);
     const float2 boxCenter = pomGetBoxCorner(curPos.xy, boxSize) + 0.5f * boxSize;
-    const float height = pomGetBoxHeight(texture, sampler, boxCenter, level);
+    const float height = pomGetBoxHeight(texture, sampler, boxCenter, level, texcoordBounds);
     if (level != minMipLevel && curPos.z <=  height) {
       // For mip levels above the minimum, if the curPos is below the max height of the box, just descend a level.
       level = level - 1;
@@ -170,7 +172,7 @@ float3 pomTraceRay(
         const float3 boxEntrance = origin + max(0.0f, max(boxEntranceDist.x, boxEntranceDist.y)) * direction;
 
         const float2 forwardBoxStep = boxSize * forwardStep;
-        const float4 corners = pomGetPatchCorners(texture, sampler, boxCenter, forwardBoxStep, height, minMipLevel);
+        const float4 corners = pomGetPatchCorners(texture, sampler, boxCenter, forwardBoxStep, height, minMipLevel, texcoordBounds);
         iterations += 8; // 8 texture lookups for the patch corners, count it as 8 iterations.
 
         // Normalize the entrance and exit coords to a 0-1 space for lerping.
@@ -184,13 +186,14 @@ float3 pomTraceRay(
 
         // intersect the ray against that line segment. (2d line intersection works here)
         const float frac = (boxEntrance.z - entranceHeight) / ((exitHeight - entranceHeight) - (boxExit.z - boxEntrance.z));
-        const float3 interceptPos = boxEntrance + (boxExit - boxEntrance) * frac;
+        float3 interceptPos = boxEntrance + (boxExit - boxEntrance) * frac;
         
         if (entranceHeight > boxEntrance.z || (frac <= 1 && interceptPos.z <= height && frac >= 0)) {
           // `entranceHeight > boxEntrance.z` return if ray is already under the surface at the near side of the box.
           // `frac <= 1` reject all intersections past the far side of the box.
           // `interceptPos.z <= maxGeoHeight` reject intersections that happen above the highest point of the surface in the box.
           // `frac > 0` reject intersections that happened before the near side of the box.
+          interceptPos.xy = wrapTextureCoordinateIfBounded(interceptPos.xy, texcoordBounds);
           return interceptPos;
         }
         // didn't hit the virtual surface, move to next box
@@ -200,7 +203,9 @@ float3 pomTraceRay(
         // Hit the top of the box at the min mip level, but far enough away that the min mip level is > 0.
         // Use a very simple linear interpolation between prev cell height at entrance, and current cell height at exit to get a collision.
         const float frac = (curPos.z - prevHeight) / ((height - prevHeight) - (boxExit.z - curPos.z));
-        return curPos + (boxExit - curPos) * frac;
+        float3 minMipInterceptPos = curPos + (boxExit - curPos) * frac;
+        minMipInterceptPos.xy = wrapTextureCoordinateIfBounded(minMipInterceptPos.xy, texcoordBounds);
+        return minMipInterceptPos;
       }
       else if (level > minMipLevel)
       {
@@ -229,16 +234,31 @@ float3 pomTraceRay(
   if (curPos.z > 1)
   {
     float distToOne = (1.0f - origin.z) / direction.z;
-    return origin + distToOne * direction;
+    float3 exitPos = origin + distToOne * direction;
+    exitPos.xy = wrapTextureCoordinateIfBounded(exitPos.xy, texcoordBounds);
+    return exitPos;
   }
 
+  curPos.xy = wrapTextureCoordinateIfBounded(curPos.xy, texcoordBounds);
   return curPos;
 }
 
 
-float pomSampleHeight(uint16_t idx, uint16_t samplerIndex, float2 texcoord)
+float pomSampleHeight(uint16_t idx, uint16_t samplerIndex, float2 texcoord, float4 texcoordBounds)
 {
-  return 1.0f - textures[nonuniformEXT(uint(idx))].SampleLevel(samplers[nonuniformEXT(uint(samplerIndex))], texcoord, 0).r;
+  const float2 sampleCoord = wrapTextureCoordinateIfBounded(texcoord, texcoordBounds);
+  return 1.0f - textures[nonuniformEXT(uint(idx))].SampleLevel(samplers[nonuniformEXT(uint(samplerIndex))], sampleCoord, 0).r;
+}
+
+float pomGetTextureCoordinateDepthScale(float4 texcoordBounds)
+{
+  if (!textureCoordinateBoundsDefined(texcoordBounds))
+  {
+    return 1.0f;
+  }
+
+  const float2 boundsSize = abs(texcoordBounds.zw - texcoordBounds.xy);
+  return max(min(boundsSize.x, boundsSize.y), 1e-6f);
 }
 
 float2 pomGetStep(float3 direction, float layerSize, float totalHeight)
@@ -262,8 +282,9 @@ float3 pomCalculateTexcoord(
   float3 viewDir,
   inout uint iterations)
 {
-  float totalHeight = opaqueSurfaceMaterial.displaceIn + opaqueSurfaceMaterial.displaceOut;
-  float neutralHeight = opaqueSurfaceMaterial.displaceIn / totalHeight;
+  const float materialHeight = opaqueSurfaceMaterial.displaceIn + opaqueSurfaceMaterial.displaceOut;
+  const float totalHeight = materialHeight * pomGetTextureCoordinateDepthScale(surfaceInteraction.textureCoordinateBounds);
+  const float neutralHeight = opaqueSurfaceMaterial.displaceIn / materialHeight;
   // TODO if the ray origin is below the displaceOut height, bad results happen.
   // need to account for that case.
   float3 direction = -float3(viewDir.xy, viewDir.z / totalHeight);
@@ -275,7 +296,7 @@ float3 pomCalculateTexcoord(
     float2 currTexcoord = surfaceInteraction.textureCoordinates;
 
     currTexcoord = currTexcoord + (step * numLayers * (1.f - neutralHeight));
-    float currHeight = pomSampleHeight(opaqueSurfaceMaterial.heightTextureIndex, opaqueSurfaceMaterial.samplerIndex, currTexcoord);
+    float currHeight = pomSampleHeight(opaqueSurfaceMaterial.heightTextureIndex, opaqueSurfaceMaterial.samplerIndex, currTexcoord, surfaceInteraction.textureCoordinateBounds);
 
     // raymarch to find intersection
     float currDepth = 0.0f, prevHeight = 0.0f;
@@ -285,7 +306,7 @@ float3 pomCalculateTexcoord(
       iterations++;
       currTexcoord -= step;
       prevHeight = currHeight;
-      currHeight = pomSampleHeight(opaqueSurfaceMaterial.heightTextureIndex, opaqueSurfaceMaterial.samplerIndex, currTexcoord);
+      currHeight = pomSampleHeight(opaqueSurfaceMaterial.heightTextureIndex, opaqueSurfaceMaterial.samplerIndex, currTexcoord, surfaceInteraction.textureCoordinateBounds);
       currDepth += layerSize;
     }
 
@@ -293,7 +314,9 @@ float3 pomCalculateTexcoord(
     float depthNminus1 = prevHeight - currDepth + layerSize;
     float depthN  = currHeight - currDepth;
     float weight = saturate(depthN / (depthN - depthNminus1));
-    return float3(currTexcoord + lerp(0..xx, step, weight), currDepth - weight * layerSize);
+    const float2 pomTexcoord = currTexcoord + lerp(0..xx, step, weight);
+    const float2 wrappedPomTexcoord = wrapTextureCoordinateIfBounded(pomTexcoord, surfaceInteraction.textureCoordinateBounds);
+    return float3(wrappedPomTexcoord, currDepth - weight * layerSize);
   } else if (cb.pomMode == DisplacementMode::QuadtreePOM) {
 
     return pomTraceRay(
@@ -303,7 +326,8 @@ float3 pomCalculateTexcoord(
         direction,
         surfaceInteraction.textureGradientX,
         surfaceInteraction.textureGradientY,
-        iterations, neutralHeight);
+        iterations, neutralHeight,
+        surfaceInteraction.textureCoordinateBounds);
   }
   return float3(surfaceInteraction.textureCoordinates, 1.f);
 }
@@ -311,15 +335,16 @@ float3 pomCalculateTexcoord(
 float pomSampleVisibility(
   OpaqueSurfaceMaterial opaqueSurfaceMaterial,
   float2 texcoord,
-  float3 rayDirection)
+  float3 rayDirection,
+  float4 texcoordBounds = 0..xxxx)
 {
   // Don't actually care about neutral height here - this function just checks if a ray from a texcoord successfully exits
   // the geometry described by the heightmap.  Doesn't (currently) matter how high that geometry is relative to the original surface.
-  float totalHeight = opaqueSurfaceMaterial.displaceIn + opaqueSurfaceMaterial.displaceOut;
+  const float totalHeight = (opaqueSurfaceMaterial.displaceIn + opaqueSurfaceMaterial.displaceOut) * pomGetTextureCoordinateDepthScale(texcoordBounds);
   // NOTE: pomTraceRay could be used here, but testing found it was more expensive and had worse artifacts when
   // doing visibility testing.
   float2 currTexcoord = texcoord;
-  float currHeight = pomSampleHeight(opaqueSurfaceMaterial.heightTextureIndex, opaqueSurfaceMaterial.samplerIndex, currTexcoord);
+  float currHeight = pomSampleHeight(opaqueSurfaceMaterial.heightTextureIndex, opaqueSurfaceMaterial.samplerIndex, currTexcoord, texcoordBounds);
   float currDepth = currHeight;
   float numLayers = pomGetNumSamples(rayDirection);
   float layerSize = rcp(numLayers);
@@ -329,7 +354,7 @@ float pomSampleVisibility(
   while (currDepth > 0.0f)
   {
     currTexcoord += step;
-    currHeight = pomSampleHeight(opaqueSurfaceMaterial.heightTextureIndex, opaqueSurfaceMaterial.samplerIndex, currTexcoord);
+    currHeight = pomSampleHeight(opaqueSurfaceMaterial.heightTextureIndex, opaqueSurfaceMaterial.samplerIndex, currTexcoord, texcoordBounds);
     currDepth -= layerSize;
 
     if (currHeight < currDepth)
@@ -345,7 +370,8 @@ float opaqueSurfaceMaterialInteractionCalcHeightThroughput(
   MinimalSurfaceInteraction minimalSurfaceInteraction,
   vec3 rayDirection,
   OpaqueSurfaceMaterial opaqueSurfaceMaterial,
-  float2 texcoord)
+  float2 texcoord,
+  float4 texcoordBounds = 0..xxxx)
 {
   // rebuild tangent space
   const f16mat3 worldToTangent = f16mat3(
@@ -353,7 +379,7 @@ float opaqueSurfaceMaterialInteractionCalcHeightThroughput(
     minimalSurfaceInteraction.geometryBitangent,
     minimalSurfaceInteraction.geometryNormal);
   const vec3 lightDirTangentSpace = normalize(mul(worldToTangent, rayDirection));
-  return pomSampleVisibility(opaqueSurfaceMaterial, texcoord, lightDirTangentSpace);
+  return pomSampleVisibility(opaqueSurfaceMaterial, texcoord, lightDirTangentSpace, texcoordBounds);
 }
 #endif
 
@@ -673,6 +699,10 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreateImpl<let 
 
     vec2 savedCoordinates = surfaceInteraction.textureCoordinates;
     surfaceInteraction.textureCoordinates = mul(xform, float4(surfaceInteraction.textureCoordinates, 0.f, 1.f)).xy;
+    if (textureCoordinateBoundsDefined(surfaceInteraction.textureCoordinateBounds))
+    {
+      surfaceInteraction.textureCoordinates = wrapTextureCoordinateToBounds(surfaceInteraction.textureCoordinates, surfaceInteraction.textureCoordinateBounds);
+    }
     secondNormalLoaded = surfaceMaterialInteractionTextureReadHelper(opaqueSurfaceMaterial.normalTextureIndex, opaqueSurfaceMaterial.samplerIndex, surfaceInteraction, secondNormalSample, lodBias);
     surfaceInteraction.textureCoordinates = savedCoordinates;
   }

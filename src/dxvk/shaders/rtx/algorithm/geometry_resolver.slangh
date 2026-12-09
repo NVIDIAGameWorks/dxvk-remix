@@ -713,7 +713,8 @@ void geometryResolverOutputSurface<
       PrimaryWorldShadingNormal, PrimaryPerceptualRoughness,
       PrimaryVirtualWorldShadingNormalPerceptualRoughness, PrimaryVirtualWorldShadingNormalPerceptualRoughnessDenoising,
       PrimaryAlbedo, PrimaryBaseReflectivity,
-      SharedMaterialData0, SharedMaterialData1, SharedTextureCoord, SharedSurfaceIndex, SharedSubsurfaceData, SharedSubsurfaceDiffusionProfileData);
+      SharedMaterialData0, SharedMaterialData1, SharedTextureCoord, SharedTextureCoordBounds,
+      SharedSurfaceIndex, SharedSubsurfaceData, SharedSubsurfaceDiffusionProfileData);
   }
   else
   {
@@ -726,7 +727,8 @@ void geometryResolverOutputSurface<
       SecondaryWorldShadingNormal, SecondaryPerceptualRoughness,
       SecondaryVirtualWorldShadingNormalPerceptualRoughness, SecondaryVirtualWorldShadingNormalPerceptualRoughnessDenoising,
       SecondaryAlbedo, SecondaryBaseReflectivity,
-      SharedMaterialData0, SharedMaterialData1, SharedTextureCoord, SharedSurfaceIndex, SharedSubsurfaceData, SharedSubsurfaceDiffusionProfileData);
+      SharedMaterialData0, SharedMaterialData1, SharedTextureCoord, SharedTextureCoordBounds,
+      SharedSurfaceIndex, SharedSubsurfaceData, SharedSubsurfaceDiffusionProfileData);
   }
 
   geometryResolverOutputSurfaceDebugView<PRIMARY_SURFACE>(pixelCoordinate, compactedCoordinate, virtualMotion, polymorphicSurfaceMaterialInteraction);
@@ -991,6 +993,36 @@ void geometryResolverVertexOutputDebugView(
   case DEBUG_VIEW_TEXCOORDS_GRADIENT_Y:
     storeInDebugView(pixelCoordinate, surfaceInteraction.textureGradientY);
     break;
+  case DEBUG_VIEW_TEXCOORD_BOUNDS_LOCAL_UV:
+  {
+    vec4 textureCoordinateBounds = vec4(0.f, 0.f, 1.f, 1.f);
+    if (textureCoordinateBoundsDefined(surfaceInteraction.textureCoordinateBounds))
+    {
+      textureCoordinateBounds = surfaceInteraction.textureCoordinateBounds;
+    }
+
+    const vec2 boundsMin = textureCoordinateBounds.xy;
+    const vec2 boundsSize = textureCoordinateBounds.zw - boundsMin;
+    const vec2 localUv = all(boundsSize > 0.f)
+      ? saturate((surfaceInteraction.textureCoordinates - boundsMin) / boundsSize)
+      : fract(surfaceInteraction.textureCoordinates);
+
+    storeInDebugView(pixelCoordinate, vec3(localUv, 0.f));
+    break;
+  }
+  case DEBUG_VIEW_HAS_TEXCOORD_BOUNDS:
+  {
+    const bool hasTexcoordBounds = textureCoordinateBoundsDefined(surfaceInteraction.textureCoordinateBounds);
+    storeInDebugView(pixelCoordinate, hasTexcoordBounds ? vec3(0.f, 1.f, 0.f) : vec3(1.f, 0.f, 0.f));
+    break;
+  }
+  case DEBUG_VIEW_TEXCOORD_BOUNDS_HASH:
+  {
+    const bool hasActiveTexcoordBounds = textureCoordinateBoundsDefined(surfaceInteraction.textureCoordinateBounds);
+    const uint boundsHash = uintHash(asuint(surfaceInteraction.textureCoordinateBounds));
+    storeInDebugView(pixelCoordinate, hasActiveTexcoordBounds ? r5g6b5ToColor(uint16_t(boundsHash)) : vec3(0.f));
+    break;
+  }
   case DEBUG_VIEW_TEXCOORD_GENERATION_MODE:
     storeInDebugView(pixelCoordinate, uint(surface.texcoordGenerationMode));
     break;
@@ -1638,7 +1670,7 @@ void geometryResolverVertexOutputDebugView(
       const MemoryPolymorphicSurfaceMaterial memoryPolymorphicSurfaceMaterial = surfaceMaterials[surface.surfaceMaterialIndex];
       OpaqueSurfaceMaterial opaqueSurfaceMaterial = opaqueSurfaceMaterialCreate(memoryPolymorphicSurfaceMaterial);
       if (opaqueSurfaceMaterial.hasValidDisplacement()) {
-        heightMapValue = 1.f - pomSampleHeight(opaqueSurfaceMaterial.heightTextureIndex, opaqueSurfaceMaterial.samplerIndex, surfaceInteraction.textureCoordinates);
+        heightMapValue = 1.f - pomSampleHeight(opaqueSurfaceMaterial.heightTextureIndex, opaqueSurfaceMaterial.samplerIndex, surfaceInteraction.textureCoordinates, surfaceInteraction.textureCoordinateBounds);
       }
     }
     
@@ -2060,14 +2092,7 @@ void updateSharcOnGBufferMiss(
   {
     // Calculate sky radiance here since non-PSRed primary rays have volume attenuated sky value applied on composition
     // and that's incompatible with SHaRC update that completes prior to that
-    if (cb.domeLightArgs.active)
-    {
-      skyRadiance = cb.domeLightArgs.radiance * sampleDomeLightTexture(LinearWrapSampler, direction, cb.domeLightArgs.textureIndex, cb.domeLightArgs.worldToLightTransform);
-    }
-    else
-    {
-      skyRadiance = cb.skyBrightness * SkyProbe.SampleLevel(direction, 0);
-    }
+    skyRadiance = cb.skyBrightness * SkyProbe.SampleLevel(direction, 0);
   }
 
   SharcState sharcState;
@@ -3093,17 +3118,8 @@ void geometryPSRResolverVertex(
   }
   else
   {
-    if (cb.domeLightArgs.active)
-    {
-       skyRadiance = cb.domeLightArgs.radiance * sampleDomeLightTexture(LinearWrapSampler, ray.direction, cb.domeLightArgs.textureIndex, cb.domeLightArgs.worldToLightTransform);
-    }
-    else
-    {
-      // Output radiance from sky probe
-      skyRadiance = cb.skyBrightness * SkyProbe.SampleLevel(ray.direction, 0);
-    }
-
-    emissiveRadiance += skyRadiance * radianceAttenuation;
+    // Output radiance from sky probe
+    emissiveRadiance += cb.skyBrightness * SkyProbe.SampleLevel(ray.direction, 0) * radianceAttenuation;
   }
 
   // Note: Emissive radiance handled first so objects with opacity do not attenuate themselves.

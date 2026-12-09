@@ -169,9 +169,14 @@ void evalNEEPrimary(
   const bool needsPomVisibilityInputs = isValidLightSample && pomOpaqueSurfaceEncountered && cb.pomMode != DisplacementMode::Off;
 
   float2 textureCoordinates = float2(0.0f, 0.0f);
+  float4 texcoordBounds = 0..xxxx;
   if (needsPomVisibilityInputs)
   {
     textureCoordinates = SharedTextureCoord[compactedCoordinate];
+    if (cb.enableUvBoundsLooping)
+    {
+      texcoordBounds = SharedTextureCoordBounds[compactedCoordinate];
+    }
   }
 
   const bool allowThinOpaqueSecondaryRays = !cb.sssArgs.disableThinOpaqueInSecondaryRays;
@@ -193,6 +198,7 @@ void evalNEEPrimary(
       sharedSurfaceIndex, textureCoordinates,
       isThinOpaqueSubsurface,
       opaqueSurfaceMaterialInteraction.shadingNormal, true,
+      texcoordBounds,
       allowThinOpaqueSecondaryRays);
   }
 

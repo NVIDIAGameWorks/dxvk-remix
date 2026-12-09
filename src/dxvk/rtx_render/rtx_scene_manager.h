@@ -64,6 +64,7 @@ struct AssetReplacement;
 struct AssetReplacer;
 class OpacityMicromapManager;
 class TerrainBaker;
+class RtxSkyCompositor;
 
 // The resource cache can be *searched* by other users
 class ResourceCache {
@@ -207,6 +208,7 @@ public:
   GraphManager& getGraphManager() { return m_graphManager; }
   std::unique_ptr<AssetReplacer>& getAssetReplacer() { return m_pReplacer; }
   TerrainBaker& getTerrainBaker() { return *m_terrainBaker.get(); }
+  RtxSkyCompositor& getSkyCompositor() { return *m_skyCompositor; }
 
   // Scene utility functions
   static Vector3 getSceneUp();
@@ -460,6 +462,7 @@ private:
   std::unique_ptr<AssetReplacer> m_pReplacer;
 
   std::unique_ptr<TerrainBaker> m_terrainBaker;
+  std::unique_ptr<RtxSkyCompositor> m_skyCompositor;
 
   std::unique_ptr<GpuResidentScene> m_gpuResidentScene;
 

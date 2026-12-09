@@ -227,6 +227,9 @@ RWTexture2D<float4> DlssNrControlMask;
 layout(rg32f, binding = GBUFFER_BINDING_SHARED_TEXTURE_COORD_OUTPUT)
 RWTexture2D<float2> SharedTextureCoord;
 
+layout(rgba16f, binding = GBUFFER_BINDING_SHARED_TEXTURE_COORD_BOUNDS_OUTPUT)
+RWTexture2D<float4> SharedTextureCoordBounds;
+
 layout(r32ui, binding = GBUFFER_BINDING_SHARED_SURFACE_INDEX_OUTPUT)
 RWTexture2D<uint> SharedSurfaceIndex;
 

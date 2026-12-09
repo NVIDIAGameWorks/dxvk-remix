@@ -203,6 +203,7 @@ void polymorphicSurfaceMaterialInteractionWriteToGBuffer(
   RWTexture2D<uint> data0Texture,
   RWTexture2D<uint> data1Texture,
   RWTexture2D<float2> sharedTextureCoords,
+  RWTexture2D<float4> sharedTextureCoordBounds,
   RWTexture2D<uint> surfaceIndexTexture,
   RWTexture2D<uint2> subsurfaceDataTexture,
   RWTexture2D<uint2> subsurfaceDiffusionProfileDataTexture)
@@ -262,6 +263,10 @@ void polymorphicSurfaceMaterialInteractionWriteToGBuffer(
     if (polymorphicSurfaceMaterialInteractionHasHeightTexture(polymorphicSurfaceMaterialInteraction))
     {
       sharedTextureCoords[compactedPosition] = surfaceInteraction.textureCoordinates;
+      if (cb.enableUvBoundsLooping)
+      {
+        sharedTextureCoordBounds[compactedPosition] = surfaceInteraction.textureCoordinateBounds;
+      }
     }
 
     if (polymorphicSurfaceMaterialInteractionHasSubsurface(polymorphicSurfaceMaterialInteraction))

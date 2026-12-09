@@ -223,6 +223,14 @@ namespace {
   }
 
 
+  remixapi_TextureHandle loadTexture(const std::filesystem::path& path) {
+    auto result = g_remix->CreateTextureFromFile(path.c_str());
+    if (!result) {
+      throw std::runtime_error("CreateTextureFromFile() failed " + std::to_string(result.status()));
+    }
+    return result.value();
+  }
+
   remixapi_MaterialHandle createMaterial(const remix::MaterialInfo& info) {
     auto result = g_remix->CreateMaterial(info);
     if (!result) {
@@ -262,14 +270,14 @@ namespace {
     remix::MaterialInfoOpaqueEXT opaque;
     opaque.roughnessConstant = roughness;
     if (!heightPath.empty()) {
-      opaque.set_heightTexture(heightPath);
+      opaque.set_heightTexture(loadTexture(heightPath));
       opaque.displaceIn = displaceIn;
     }
 
     remix::MaterialInfo info;
     info.hash = hash;
     info.pNext = &opaque;
-    info.set_albedoTexture(albedoPath);
+    info.set_albedoTexture(loadTexture(albedoPath));
     return createMaterial(info);
   }
 

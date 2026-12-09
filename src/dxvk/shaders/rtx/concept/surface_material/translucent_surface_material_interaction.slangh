@@ -130,6 +130,10 @@ TranslucentSurfaceMaterialInteraction translucentSurfaceMaterialInteractionCreat
     const float lodBias = cb.translucentMaterialArgs.animatedWaterSecondaryNormalLodBias;
 
     surfaceInteraction.textureCoordinates = secondaryUV;;
+    if (textureCoordinateBoundsDefined(surfaceInteraction.textureCoordinateBounds))
+    {
+      surfaceInteraction.textureCoordinates = wrapTextureCoordinateToBounds(secondaryUV, surfaceInteraction.textureCoordinateBounds);
+    }
     secondNormalLoaded = !waterSimDetail && surfaceMaterialInteractionTextureReadHelper(translucentSurfaceMaterial.normalTextureIndex, translucentSurfaceMaterial.samplerIndex, surfaceInteraction, secondNormalSample, lodBias);
     surfaceInteraction.textureCoordinates = primaryUV;
   }
@@ -137,6 +141,12 @@ TranslucentSurfaceMaterialInteraction translucentSurfaceMaterialInteractionCreat
   {
     // The shift is in mesh texture coordinates, scaled into the sprite sheet cell.
     surfaceInteraction.textureCoordinates += waterSimTextureShift / vec2(surface.spriteSheetCols, surface.spriteSheetRows);
+  }
+
+  // The water motion moves the coordinates after surfaceInteractionCreate wrapped them to their bounds.
+  if (textureCoordinateBoundsDefined(surfaceInteraction.textureCoordinateBounds))
+  {
+    surfaceInteraction.textureCoordinates = wrapTextureCoordinateToBounds(surfaceInteraction.textureCoordinates, surfaceInteraction.textureCoordinateBounds);
   }
 
   const bool normalLoaded = !waterSimDetail && surfaceMaterialInteractionTextureReadHelper(translucentSurfaceMaterial.normalTextureIndex, translucentSurfaceMaterial.samplerIndex, surfaceInteraction, normalSample);

@@ -214,11 +214,20 @@ void main(uint2 threadIndex : SV_DispatchThreadID, uint2 LocalIndex : SV_GroupTh
         tMaxFactor = validSampleMaxRange;
       }
 
+      float4 texcoordBounds = 0..xxxx;
+      if (cb.enableUvBoundsLooping)
+      {
+        texcoordBounds = SharedTextureCoordBounds[threadIndex];
+      }
+
       // TODO: Why ignore SSS here?
       VisibilityResult visibility = traceVisibilityRay<visibilityModeEnablePom | visibilityModeAccurateHitDistance>(minimalSurfaceInteraction,
         samplePosition, rayMask, portalID,
         geometryFlags.portalSpace, geometryFlags.pomOpaqueSurfaceEncountered, 0, coneSpreadAngle, tMaxFactor, geometryFlags.isViewModel, 
-        false, primarySurfaceIndex, SharedTextureCoord[threadIndex], /*isThinOpaqueSubsurface*/ false, /*shadingNormal*/ vec3(0.0f), /*clearOpaqueHitAttenuation*/ !validateSamples);
+        false, primarySurfaceIndex, SharedTextureCoord[threadIndex],
+        /*isThinOpaqueSubsurface*/ false, /*shadingNormal*/ vec3(0.0f),
+        /*clearOpaqueHitAttenuation*/ !validateSamples,
+        texcoordBounds);
 
       filterColor = visibility.attenuation;      
       if (validateSamples && !visibility.hasPOMHit)

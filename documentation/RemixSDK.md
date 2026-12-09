@@ -105,14 +105,24 @@ initialiazation, resource registration (meshes, materials, lights), and submitti
 
 ### Resources
 
-The main resource types in the Remix API are: mesh, material, light.
+The main resource types in the Remix API are: texture, mesh, material, light.
 Each needs to be registered to be used in the rendering of a frame.
 
+Texture:
+* To register, call `remixapi_Interface::CreateTextureFromFile` with the path of an image file. It returns a `remixapi_TextureHandle`.
+* Material texture fields and `remixapi_LightInfoDomeEXT::colorTexture` take these handles, so create a texture before the material or light that uses it
+* The handle is the file's asset hash, so every call with the same path string returns the same handle. A path spelled differently, such as `.\tile.dds` instead of `tile.dds`, can return a different handle.
+* `remixapi_Interface::CreateTextureFromFile` fails if the file is missing or the GPU cannot sample its format
+* Calling it again after the file changed on disk reloads the texture under the same handle. Materials and lights look up the handle when they are created or updated.
+* Through the 32-bit Remix Bridge, every call with valid arguments returns success and its own handle, because the bridge does not wait for the runtime's result. Its other create calls work the same way.
+* Each successful `remixapi_Interface::CreateTextureFromFile` call needs one `remixapi_Interface::DestroyTexture` call. The texture is removed with the last one. Materials and lights that were created before keep their texture.
+
 Mesh:
-* To register, call `remixapi_Interface::CreateMesh`
+* To register, call `remixapi_Interface::CreateMesh`. It returns a handle that Remix generates, and ignores `remixapi_MeshInfo::hash`.
 * A mesh (`remixapi_MeshInfo`) consists of a set of surfaces (`remixapi_MeshInfoSurfaceTriangles`)
     * Each surface is a set of triangles, defined by vertex/index buffer
 * Each surface can reference a material (i.e. a mesh can consist of different materials)
+* A mesh needs at least one surface
 * *Note: at the time of writing, the structure of a Remix API vertex (`remixapi_HardcodedVertex`) is defined statically, without an option to define the element offsets and types (position, normal, etc). A subject to change.*
 
 Material:
@@ -130,6 +140,10 @@ Light:
     * `remixapi_LightInfoCylinderEXT` -- cylinder
     * `remixapi_LightInfoDistantEXT` -- distant (sun)
     * `remixapi_LightInfoDomeEXT` - dome (sky)
+* Each frame, the dome lights passed to `DrawLightInstance` and the instances with the `Sky` category are drawn into the sky as layers. A dome's `opacity` and `blendType` set how it is drawn over the layers behind it.
+  In a frame with any of them, they replace the sky that a Direct3D 9 game draws.
+    * Without `rtx.gpuResidentScene`, the layers are drawn in the order they were submitted.
+    * With `rtx.gpuResidentScene`, dome lights are drawn in the order they were submitted, and all `Sky` instances are drawn together right after the first dome. To cover the `Sky` instances with a dome, for example with clouds, submit that dome after the base dome.
 * `.hash` should be a unique ID, it is used to identify the light source between the current and previous frame for a more stable denoising / light sampling
 * Since lights are usually changing a lot (they move, their intensity varies, etc), to update a light with the new parameters, recreate it by calling `remixapi_Interface::DestroyLight` + `remixapi_Interface::CreateLight` but with the same `.hash` value as the old one
 

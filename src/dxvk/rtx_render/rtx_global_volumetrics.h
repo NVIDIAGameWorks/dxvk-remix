@@ -132,7 +132,7 @@ namespace dxvk {
                     args.minValue = 0.0f);
     RTX_OPTION_FLAG("rtx.volumetrics", bool, enableReferenceMode, false, RtxOptionFlags::NoSave, "Enables reference mode for volumetrics.  This is very expensive, but allows for rendering engineers to test how close sampling approximations are to the real thing. This will not save.");
     RTX_OPTION("rtx.volumetrics", bool, environmentLightSamplingEnabled, false,
-               "Samples the environment in volumetric lighting: the active dome light, otherwise the sky probe.\n"
+               "Samples the environment in volumetric lighting: the sky, including dome lights.\n"
                "Directions are distributed uniformly as rtx.volumetrics.environmentLightSamplingDistribution selects, by default over the hemisphere above the horizon.\n"
                "Volumetric ReSTIR streams one environment candidate into its initial light sampling, and reference mode adds one environment sample per froxel each frame.\n"
                "This adds sky light to the fog and to particles and other surfaces lit through the froxel radiance cache, which otherwise receive no sky light.");

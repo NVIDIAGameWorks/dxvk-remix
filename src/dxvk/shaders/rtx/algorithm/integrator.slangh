@@ -225,7 +225,7 @@ bool evalNEESecondary(
   OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction,
   inout vec3 diffuseLight,
   inout vec3 specularLight,
-  uint surfaceIndex, float2 texcoords)
+  uint surfaceIndex, float2 texcoords, float4 texcoordBounds = 0..xxxx)
 {
 
   // Setup and trace the visibility ray
@@ -253,7 +253,7 @@ bool evalNEESecondary(
     minimalRayInteraction.coneRadius, viewRay.spreadAngle, ratio, isViewModelSurface, false,
     surfaceIndex, texcoords,
     isThinOpaqueSubsurface,
-    opaqueSurfaceMaterialInteraction.shadingNormal);
+    opaqueSurfaceMaterialInteraction.shadingNormal, true, texcoordBounds);
 
   if (visibility.hasOpaqueHit)
   {
