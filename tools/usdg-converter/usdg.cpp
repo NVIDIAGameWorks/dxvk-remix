@@ -34,6 +34,7 @@
 #include <pxr/usd/usdShade/materialBindingAPI.h>
 #include <pxr/usd/sdf/fileFormat.h>
 #include <pxr/usd/ar/resolverScopedCache.h>
+#include <pxr/usd/ar/resolver.h>
 #include <pxr/base/plug/registry.h>
 #include <pxr/usd/usdGeom/tokens.h>
 #include <pxr/usd/sdf/attributeSpec.h>
@@ -232,6 +233,60 @@ uint64_t getMaterialHash(const pxr::UsdPrim& prim, const pxr::UsdPrim& shader) {
 }
 
 } // namespace remix
+
+namespace {
+
+// A graph node input that may point at a file
+struct GraphInputFile {
+  std::string input;  // attribute path, for the log
+  std::string value;  // the authored path
+  std::string source; // the file it resolves to, empty if none
+};
+
+// Returns the token inputs of the active OmniGraph nodes with the files they resolve to.
+// They are anchored at their authoring layer, as the runtime does (rtx_graph_usd_parser.cpp, resolveAssetPath).
+std::vector<GraphInputFile> findGraphInputFiles(const pxr::UsdStageRefPtr& stage) {
+  static const pxr::TfToken kGraphNodeType("OmniGraphNode");
+
+  pxr::ArResolver& resolver = pxr::ArGetResolver();
+  std::vector<GraphInputFile> files;
+
+  // Note: overs are visited too, replacement graphs sit under over prims
+  for (const pxr::UsdPrim& prim : pxr::UsdPrimRange::Stage(stage, pxr::UsdPrimIsActive)) {
+    if (prim.GetTypeName() != kGraphNodeType) {
+      continue;
+    }
+
+    for (const pxr::UsdAttribute& attr : prim.GetAttributes()) {
+      pxr::TfToken value;
+      if (!pxr::TfStringStartsWith(attr.GetName().GetString(), "inputs:") ||
+          attr.GetTypeName() != pxr::SdfValueTypeNames->Token || !attr.Get(&value) || value.IsEmpty()) {
+        continue;
+      }
+
+      const auto propertyStack = attr.GetPropertyStack(pxr::UsdTimeCode::Default());
+      if (propertyStack.empty()) {
+        continue;
+      }
+
+      const pxr::ArResolvedPath layerPath(propertyStack.front()->GetLayer()->GetRealPath());
+      const std::string source = resolver.Resolve(resolver.CreateIdentifier(value.GetString(), layerPath));
+
+      files.push_back({ attr.GetPath().GetString(), value.GetString(), source });
+    }
+  }
+
+  return files;
+}
+
+// Returns whether the file is inside the folder, which ends with a separator
+bool isInFolder(const std::string& file, const std::string& folder) {
+  const std::string filePath = std::filesystem::path(file).make_preferred().string();
+  const std::string folderPath = std::filesystem::path(folder).make_preferred().string();
+  return _strnicmp(filePath.c_str(), folderPath.c_str(), folderPath.length()) == 0;
+}
+
+} // namespace
 
 class UsdProcessor {
 public:
@@ -1204,6 +1259,62 @@ class UsdgConverter : public UsdProcessor {
     }
   }
 
+  // Copies the files graph inputs point at (e.g. RtxOptionLayer configs) next to the package.
+  // In a package, the runtime anchors a layer's relative path at the package folder, so the copies sit where it looks.
+  void copyGraphInputFiles(const pxr::UsdStageRefPtr& stage) {
+    const std::filesystem::path packageDir = std::filesystem::absolute(m_package->getBaseFilename()).parent_path();
+    std::error_code error;
+    // The package folder may be the mod folder found through a symlink
+    const bool packingIntoModFolder =
+      isInFolder((packageDir / "").string(), m_basePath) || std::filesystem::equivalent(packageDir, m_basePath, error);
+    std::unordered_map<std::string, std::string> sourceByTarget;
+
+    for (const GraphInputFile& file : findGraphInputFiles(stage)) {
+      // Hash, enum and option name inputs are tokens too, so only values that look like paths are reported
+      if (file.source.empty()) {
+        if (file.value.find_first_of("/\\") != std::string::npos || pxr::TfStringEndsWith(file.input, "Path")) {
+          Logger::warn(str::format("Graph input ", file.input, " = '", file.value, "' does not resolve to a file."));
+        }
+        continue;
+      }
+
+      // Layers are in the package already
+      if (!std::filesystem::is_regular_file(file.source, error) || pxr::SdfFileFormat::FindByExtension(file.source)) {
+        continue;
+      }
+
+      // Only the mod's own files are copied, and only into the package folder
+      const std::filesystem::path relative = std::filesystem::path(file.value).lexically_normal();
+      if (relative.has_root_path() || *relative.begin() == ".." || !isInFolder(file.source, m_basePath)) {
+        Logger::warn(str::format("Graph input ", file.input, " = '", file.value, "' is outside the mod folder, not copied."));
+        continue;
+      }
+
+      const std::filesystem::path target = packageDir / relative;
+      if (std::filesystem::equivalent(file.source, target, error)) {
+        continue;
+      }
+
+      // A target holds one file, and a file of the mod is never replaced
+      const auto [entry, isNewTarget] = sourceByTarget.emplace(target.string(), file.source);
+      if (!isNewTarget && entry->second == file.source) {
+        continue;
+      }
+      if (!isNewTarget || (packingIntoModFolder && std::filesystem::exists(target, error))) {
+        Logger::warn(str::format("Graph input ", file.input, " = '", file.value, "' would replace ", target.string(), ", not copied."));
+        continue;
+      }
+
+      std::filesystem::create_directories(target.parent_path(), error);
+      if (!std::filesystem::copy_file(file.source, target, std::filesystem::copy_options::overwrite_existing, error)) {
+        Logger::err(str::format("Unable to copy graph input file ", file.source, " to ", target.string(), ": ", error.message()));
+        continue;
+      }
+
+      Logger::info(str::format("Copied graph input file: ", relative.string()));
+    }
+  }
+
   void processStageLayers(const pxr::UsdStageRefPtr& stage) {
     auto rootLayer = stage->GetRootLayer();
 
@@ -1529,6 +1640,8 @@ public:
 
     // Process layers and finalize the package
     if (kConvertingToUsdg) {
+      // Note: before the layers, as with -binary they point the stage at layer files that do not exist yet
+      copyGraphInputFiles(stage);
       processStageLayers(stage);
 
       // Carry over the unchanged assets of the original package
