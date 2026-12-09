@@ -341,6 +341,10 @@ exe = executable('test_visible_set_serialize', files('test_visible_set_serialize
 test('test_visible_set_serialize', exe, env: test_env)
 tests += exe
 
+exe = executable('test_sentry_database', files('test_sentry_database.cpp'), include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_sentry_database', exe, env: test_env)
+tests += exe
+
 exe = executable('test_particle_object_picking', files('test_particle_object_picking.cpp'),
   include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_particle_object_picking', exe, env: test_env)
