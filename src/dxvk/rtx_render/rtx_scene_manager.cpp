@@ -25,6 +25,7 @@
 
 #include "rtx_asset_replacer.h"
 #include "rtx_scene_manager.h"
+#include "rtx_sky_compositor.h"
 #include "rtx_opacity_micromap_manager.h"
 #include "dxvk_device.h"
 #include "dxvk_context.h"
@@ -148,6 +149,7 @@ namespace dxvk {
     , m_bindlessResourceManager(device)
     , m_pReplacer(new AssetReplacer())
     , m_terrainBaker(new TerrainBaker())
+    , m_skyCompositor(new RtxSkyCompositor(device))
     , m_gpuResidentScene(gpuResidentScene() ? std::make_unique<GpuResidentScene>(device) : nullptr)
     , m_cameraManager(device)
     , m_uniqueObjectSearchDistance(RtxOptions::uniqueObjectDistance()) {
@@ -1516,6 +1518,7 @@ namespace dxvk {
     updateSlot(geo.normalBuffer,           geo.normalBufferIndex);
     updateSlot(geo.color0Buffer,           geo.color0BufferIndex);
     updateSlot(geo.texcoordBuffer,         geo.texcoordBufferIndex);
+    updateSlot(geo.texcoordBoundsBuffer,   geo.texcoordBoundsBufferIndex);
     updateSlot(geo.positionBuffer,         geo.positionBufferIndex);
     updateSlot(geo.previousPositionBuffer, geo.previousPositionBufferIndex);
     updateSlot(geo.particlePickingBuffer,  geo.particlePickingBufferIndex);
@@ -1542,6 +1545,7 @@ namespace dxvk {
     releaseSlot(geo.normalBufferIndex);
     releaseSlot(geo.color0BufferIndex);
     releaseSlot(geo.texcoordBufferIndex);
+    releaseSlot(geo.texcoordBoundsBufferIndex);
     releaseSlot(geo.positionBufferIndex);
     releaseSlot(geo.previousPositionBufferIndex);
     releaseSlot(geo.particlePickingBufferIndex);
@@ -3150,6 +3154,11 @@ namespace dxvk {
     if (!state.gpuInstancingTransforms.empty()) {
       state.drawCall.modifyTransformData().instancesToObject =
         std::make_shared<const std::vector<Matrix4>>(std::move(state.gpuInstancingTransforms));
+    }
+
+    if (state.categories.test(InstanceCategories::Sky)) {
+      static_cast<RtxContext*>(ctx.ptr())->queueExternalSkyDraw(std::move(state));
+      return;
     }
 
     const auto submeshesRef = m_pReplacer->accessExternalMesh(state.mesh);

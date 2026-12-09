@@ -85,6 +85,13 @@ namespace dxvk {
         {DEBUG_VIEW_TEXCOORDS, "Texture Coordinates"},
         {DEBUG_VIEW_TEXCOORDS_GRADIENT_X, "Texture Coordinates Gradient X"},
         {DEBUG_VIEW_TEXCOORDS_GRADIENT_Y, "Texture Coordinates Gradient Y"},
+        {DEBUG_VIEW_TEXCOORD_BOUNDS_LOCAL_UV, "Texture Coordinate Bounds Local UV",
+                                               "Visualizes UVs relative to their texture-coordinate bounds.\n"
+                                               "Red is local U, green is local V. Missing or disabled bounds fall back to whole-texture UVs."},
+        {DEBUG_VIEW_HAS_TEXCOORD_BOUNDS, "Has Texture Coordinate Bounds",
+                                          "Green indicates surfaces with texture-coordinate bounds; red indicates surfaces without bounds."},
+        {DEBUG_VIEW_TEXCOORD_BOUNDS_HASH, "Texture Coordinate Bounds Hash",
+                                           "Visualizes the active texture-coordinate bounds as a stable hash color."},
         {DEBUG_VIEW_TEXCOORD_GENERATION_MODE, "Texture Coordinates Generation Mode"},
         {DEBUG_VIEW_EYE_REGIONS, "Eye Regions (whites/cornea/iris)",
                                 "Colors the regions eye shading distinguishes, blended over the diffuse albedo:\n"

@@ -25,8 +25,8 @@
 #include "rtx/utility/sampling.slangh"
 #include "rtx/concept/light/light_helper.slangh"
 
-// The environment light that volumetric ReSTIR samples has the radiance of a ray miss: the active dome light, otherwise the sky probe.
-// Requires SkyProbe and LinearWrapSampler to be declared by the including pass.
+// The environment light that volumetric ReSTIR samples has the radiance of a ray miss, which the sky probe holds.
+// Requires SkyProbe to be declared by the including pass.
 
 // Returns the environment light sample that a pair of uniform light sample coordinates selects, seen from a position.
 // The coordinates select a direction uniformly over the hemisphere above the horizon or over the whole sphere, see rtx.volumetrics.environmentLightSamplingDistribution.
@@ -69,15 +69,7 @@ LightSample environmentLightSampleVolume(float2 sampleCoordinates, vec3 position
   lightSample.position = position + worldDirection * float16Max;
   lightSample.normal = -worldDirection;
   lightSample.solidAnglePdf = solidAnglePdf;
-
-  if (cb.domeLightArgs.active)
-  {
-    lightSample.radiance = cb.domeLightArgs.radiance * sampleDomeLightTexture(LinearWrapSampler, worldDirection, cb.domeLightArgs.textureIndex, cb.domeLightArgs.worldToLightTransform);
-  }
-  else
-  {
-    lightSample.radiance = cb.skyBrightness * SkyProbe.SampleLevel(worldDirection, 0);
-  }
+  lightSample.radiance = cb.skyBrightness * SkyProbe.SampleLevel(worldDirection, 0);
 
   return lightSample;
 }

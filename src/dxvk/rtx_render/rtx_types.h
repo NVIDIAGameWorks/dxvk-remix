@@ -40,6 +40,7 @@
 
 using remixapi_MaterialHandle = struct remixapi_MaterialHandle_T*;
 using remixapi_MeshHandle = struct remixapi_MeshHandle_T*;
+using remixapi_TextureHandle = struct remixapi_TextureHandle_T*;
 
 namespace dxvk 
 {
@@ -376,6 +377,7 @@ struct RaytraceGeometry {
   RaytraceBuffer normalBuffer;
   RaytraceBuffer texcoordBuffer;
   RaytraceBuffer color0Buffer;
+  RaytraceBuffer texcoordBoundsBuffer;
   RaytraceBuffer indexBuffer;
   RaytraceBuffer particlePickingBuffer;
   uint16_t particlePickingPrimitivesPerParticle = 0;
@@ -385,6 +387,7 @@ struct RaytraceGeometry {
   uint32_t normalBufferIndex = kSurfaceInvalidBufferIndex;
   uint32_t texcoordBufferIndex = kSurfaceInvalidBufferIndex;
   uint32_t color0BufferIndex = kSurfaceInvalidBufferIndex;
+  uint32_t texcoordBoundsBufferIndex = kSurfaceInvalidBufferIndex;
   uint32_t indexBufferIndex = kSurfaceInvalidBufferIndex;
   uint32_t particlePickingBufferIndex = kSurfaceInvalidBufferIndex;
 
@@ -439,6 +442,7 @@ struct RasterGeometry {
   RasterBuffer normalBuffer;
   RasterBuffer texcoordBuffer;
   RasterBuffer color0Buffer;
+  RasterBuffer texcoordBoundsBuffer;
   RasterBuffer indexBuffer;
   RasterBuffer blendWeightBuffer;
   RasterBuffer blendIndicesBuffer;
@@ -489,6 +493,10 @@ struct RasterGeometry {
     if (color0Buffer.defined() && (!positionBuffer.matches(color0Buffer) || positionBuffer.stride() != color0Buffer.stride()))
       return false;
 
+    if (texcoordBoundsBuffer.defined() && (!positionBuffer.matches(texcoordBoundsBuffer) || positionBuffer.stride() != texcoordBoundsBuffer.stride())) {
+      return false;
+    }
+
     return true;
   }
 
@@ -506,6 +514,10 @@ struct RasterGeometry {
 
     if (color0Buffer.defined() && (color0Buffer.vertexFormat() != VK_FORMAT_B8G8R8A8_UNORM))
       return false;
+
+    if (texcoordBoundsBuffer.defined() && (texcoordBoundsBuffer.vertexFormat() != VK_FORMAT_R16G16B16A16_SFLOAT)) {
+      return false;
+    }
 
     return true;
   }
@@ -570,6 +582,9 @@ struct GeometryBufferData {
   uint32_t* vertexColorData;
   size_t vertexColorStride;
 
+  uint32_t* texcoordBoundsData;
+  size_t texcoordBoundsStride;
+
   GeometryBufferData(const RasterGeometry& geometryData) {
     if (geometryData.indexBuffer.defined()) {
       constexpr size_t indexSize = sizeof(uint16_t);
@@ -620,6 +635,15 @@ struct GeometryBufferData {
       vertexColorStride = 0;
       vertexColorData = nullptr;
     }
+
+    if (geometryData.texcoordBoundsBuffer.defined()) {
+      constexpr size_t texcoordBoundsSubElementSize = sizeof(std::uint32_t);
+      texcoordBoundsStride = geometryData.texcoordBoundsBuffer.stride() / texcoordBoundsSubElementSize;
+      texcoordBoundsData = (uint32_t*) geometryData.texcoordBoundsBuffer.mapPtr((size_t) geometryData.texcoordBoundsBuffer.offsetFromSlice());
+    } else {
+      texcoordBoundsStride = 0;
+      texcoordBoundsData = nullptr;
+    }
   }
 
   uint16_t getIndex(uint32_t i) const {
@@ -640,6 +664,10 @@ struct GeometryBufferData {
 
   uint32_t& getVertexColor(uint32_t index) const {
     return vertexColorData[index * vertexColorStride];
+  }
+
+  uint32_t* getTexcoordBounds(uint32_t index) const {
+    return &texcoordBoundsData[index * texcoordBoundsStride];
   }
 };
 

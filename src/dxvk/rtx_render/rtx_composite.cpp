@@ -393,16 +393,8 @@ namespace dxvk {
     ctx->bindResourceView(COMPOSITE_RAY_RECONSTRUCTION_HIT_DISTANCE_OUTPUT,
       ctx->useRayReconstruction() ? rtOutput.m_rayReconstructionHitDistance.view(Resources::AccessType::Write) : nullptr, nullptr);
     ctx->bindResourceView(COMPOSITE_DLSS_NR_CONTROL_MASK_OUTPUT, rtOutput.m_controlMask.view, nullptr);
-    const DomeLightArgs& domeLightArgs = sceneManager.getLightManager().getDomeLightArgs();
     ctx->bindResourceSampler(COMPOSITE_SKY_LIGHT_TEXTURE, linearSampler);
-    if (domeLightArgs.active && domeLightArgs.textureIndex != BINDING_INDEX_INVALID) {
-      RtxTextureManager& texManager = ctx->getCommonObjects()->getTextureManager();
-      const TextureRef& domeLightTex = texManager.getTextureTable()[domeLightArgs.textureIndex];
-      
-      ctx->bindResourceView(COMPOSITE_SKY_LIGHT_TEXTURE, domeLightTex.getImageView(), nullptr);
-    } else {
-      ctx->bindResourceView(COMPOSITE_SKY_LIGHT_TEXTURE, ctx->getResourceManager().getSkyMatte(ctx).view, nullptr);
-    }
+    ctx->bindResourceView(COMPOSITE_SKY_LIGHT_TEXTURE, ctx->getResourceManager().getSkyMatte(ctx).view, nullptr);
     ctx->bindResourceView(COMPOSITE_SKY_PROBE_TEXTURE, ctx->getResourceManager().getSkyProbe(ctx).view, nullptr);
     ctx->bindResourceSampler(COMPOSITE_SKY_PROBE_TEXTURE, linearSampler);
 
@@ -509,7 +501,6 @@ namespace dxvk {
     memcpy(&compositeArgs.rayPortalHitInfos[0], &portalData.rayPortalHitInfos, sizeof(portalData.rayPortalHitInfos));
     memcpy(&compositeArgs.rayPortalHitInfos[maxRayPortalCount], &portalData.previousRayPortalHitInfos, sizeof(portalData.previousRayPortalHitInfos));
 
-    compositeArgs.domeLightArgs = domeLightArgs;
     compositeArgs.skyBrightness = RtxOptions::skyBrightness();
     compositeArgs.skyUseProbeForPrimaryRays = skyUseProbeForPrimaryRays();
 

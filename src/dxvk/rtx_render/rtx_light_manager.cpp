@@ -535,28 +535,7 @@ namespace dxvk {
     if (m_currentActiveLightCount == 0)
       clear();
 
-    // Generate a GPU dome light if necessary
-    {
-      // reset state
-      m_gpuDomeLightArgs.active = false;
-      m_gpuDomeLightArgs.radiance = Vector3(0.0f);
-      m_gpuDomeLightArgs.textureIndex = BINDING_INDEX_INVALID;
-      DomeLight activeDomeLight;
-      if (getActiveDomeLight(activeDomeLight)) {
-        // Ensures a texture stays in VidMem
-        SceneManager& sceneManager = device()->getCommon()->getSceneManager();
-        sceneManager.trackTexture(activeDomeLight.texture, m_gpuDomeLightArgs.textureIndex, true, false);
-
-        if (m_gpuDomeLightArgs.textureIndex != BINDING_INDEX_INVALID) {
-          m_gpuDomeLightArgs.active = true;
-          m_gpuDomeLightArgs.radiance = activeDomeLight.radiance;
-          m_gpuDomeLightArgs.worldToLightTransform = activeDomeLight.worldToLight;
-        }
-      }
-    }
-
     // Reset external active light list.
-    m_externalActiveDomeLight = nullptr;
     m_externalActiveLightList.clear();
   }
 
@@ -809,38 +788,9 @@ namespace dxvk {
     m_externalDomeLights.erase(handle);
   }
 
-  bool LightManager::getActiveDomeLight(DomeLight& domeLightOut) {
-    if (m_externalActiveDomeLight == nullptr) {
-      return false;
-    }
-
-    if (m_externalDomeLights.size() == 0) {
-      m_externalActiveDomeLight = nullptr;
-      return false;
-    }
-
-    auto found = m_externalDomeLights.find(m_externalActiveDomeLight);
-    if (found == m_externalDomeLights.end()) {
-      // Invalid active dome light, reset it
-      m_externalActiveDomeLight = nullptr;
-      return false;
-    }
-
-    domeLightOut = found->second;
-
-    return true;
-  }
-
-  const DomeLightArgs& LightManager::getDomeLightArgs() {
-    const remixapi_LightHandle activeDomeLightHandle = m_externalActiveDomeLight;
-    DomeLight activeDomeLight;
-    if (!getActiveDomeLight(activeDomeLight) && activeDomeLightHandle != nullptr) {
-      m_gpuDomeLightArgs.active = false;
-      m_gpuDomeLightArgs.radiance = Vector3(0.0f);
-      m_gpuDomeLightArgs.textureIndex = BINDING_INDEX_INVALID;
-    }
-
-    return m_gpuDomeLightArgs;
+  const DomeLight* LightManager::getExternalDomeLight(remixapi_LightHandle handle) const {
+    const auto found = m_externalDomeLights.find(handle);
+    return found != m_externalDomeLights.end() ? &found->second : nullptr;
   }
 
   void LightManager::addExternalDomeLight(remixapi_LightHandle handle, const DomeLight& domeLight) {
@@ -857,8 +807,6 @@ namespace dxvk {
   void LightManager::addExternalLightInstance(remixapi_LightHandle enabledLight) {
     if (m_externalLights.find(enabledLight) != m_externalLights.end()) {
       m_externalActiveLightList.insert(enabledLight);
-    } else if (m_externalDomeLights.find(enabledLight) != m_externalDomeLights.end() && m_externalActiveDomeLight == nullptr) {
-      m_externalActiveDomeLight = enabledLight;
     }
   }
 

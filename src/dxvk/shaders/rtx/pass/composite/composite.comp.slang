@@ -43,13 +43,6 @@
 #include "rtx/pass/sparse_rendering/sparse_rendering.slangh"
 #include "rtx/pass/sparse_rendering/compact_active_pixels.slangh"
 
-float3 sampleDomeLightTexture(Sampler2D<float3> DomeLight, float3 worldDirection, float4x4 worldToDomeLightTransform)
-{
-  float3 domeSampleDirection = mul(worldToDomeLightTransform, float4(worldDirection, 0.0f)).xyz;
-  float2 sampleUV = cartesianDirectionToLatLongSphere(domeSampleDirection);
-  return DomeLight.SampleLevel(sampleUV, 0).xyz;
-}
-
 void preCompositeDebugView(uint2 pixelCoordinate, uint2 compactedCoordinate, bool pixelIsActive)
 {
   // Debug views that need to run before the active early-out so they cover every pixel.
@@ -622,11 +615,7 @@ void applySkyContribution(
   }
 
   vec3 skyContribution;
-  if (cb.domeLightArgs.active)
-  {
-    skyContribution = cb.domeLightArgs.radiance * sampleDomeLightTexture(SkyLight, primaryRayDirections.worldDirection, cb.domeLightArgs.worldToLightTransform) * volumeAttenuation;
-  }
-  else if (cb.skyUseProbeForPrimaryRays)
+  if (cb.skyUseProbeForPrimaryRays)
   {
     skyContribution = cb.skyBrightness * SkyProbe.SampleLevel(primaryRayDirections.worldDirection, 0) * volumeAttenuation;
   }

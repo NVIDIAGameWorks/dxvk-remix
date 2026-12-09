@@ -32,7 +32,6 @@
 
 struct CompositeArgs {
   Camera camera;
-  DomeLightArgs domeLightArgs;
   RayPortalHitInfo rayPortalHitInfos[maxRayPortalCount * 2];
   VolumeArgs volumeArgs;
   AccumulationArgs accumulationArgs;

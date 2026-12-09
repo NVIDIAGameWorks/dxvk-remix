@@ -47,6 +47,7 @@ namespace interleaver {
     // Passthrough format mapping
     VK_FORMAT_B8G8R8A8_UNORM = 44,
     VK_FORMAT_R16G16_SFLOAT = 83,
+    VK_FORMAT_R16G16B16A16_SFLOAT = 97,
     VK_FORMAT_R32G32_SFLOAT = 103,
     VK_FORMAT_R32G32B32_SFLOAT = 106,
     VK_FORMAT_R32G32B32A32_SFLOAT = 109,
@@ -119,7 +120,16 @@ namespace interleaver {
     return uint3(1,1,1);
   }
 
-  void interleave(const uint32_t idx, WriteBuffer(float) dst, ReadBuffer(float) srcPosition, ReadBuffer(float) srcNormal, ReadBuffer(float) srcTexcoord, ReadBuffer(uint32_t) srcColor0, const InterleaveGeometryArgs cb) {
+  uint2 convertTexcoordBounds(uint32_t format, ReadBuffer(uint32_t) input, uint32_t index) {
+    switch (format) {
+    case SupportedVkFormats::VK_FORMAT_R16G16B16A16_SFLOAT:
+      // Passthrough two packed half2 words: [minU, minV] and [maxU, maxV].
+      return uint2(input[index], input[index + 1]);
+    }
+    return uint2(0, 0);
+  }
+
+  void interleave(const uint32_t idx, WriteBuffer(float) dst, ReadBuffer(float) srcPosition, ReadBuffer(float) srcNormal, ReadBuffer(float) srcTexcoord, ReadBuffer(uint32_t) srcColor0, ReadBuffer(uint32_t) srcTexcoordBounds, const InterleaveGeometryArgs cb) {
     const uint32_t srcVertexIndex = idx + cb.minVertexIndex;
 
     uint32_t writeOffset = 0;
@@ -150,6 +160,12 @@ namespace interleaver {
     if (cb.hasColor0) {
       uint3 color0 = convert(cb.color0Format, srcColor0, srcVertexIndex * cb.color0Stride + cb.color0Offset);
       dst[idx * cb.outputStride + writeOffset++] = asfloat(color0.x);
+    }
+
+    if (cb.hasTexcoordBounds) {
+      uint2 texcoordBounds = convertTexcoordBounds(cb.texcoordBoundsFormat, srcTexcoordBounds, srcVertexIndex * cb.texcoordBoundsStride + cb.texcoordBoundsOffset);
+      dst[idx * cb.outputStride + writeOffset++] = asfloat(texcoordBounds.x);
+      dst[idx * cb.outputStride + writeOffset++] = asfloat(texcoordBounds.y);
     }
   }
 }

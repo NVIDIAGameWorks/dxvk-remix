@@ -28,16 +28,24 @@
 // The panels form a 3 x 3 grid in front of the camera. Each one checks one kind of call:
 //   Row 0: a retained instance (green), an instance moved into place by SceneInstanceUpdate (blue),
 //          and a removed instance (dark).
-//   Row 1: a material that UpdateMaterial turns from red to green, a frame-local instance (blue),
-//          and an emissive texture with a red left half and a blue right half.
+//   Row 1: a material that UpdateMaterial turns from red to green,
+//          a frame-local instance of the textured panel whose UV bounds wrap its left half to the blue half,
+//          and an emissive texture from CreateTextureFromFile with a red left half and a blue right half.
 //   Row 2: a diffuse panel lit by a retained light that SceneLightUpdate turns from red to green,
 //          a diffuse panel whose retained light SceneLightRemove removes (dark),
-//          and a panel whose mesh and material are destroyed and created again in green.
+//          and a panel whose mesh and material are destroyed and created again with the texture of the textured panel.
+//          The re-created material uses a second handle for that file, after DestroyTexture released the first one.
+//          The panel shows the texture only if the second handle kept it loaded.
 // With --defaultScene, test_remix_api_runtime_app.py sets REMIX_TEST_DEFAULT_SCENE and leaves rtx.gpuResidentScene disabled.
 // The app then draws only the two retained-light panels of row 2, with DrawInstance every frame.
+// Every mesh has hash 0. A third panel mesh is created and destroyed before the first frame,
+// so the lit panel also shows that the runtime gave the meshes distinct handles.
+// Both modes also create a texture from a missing file and destroy it.
+// The server never maps that handle, so the destroy must not stop the server.
 // The camera comes from a D3D9 draw, as the bridge does not forward SetupCamera.
 // While the GPU-resident scene is enabled, that draw only sets the camera and is not ray traced.
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <fstream>
@@ -70,7 +78,7 @@ namespace {
   remixapi_Interface g_remix = {};
   bool g_passed = true;
   bool g_defaultScene = false;
-  // The default scene path uses the hashes as handles, and the GPU-resident scene ignores them.
+  // The default scene path uses the material hashes as handles, and the GPU-resident scene ignores them.
   uint64_t g_nextHash = 1;
 
   void checkStatus(const remixapi_ErrorCode status, const char* what) {
@@ -175,7 +183,7 @@ namespace {
     return info;
   }
 
-  remixapi_MaterialHandle createEmissiveMaterial(const remixapi_Float3D color, const wchar_t* emissiveTexture = nullptr) {
+  remixapi_MaterialHandle createEmissiveMaterial(const remixapi_Float3D color, const remixapi_TextureHandle emissiveTexture = nullptr) {
     remixapi_MaterialInfoOpaqueEXT opaque = makeOpaque({ 0.0f, 0.0f, 0.0f });
     remixapi_MaterialInfo info = makeMaterialInfo(opaque);
     info.emissiveColorConstant = color;
@@ -186,15 +194,23 @@ namespace {
     return material;
   }
 
+  // Holds the half-float UV bounds that select the right half of a texture, as min.u, min.v, max.u and max.v.
+  constexpr uint16_t kRightHalfTexcoordBounds[4] = { 0x3800, 0x0000, 0x3C00, 0x3C00 };
+
   // A square panel around the origin, facing the camera.
-  remixapi_MeshHandle createPanel(const remixapi_MaterialHandle material) {
+  remixapi_MeshHandle createPanel(const remixapi_MaterialHandle material, const uint16_t* texcoordBounds = nullptr) {
     const float s = kPanelHalfSize;
-    const remixapi_HardcodedVertex vertices[4] = {
+    remixapi_HardcodedVertex vertices[4] = {
       { { -s, -s, 0.0f }, { 0.0f, 0.0f, -1.0f }, { 0.0f, 1.0f }, 0xFFFFFFFF },
       { {  s, -s, 0.0f }, { 0.0f, 0.0f, -1.0f }, { 1.0f, 1.0f }, 0xFFFFFFFF },
       { {  s,  s, 0.0f }, { 0.0f, 0.0f, -1.0f }, { 1.0f, 0.0f }, 0xFFFFFFFF },
       { { -s,  s, 0.0f }, { 0.0f, 0.0f, -1.0f }, { 0.0f, 0.0f }, 0xFFFFFFFF },
     };
+    if (texcoordBounds != nullptr) {
+      for (remixapi_HardcodedVertex& vertex : vertices) {
+        std::copy(texcoordBounds, texcoordBounds + 4, vertex.texcoordBounds);
+      }
+    }
     const uint32_t indices[6] = { 0, 2, 1, 0, 3, 2 };
     remixapi_MeshInfoSurfaceTriangles surface = {};
     surface.vertices_values = vertices;
@@ -202,9 +218,13 @@ namespace {
     surface.indices_values = indices;
     surface.indices_count = 6;
     surface.material = material;
+    if (texcoordBounds != nullptr) {
+      surface.flags = REMIXAPI_MESH_INFO_SURFACE_TRIANGLES_BIT_TEXCOORD_BOUNDS;
+    }
     remixapi_MeshInfo info = {};
     info.sType = REMIXAPI_STRUCT_TYPE_MESH_INFO;
-    info.hash = g_nextHash++;
+    // The runtime creates the mesh handles, so meshes do not need distinct hashes.
+    info.hash = 0;
     info.surfaces_values = &surface;
     info.surfaces_count = 1;
     remixapi_MeshHandle mesh = nullptr;
@@ -281,6 +301,8 @@ namespace {
     remixapi_MeshHandle unlit = nullptr;
     remixapi_MaterialHandle updatedMaterial = nullptr;
     remixapi_MaterialHandle recreatedMaterial = nullptr;
+    remixapi_TextureHandle texture = nullptr;
+    remixapi_TextureHandle sameFileTexture = nullptr;
     std::vector<remixapi_MaterialHandle> materials;
     std::vector<remixapi_SceneInstanceHandle> instances;
     remixapi_SceneInstanceHandle movedInstance = nullptr;
@@ -318,11 +340,18 @@ namespace {
   }
 
   void createScene(Scene& scene, const std::wstring& texturePath) {
+    // The bridge client returns success before the server's create fails.
+    remixapi_TextureHandle missingTexture = nullptr;
+    const std::wstring missingPath = exeDirectory() + L"missing_texture.dds";
+    checkStatus(g_remix.CreateTextureFromFile(missingPath.c_str(), &missingTexture), "CreateTextureFromFile(missing file)");
+    checkStatus(g_remix.DestroyTexture(missingTexture), "DestroyTexture(missing file)");
+
     if (g_defaultScene) {
       const remixapi_MaterialHandle diffuse = createDiffuseMaterial();
       scene.materials = { diffuse };
       scene.lit = createPanel(diffuse);
       scene.unlit = createPanel(diffuse);
+      checkStatus(g_remix.DestroyMesh(createPanel(diffuse)), "DestroyMesh(same hash)");
       addLights(scene);
       return;
     }
@@ -330,9 +359,11 @@ namespace {
     const remixapi_MaterialHandle green = createEmissiveMaterial({ 0.0f, 1.0f, 0.0f });
     const remixapi_MaterialHandle blue = createEmissiveMaterial({ 0.0f, 0.0f, 1.0f });
     const remixapi_MaterialHandle red = createEmissiveMaterial({ 1.0f, 0.0f, 0.0f });
-    const remixapi_MaterialHandle textured = createEmissiveMaterial({ 1.0f, 1.0f, 1.0f }, texturePath.c_str());
+    checkStatus(g_remix.CreateTextureFromFile(texturePath.c_str(), &scene.texture), "CreateTextureFromFile");
+    checkStatus(g_remix.CreateTextureFromFile(texturePath.c_str(), &scene.sameFileTexture), "CreateTextureFromFile(same file)");
+    const remixapi_MaterialHandle textured = createEmissiveMaterial({ 1.0f, 1.0f, 1.0f }, scene.texture);
     scene.updatedMaterial = createEmissiveMaterial({ 1.0f, 0.0f, 0.0f });
-    scene.recreatedMaterial = createEmissiveMaterial({ 1.0f, 0.0f, 0.0f });
+    scene.recreatedMaterial = createEmissiveMaterial({ 0.0f, 1.0f, 0.0f });
     const remixapi_MaterialHandle diffuse = createDiffuseMaterial();
     scene.materials = { green, blue, red, textured, scene.updatedMaterial, diffuse };
 
@@ -340,7 +371,7 @@ namespace {
     scene.moved = createPanel(blue);
     scene.removed = createPanel(red);
     scene.updatedMaterialPanel = createPanel(scene.updatedMaterial);
-    scene.frameLocal = createPanel(blue);
+    scene.frameLocal = createPanel(textured, kRightHalfTexcoordBounds);
     scene.textured = createPanel(textured);
     scene.recreated = createPanel(scene.recreatedMaterial);
     scene.lit = createPanel(diffuse);
@@ -381,7 +412,9 @@ namespace {
     checkStatus(g_remix.SceneInstanceRemove(scene.recreatedInstance), "SceneInstanceRemove(recreated)");
     checkStatus(g_remix.DestroyMesh(scene.recreated), "DestroyMesh(recreated)");
     checkStatus(g_remix.DestroyMaterial(scene.recreatedMaterial), "DestroyMaterial(recreated)");
-    scene.recreatedMaterial = createEmissiveMaterial({ 0.0f, 1.0f, 0.0f });
+    checkStatus(g_remix.DestroyTexture(scene.texture), "DestroyTexture");
+    scene.texture = nullptr;
+    scene.recreatedMaterial = createEmissiveMaterial({ 1.0f, 1.0f, 1.0f }, scene.sameFileTexture);
     scene.recreated = createPanel(scene.recreatedMaterial);
     scene.recreatedInstance = addInstance(scene.recreated, panelCenter(2, 2));
   }
@@ -418,6 +451,7 @@ namespace {
     for (const remixapi_MaterialHandle material : scene.materials) {
       checkStatus(g_remix.DestroyMaterial(material), "DestroyMaterial");
     }
+    checkStatus(g_remix.DestroyTexture(scene.sameFileTexture), "DestroyTexture(same file)");
   }
 
   // Draws one small triangle far away, which gives Remix the camera.

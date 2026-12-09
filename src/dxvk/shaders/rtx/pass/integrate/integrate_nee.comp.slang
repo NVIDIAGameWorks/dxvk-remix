@@ -236,13 +236,20 @@ void main(uint2 dispatchThreadId : SV_DispatchThreadID, uint3 groupId : SV_Group
         rayMask |= (cb.enableIndirectAlphaBlendShadows) ? OBJECT_MASK_ALPHA_BLEND : 0;
 
         bool pomOpaqueSurfaceEncountered = cb.pomEnableNEECache && opaqueSurfaceMaterialInteractionHasHeightTexture(opaqueSurfaceMaterialInteraction);
+        float4 texcoordBounds = 0..xxxx;
+        if (cb.enableUvBoundsLooping)
+        {
+          texcoordBounds = SharedTextureCoordBounds[compactedCoordinate];
+        }
+
         isVisible = evalNEESecondary(
           lightSample, invalidRayPortalIndex, geometryFlags.portalSpace, rayMask, pomOpaqueSurfaceEncountered,
           geometryFlags.isViewModel, primaryRay,
           minimalRayInteraction, minimalSurfaceInteraction, opaqueSurfaceMaterialInteraction,
           diffuseLight, specularLight,
           SharedSurfaceIndex[compactedCoordinate],
-          SharedTextureCoord[compactedCoordinate]);
+          SharedTextureCoord[compactedCoordinate],
+          texcoordBounds);
 
         // Coordinate of a training path in NRC training pixel coordinate space
         uvec2 nrcTrainingPixelCoordinate;

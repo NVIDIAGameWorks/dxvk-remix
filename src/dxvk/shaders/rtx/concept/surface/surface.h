@@ -377,6 +377,25 @@ struct Surface
     set { data2.y = (data2.y & 0x00FFFFFF) | (uint32_t(newValue & 0xFF) << 24); }
   }
 
+  // Aliased with eyeOrigin, which is only meaningful for eye surfaces.
+  property uint texcoordBoundsOffset
+  {
+    get { return data15.x; }
+    set { data15.x = newValue; }
+  }
+
+  property uint16_t texcoordBoundsBufferIndex
+  {
+    get { return uint16_t(data15.y); }
+    set { data15.y = uint32_t(newValue); }
+  }
+
+  property uint8_t texcoordBoundsStride
+  {
+    get { return uint8_t(data15.z & 0xFF); }
+    set { data15.z = uint32_t(newValue); }
+  }
+
   property uint firstIndex
   {
     get { return (data2.z & 0xFFFFFF); }
@@ -588,6 +607,7 @@ struct SurfaceInteraction : MinimalSurfaceInteraction
 
   vec3 motion = 0..xxx;
   vec2 textureCoordinates = 0..xx;
+  vec4 textureCoordinateBounds = 0..xxxx;
   vec2 textureGradientX = 0..xx;
   vec2 textureGradientY = 0..xx;
   vec3 rawTangent = 0.f;

@@ -691,6 +691,8 @@ namespace dxvk {
     if (RemixGui::CollapsingHeader("Material Options (optional)", collapsingHeaderClosedFlags)) {
       ImGui::Indent();
 
+      RemixGui::Checkbox("Enable UV Bounds Looping", &MaterialOptions::enableUvBoundsLoopingObject());
+
       if (RemixGui::CollapsingHeader("Legacy Material Defaults", collapsingHeaderFlags)) {
         ImGui::Indent();
 

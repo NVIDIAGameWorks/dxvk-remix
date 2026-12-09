@@ -94,16 +94,6 @@ struct NeeCacheArgs {
   uint enableSpatialReuse;
 };
 
-struct DomeLightArgs {
-  mat4 worldToLightTransform;
-
-  vec3 radiance;
-  uint active;
-
-  uint3 pad0;
-  uint textureIndex;
-};
-
 struct SssArgs {
   uint enableThinOpaque;
   uint disableThinOpaqueInSecondaryRays;
@@ -182,7 +172,6 @@ struct RaytraceArgs {
 
   TerrainArgs terrainArgs;
   NeeCacheArgs neeCacheArgs;
-  DomeLightArgs domeLightArgs;
   NrcArgs nrcArgs;
   SharcArgs sharcArgs;
   SssArgs sssArgs;
@@ -310,6 +299,7 @@ struct RaytraceArgs {
   uint enablePlayerModelPrimaryShadows;
   uint enablePreviousTLAS;
   uint useIntersectionBillboardsOnPrimaryRays;
+  uint enableUvBoundsLooping;
 
   uint enableRtxdi;
   uint enableRtxdiPermutationSampling;

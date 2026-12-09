@@ -61,8 +61,8 @@
 #define REMIXAPI_VERSION_GET_PATCH(version) (((uint64_t)(version)      ) & (uint64_t)0xFFFF)
 
 #define REMIXAPI_VERSION_MAJOR 0
-#define REMIXAPI_VERSION_MINOR 6
-#define REMIXAPI_VERSION_PATCH 14
+#define REMIXAPI_VERSION_MINOR 7
+#define REMIXAPI_VERSION_PATCH 0
 
 
 // External
@@ -211,6 +211,7 @@ extern "C" {
   typedef struct remixapi_MaterialHandle_T* remixapi_MaterialHandle;
   typedef struct remixapi_MeshHandle_T* remixapi_MeshHandle;
   typedef struct remixapi_LightHandle_T* remixapi_LightHandle;
+  typedef struct remixapi_TextureHandle_T* remixapi_TextureHandle;
   typedef struct remixapi_SceneInstanceHandle_T* remixapi_SceneInstanceHandle;
   typedef struct remixapi_SceneLightHandle_T* remixapi_SceneLightHandle;
 
@@ -244,8 +245,8 @@ extern "C" {
   typedef struct remixapi_MaterialInfoOpaqueEXT {
     remixapi_StructType sType;
     void*               pNext;
-    remixapi_Path       roughnessTexture;
-    remixapi_Path       metallicTexture;
+    remixapi_TextureHandle roughnessTexture;
+    remixapi_TextureHandle metallicTexture;
     float               anisotropy;
     remixapi_Float3D    albedoConstant;
     float               opacityConstant;
@@ -254,7 +255,7 @@ extern "C" {
     remixapi_Bool       thinFilmThickness_hasvalue;
     float               thinFilmThickness_value;
     remixapi_Bool       alphaIsThinFilmThickness;
-    remixapi_Path       heightTexture;
+    remixapi_TextureHandle heightTexture;
     float               displaceIn;
     // If true, InstanceInfoBlendEXT is used as a source for alpha state
     remixapi_Bool       useDrawCallAlphaState;
@@ -281,9 +282,9 @@ extern "C" {
   typedef struct remixapi_MaterialInfoOpaqueSubsurfaceEXT {
     remixapi_StructType sType;
     void*               pNext;
-    remixapi_Path       subsurfaceTransmittanceTexture;
-    remixapi_Path       subsurfaceThicknessTexture;
-    remixapi_Path       subsurfaceSingleScatteringAlbedoTexture;
+    remixapi_TextureHandle subsurfaceTransmittanceTexture;
+    remixapi_TextureHandle subsurfaceThicknessTexture;
+    remixapi_TextureHandle subsurfaceSingleScatteringAlbedoTexture;
     remixapi_Float3D    subsurfaceTransmittanceColor;
     float               subsurfaceMeasurementDistance;
     remixapi_Float3D    subsurfaceSingleScatteringAlbedo;
@@ -292,13 +293,13 @@ extern "C" {
     remixapi_Float3D    subsurfaceRadius;
     float               subsurfaceRadiusScale;
     float               subsurfaceMaxSampleRadius;
-    remixapi_Path       subsurfaceRadiusTexture;
+    remixapi_TextureHandle subsurfaceRadiusTexture;
   } remixapi_MaterialInfoOpaqueSubsurfaceEXT;
 
   typedef struct remixapi_MaterialInfoTranslucentEXT {
     remixapi_StructType sType;
     void*               pNext;
-    remixapi_Path       transmittanceTexture;
+    remixapi_TextureHandle transmittanceTexture;
     float               refractiveIndex;
     remixapi_Float3D    transmittanceColor;
     float               transmittanceMeasurementDistance;
@@ -325,10 +326,10 @@ extern "C" {
     remixapi_StructType sType;
     void*               pNext;
     uint64_t            hash;
-    remixapi_Path       albedoTexture;
-    remixapi_Path       normalTexture;
-    remixapi_Path       tangentTexture;
-    remixapi_Path       emissiveTexture;
+    remixapi_TextureHandle albedoTexture;
+    remixapi_TextureHandle normalTexture;
+    remixapi_TextureHandle tangentTexture;
+    remixapi_TextureHandle emissiveTexture;
     float               emissiveIntensity;
     remixapi_Float3D    emissiveColorConstant;
     uint8_t             spriteSheetRow;
@@ -353,18 +354,31 @@ extern "C" {
     remixapi_MaterialHandle       handle,
     const remixapi_MaterialInfo*  info);
 
+  // Loads an image file and returns its handle. Each successful call needs its own DestroyTexture call.
+  // Returns REMIXAPI_ERROR_CODE_GENERAL_FAILURE when the file is missing or the GPU cannot sample its format.
+  typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_CreateTextureFromFile)(
+    remixapi_Path                 filePath,
+    remixapi_TextureHandle*       out_handle);
+
+  // Releases one CreateTextureFromFile call for the handle. The texture is removed with the last release.
+  // Materials and lights that were created before keep the texture they looked up.
+  typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_DestroyTexture)(
+    remixapi_TextureHandle        handle);
+
   typedef struct remixapi_HardcodedVertex {
     float    position[3];
     float    normal[3];
     float    texcoord[2];
     uint32_t color;
+    // Holds a texture atlas region as IEEE 754 half-floats, in the order min.u, min.v, max.u, max.v.
+    // It is read only for surfaces that set REMIXAPI_MESH_INFO_SURFACE_TRIANGLES_BIT_TEXCOORD_BOUNDS.
+    // With rtx.materials.enableUvBoundsLooping, texture coordinates wrap within the region.
+    uint16_t texcoordBounds[4];
     uint32_t _pad0;
     uint32_t _pad1;
     uint32_t _pad2;
     uint32_t _pad3;
     uint32_t _pad4;
-    uint32_t _pad5;
-    uint32_t _pad6;
   } remixapi_HardcodedVertex;
 
   typedef struct remixapi_MeshInfoSkinning {
@@ -379,6 +393,11 @@ extern "C" {
     uint32_t                        blendIndices_count;
   } remixapi_MeshInfoSkinning;
 
+  typedef enum remixapi_MeshInfoSurfaceTrianglesFlagBit {
+    REMIXAPI_MESH_INFO_SURFACE_TRIANGLES_BIT_TEXCOORD_BOUNDS = 1 << 0,
+  } remixapi_MeshInfoSurfaceTrianglesFlagBit;
+  typedef uint32_t remixapi_MeshInfoSurfaceTrianglesFlags;
+
   typedef struct remixapi_MeshInfoSurfaceTriangles {
     const remixapi_HardcodedVertex* vertices_values;
     uint64_t                        vertices_count;
@@ -387,17 +406,21 @@ extern "C" {
     remixapi_Bool                   skinning_hasvalue;
     remixapi_MeshInfoSkinning       skinning_value;
     remixapi_MaterialHandle         material;
+    remixapi_MeshInfoSurfaceTrianglesFlags flags;
+    uint64_t                               reserved; // Reserved for future use, must be 0
   } remixapi_MeshInfoSurfaceTriangles;
 
   typedef struct remixapi_MeshInfo {
     remixapi_StructType                      sType;
     void*                                    pNext;
+    // Deprecated. CreateMesh ignores it.
     uint64_t                                 hash;
     const remixapi_MeshInfoSurfaceTriangles* surfaces_values;
     uint32_t                                 surfaces_count;
   } remixapi_MeshInfo;
 
-  // While rtx.gpuResidentScene is enabled, 'hash' is ignored and Remix generates the handle.
+  // Remix generates the handle and ignores 'hash'.
+  // Returns REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS for a mesh without surfaces.
   typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_CreateMesh)(
     const remixapi_MeshInfo*  info,
     remixapi_MeshHandle*      out_handle);
@@ -783,7 +806,13 @@ extern "C" {
     remixapi_StructType             sType;
     void*                           pNext;
     remixapi_Transform              transform;
-    remixapi_Path                   colorTexture;
+    remixapi_TextureHandle          colorTexture;
+    // Fades the dome over the sky behind it, from 0 for invisible to 1 for fully applied.
+    // Values outside 0 to 1 are clamped, and CreateLight rejects a value that is not finite.
+    float                           opacity;
+    // Sets how the dome blends over the sky, with the blend types of materials. 0 is alpha blending.
+    // CreateLight rejects a value outside 0 to 10.
+    int                             blendType;
   } remixapi_LightInfoDomeEXT;
 
   // Attachable to remixapi_LightInfo.
@@ -970,6 +999,8 @@ extern "C" {
     PFN_remixapi_SceneLightAdd      SceneLightAdd;
     PFN_remixapi_SceneLightUpdate   SceneLightUpdate;
     PFN_remixapi_SceneLightRemove   SceneLightRemove;
+    PFN_remixapi_CreateTextureFromFile      CreateTextureFromFile;
+    PFN_remixapi_DestroyTexture             DestroyTexture;
   } remixapi_Interface;
 
   // NOTE: Zero-initialize out_result before the call. A runtime older than this header writes

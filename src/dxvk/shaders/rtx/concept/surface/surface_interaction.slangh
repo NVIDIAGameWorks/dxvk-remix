@@ -42,6 +42,26 @@ static const bool SurfaceIgnoreTangents = false;
 
 // Surface Interaction Helper Functions
 
+bool textureCoordinateBoundsDefined(vec4 textureCoordinateBounds)
+{
+  return cb.enableUvBoundsLooping && any(textureCoordinateBounds.xy != textureCoordinateBounds.zw);
+}
+
+vec2 wrapTextureCoordinateToBounds(vec2 textureCoordinate, vec4 textureCoordinateBounds)
+{
+  const vec2 boundsSize = textureCoordinateBounds.zw - textureCoordinateBounds.xy;
+  return all(boundsSize > 0.f)
+    ? textureCoordinateBounds.xy + frac((textureCoordinate - textureCoordinateBounds.xy) / boundsSize) * boundsSize
+    : textureCoordinate;
+}
+
+vec2 wrapTextureCoordinateIfBounded(vec2 textureCoordinate, vec4 textureCoordinateBounds)
+{
+  return textureCoordinateBoundsDefined(textureCoordinateBounds)
+    ? wrapTextureCoordinateToBounds(textureCoordinate, textureCoordinateBounds)
+    : textureCoordinate;
+}
+
 // Texture Gradient from Ray Cone Helper
 // [2021, "Improved Shader and Texture Level of Detail Using Ray Cones"] (Listing 1)
 // Computes the texture gradients for anisotropic texture filtering based on the intersection of a ray cone with a triangle.
@@ -807,6 +827,24 @@ SurfaceInteraction surfaceInteractionCreateImpl<let GenerateTangents : bool, let
       surface.spriteSheetRows,
       surface.spriteSheetCols,
       surface.spriteSheetFPS);
+  }
+
+  if (cb.enableUvBoundsLooping && !surface.isEye && surface.texcoordBoundsBufferIndex != BINDING_INDEX_INVALID)
+  {
+    const uint texcoordBoundsElementIndex = (idx[0] * uint(surface.texcoordBoundsStride) + surface.texcoordBoundsOffset) / 4;
+    const uint packedMin = floatBitsToUint(BUFFER_ARRAY(geometries, surface.texcoordBoundsBufferIndex, texcoordBoundsElementIndex + 0));
+    const uint packedMax = floatBitsToUint(BUFFER_ARRAY(geometries, surface.texcoordBoundsBufferIndex, texcoordBoundsElementIndex + 1));
+
+    surfaceInteraction.textureCoordinateBounds = vec4(
+      float2(unpackFloat2x16(packedMin)),
+      float2(unpackFloat2x16(packedMax)));
+
+    if (textureCoordinateBoundsDefined(surfaceInteraction.textureCoordinateBounds))
+    {
+      surfaceInteraction.textureCoordinates = wrapTextureCoordinateToBounds(
+        surfaceInteraction.textureCoordinates,
+        surfaceInteraction.textureCoordinateBounds);
+    }
   }
 
   // Baked terrain is the only surface using cascaded view positions, so key off of that.

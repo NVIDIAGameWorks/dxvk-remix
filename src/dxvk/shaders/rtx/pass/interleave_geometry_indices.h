@@ -41,6 +41,11 @@ struct InterleaveGeometryArgs {
   uint32_t color0Stride;
   uint32_t color0Format;
 
+  uint32_t hasTexcoordBounds;
+  uint32_t texcoordBoundsOffset;
+  uint32_t texcoordBoundsStride;
+  uint32_t texcoordBoundsFormat;
+
   uint32_t minVertexIndex;
   uint32_t outputStride;
   uint32_t vertexCount;
@@ -52,3 +57,4 @@ struct InterleaveGeometryArgs {
 #define INTERLEAVE_GEOMETRY_BINDING_NORMAL_INPUT     2
 #define INTERLEAVE_GEOMETRY_BINDING_TEXCOORD_INPUT   3
 #define INTERLEAVE_GEOMETRY_BINDING_COLOR0_INPUT     4
+#define INTERLEAVE_GEOMETRY_BINDING_TEXCOORD_BOUNDS_INPUT 5

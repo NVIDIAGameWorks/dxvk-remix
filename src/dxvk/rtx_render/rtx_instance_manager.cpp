@@ -166,7 +166,7 @@ namespace dxvk {
   namespace {
     template<int RtInstanceSize> struct CheckRtInstanceSize {
       // The second line of the build error should contain the new size of RtInstance in the template argument, i.e. `dxvk::CheckRtInstanceSize<newSize>`
-      static_assert(RtInstanceSize == 824,"RtInstance size has changed. Fix the copy constructor above this message, then update the expected size.");
+      static_assert(RtInstanceSize == 840,"RtInstance size has changed. Fix the copy constructor above this message, then update the expected size.");
     };
     CheckRtInstanceSize<sizeof(RtInstance)> _rtInstanceSizeTest;
   }
@@ -194,6 +194,9 @@ namespace dxvk {
     surface.color0BufferIndex   = geo.color0BufferIndex;
     surface.color0Offset        = geo.color0Buffer.offsetFromSlice();
     surface.color0Stride        = geo.color0Buffer.stride();
+    surface.texcoordBoundsBufferIndex = geo.texcoordBoundsBufferIndex;
+    surface.texcoordBoundsOffset = geo.texcoordBoundsBuffer.offsetFromSlice();
+    surface.texcoordBoundsStride = geo.texcoordBoundsBuffer.stride();
     surface.texcoordBufferIndex = geo.texcoordBufferIndex;
     surface.texcoordOffset      = geo.texcoordBuffer.offsetFromSlice();
     surface.texcoordStride      = geo.texcoordBuffer.stride();

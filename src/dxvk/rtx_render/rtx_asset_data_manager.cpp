@@ -91,7 +91,12 @@ namespace dxvk {
         m_info.mipLevels = m_texture.levels();
         m_info.mininumLevelsToUpload = std::min(uint32_t(kMipLevelsToCache), m_info.mipLevels);
         m_info.numLayers = m_texture.layers();
-        m_info.lastWriteTime = std::filesystem::last_write_time(m_filename);
+        // The error_code overload makes a file that is deleted or renamed after parsing fail the load instead of throwing.
+        std::error_code ec;
+        m_info.lastWriteTime = std::filesystem::last_write_time(m_filename, ec);
+        if (ec) {
+          return false;
+        }
         m_info.filename = m_filename.c_str();
 
         m_hash = XXH64_std_hash<std::string> {}(m_filename);
@@ -365,7 +370,12 @@ namespace dxvk {
         m_info.mipLevels = m_levels;
         m_info.mininumLevelsToUpload = std::min(int(kMipLevelsToCache), m_levels);
         m_info.numLayers = m_layers;
-        m_info.lastWriteTime = std::filesystem::last_write_time(m_filename);
+        // The error_code overload makes a file that is deleted or renamed after parsing fail the load instead of throwing.
+        std::error_code ec;
+        m_info.lastWriteTime = std::filesystem::last_write_time(m_filename, ec);
+        if (ec) {
+          return false;
+        }
         m_info.filename = m_filename.c_str();
 
         m_hash = XXH64_std_hash<std::string> {}(m_filename);

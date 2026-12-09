@@ -152,6 +152,8 @@ namespace dxvk {
       uint32_t texcoordOffset = 0;
       bool hasColor0 = false;
       uint32_t color0Offset = 0;
+      bool hasTexcoordBounds = false;
+      uint32_t texcoordBoundsOffset = 0;
     };
 
     // Helpers for promoting Geometry Snapshots from raster pipeline to Geometry Data for RT pipeline

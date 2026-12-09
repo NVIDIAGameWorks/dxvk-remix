@@ -1377,6 +1377,7 @@ namespace dxvk {
 
   public:
     LegacyMaterialDefaults legacyMaterial;
+    MaterialOptions materialOptions;
     OpaqueMaterialOptions opaqueMaterialOptions;
     TranslucentMaterialOptions translucentMaterialOptions;
     ViewDistanceOptions viewDistanceOptions;

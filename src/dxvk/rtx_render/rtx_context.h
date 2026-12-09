@@ -27,6 +27,7 @@
 #include "rtx_camera_manager.h"
 #include "rtx/pass/nrd_args.h"
 
+#include <array>
 #include <cstdint>
 #include <chrono>
 #include <optional>
@@ -35,6 +36,8 @@
 
 struct VolumeArgs;
 struct RaytraceArgs;
+struct remixapi_LightHandle_T;
+using remixapi_LightHandle = remixapi_LightHandle_T*;
 
 namespace dxvk {
   class DxvkContext;
@@ -42,6 +45,7 @@ namespace dxvk {
   class SceneManager;
   class TerrainBaker;
   struct ExternalDrawState;
+  struct PendingExternalSkyDraws;
 
   struct D3D9RtxVertexCaptureData;
   struct D3D9SharedPS;
@@ -117,6 +121,10 @@ namespace dxvk {
 
     void commitGeometryToRT(const DrawParameters& params, DrawCallState& drawCallState);
     void commitExternalGeometryToRT(std::unique_ptr<ExternalDrawState> state);
+    void commitExternalLightToRT(remixapi_LightHandle handle);
+    void queueExternalSkyDraw(ExternalDrawState&& state);
+    void rasterizePendingExternalSkyDraws();
+    void discardPendingExternalSkyDraws();
 
     static void blitImageHelper(Rc<DxvkContext> ctx, const Rc<DxvkImage>& srcImage, const Rc<DxvkImage>& dstImage, VkFilter filter);
 
@@ -144,6 +152,8 @@ namespace dxvk {
     void setSpecConstantsInfo(VkPipelineBindPoint pipeline, const DxvkScInfo& newSpecConstantInfo);
 
     bool useRayReconstruction() const;
+    Rc<DxvkImageView> acquireSkyMatteRenderTargetView();
+    const std::array<Rc<DxvkImageView>, 6>& acquireSkyProbeRenderTargetViews();
 
 #ifdef REMIX_DEVELOPMENT
     /** When crash hotkeys are armed, checks if CPU or GPU crash hotkey was pressed; returns true if injectRTX should return immediately (e.g. after GPU crash). */
@@ -217,6 +227,8 @@ namespace dxvk {
     void updateMetrics(const float gpuIdleTimeMilliseconds, const bool raytracedThisFrame);
     void rasterizeToSkyMatte(const DrawParameters& params, const DrawCallState& drawCallState);
     void initSkyProbe();
+    void createSkyProbePlaneViews(const Rc<DxvkImage>& image, VkFormat format, std::array<Rc<DxvkImageView>, 6>& planes);
+    void prepareApiSkyTargets();
     void rasterizeToSkyProbe(const DrawParameters& params, const DrawCallState& drawCallState);
     void rasterizeSky(const DrawParameters& params, const DrawCallState& drawCallState);
     enum class TryHandleSkyResult {
@@ -239,11 +251,15 @@ namespace dxvk {
     bool m_captureStateForRTX = true;
 
     Rc<DxvkImage> m_skyProbeImage;
-    Rc<DxvkImageView> m_skyProbeCubePlanes[6];
+    std::array<Rc<DxvkImageView>, 6> m_skyProbeCubePlanes;
     VkFormat m_skyColorFormat = VK_FORMAT_B10G11R11_UFLOAT_PACK32;
     VkFormat m_skyRtColorFormat = VK_FORMAT_B10G11R11_UFLOAT_PACK32;
     VkClearValue m_skyClearValue;
     bool m_skyClearDirty = false;
+    Rc<DxvkImage> m_apiSkyProbeImage;
+    std::array<Rc<DxvkImageView>, 6> m_apiSkyProbeCubePlanes;
+    uint32_t m_apiSkyFrame = kInvalidFrameIndex;
+    std::unique_ptr<PendingExternalSkyDraws> m_pendingExternalSkyDraws;
 
     bool shouldUseDLSS() const;
     bool shouldUseRayReconstruction() const;

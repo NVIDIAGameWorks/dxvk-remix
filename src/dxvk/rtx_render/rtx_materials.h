@@ -394,9 +394,10 @@ struct RtSurface {
       writeGPUHelper(data, offset, eyeParams->eyeballOrigin.y);
       writeGPUHelper(data, offset, eyeParams->eyeballOrigin.z);
     } else {
-      writeGPUHelper(data, offset, uint32_t{});
-      writeGPUHelper(data, offset, uint32_t{});
-      writeGPUHelper(data, offset, uint32_t{});
+      // These fields alias eyeOrigin, which is only meaningful for eye surfaces.
+      writeGPUHelper(data, offset, texcoordBoundsOffset);
+      writeGPUHelper(data, offset, texcoordBoundsBufferIndex);
+      writeGPUHelper(data, offset, texcoordBoundsStride);
     }
     assert(gpuMaterialIndex == MATERIAL_INDEX_INVALID || gpuMaterialIndex < MATERIAL_INDEX_MAX_VALUE);
     writeGPUHelper(data, offset, gpuMaterialIndex < MATERIAL_INDEX_MAX_VALUE ? gpuMaterialIndex : MATERIAL_INDEX_INVALID);
@@ -425,6 +426,10 @@ struct RtSurface {
   uint32_t color0BufferIndex = kSurfaceInvalidBufferIndex;
   uint32_t color0Offset = 0;
   uint32_t color0Stride = 0;
+
+  uint32_t texcoordBoundsBufferIndex = kSurfaceInvalidBufferIndex;
+  uint32_t texcoordBoundsOffset = 0;
+  uint32_t texcoordBoundsStride = 0;
 
   uint32_t surfaceMaterialIndex = kSurfaceInvalidSurfaceMaterialIndex;
 
@@ -470,6 +475,9 @@ struct RtSurface {
         && color0Offset == surface.color0Offset
         && particlePickingBufferIndex == surface.particlePickingBufferIndex
         && particlePickingPrimitivesPerParticle == surface.particlePickingPrimitivesPerParticle
+        && texcoordBoundsBufferIndex == surface.texcoordBoundsBufferIndex
+        && texcoordBoundsOffset == surface.texcoordBoundsOffset
+        && texcoordBoundsStride == surface.texcoordBoundsStride
         && firstIndex == surface.firstIndex;
   }
 

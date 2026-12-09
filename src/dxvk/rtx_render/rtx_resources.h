@@ -458,6 +458,7 @@ namespace dxvk
       Resource m_neeCacheThreadTask;
 
       Resource m_sharedTextureCoord;
+      Resource m_sharedTextureCoordBounds;
     
       Rc<DxvkBuffer> m_gpuPrintBuffer;
 
@@ -520,6 +521,8 @@ namespace dxvk
     Rc<DxvkImageView> getBlueNoiseTexture(Rc<DxvkContext> ctx);
     Rc<DxvkImageView> getValueNoiseLut(Rc<DxvkContext> ctx);
     Rc<DxvkImageView> getWhiteTexture(Rc<DxvkContext> ctx);
+    // A call with a format selects the image that later calls without a format return.
+    // Images of the two most recent formats are kept, because a game sky and a Remix API sky use different formats.
     Resources::Resource getSkyProbe(Rc<DxvkContext> ctx, VkFormat format = VK_FORMAT_UNDEFINED);
     Resources::Resource getSkyMatte(Rc<DxvkContext> ctx, VkFormat format = VK_FORMAT_UNDEFINED);
     Rc<DxvkImageView> getCompatibleViewForView(const Rc<DxvkImageView>& view, VkFormat format);
@@ -626,6 +629,8 @@ namespace dxvk
 
     Resources::Resource m_skyProbe;
     Resources::Resource m_skyMatte;
+    Resources::Resource m_previousSkyProbe;
+    Resources::Resource m_previousSkyMatte;
 
     fast_unordered_cache<Rc<DxvkSampler>> m_samplerCache;
     fast_unordered_cache<std::pair<Rc<DxvkImageView>, uint32_t>> m_viewCache;

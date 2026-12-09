@@ -511,6 +511,7 @@ VisibilityResult traceVisibilityRay<let VisibilityMode : uint>(
   uint primarySurfaceIndex = SURFACE_INDEX_INVALID, float2 texCoords = vec2(0.0f),
   bool isThinOpaqueSubsurface = false,
   vec3 shadingNormal = vec3(0.0f), bool clearOpaqueHitAttenuation = true,
+  float4 texCoordBounds = 0..xxxx,
   bool allowThinOpaqueSecondaryRays = !cb.sssArgs.disableThinOpaqueInSecondaryRays)
 {
   Ray visibilityRay = createVisibilityRay(
@@ -561,7 +562,7 @@ VisibilityResult traceVisibilityRay<let VisibilityMode : uint>(
         OpaqueSurfaceMaterial opaqueSurfaceMaterial = opaqueSurfaceMaterialCreate(memoryPolymorphicSurfaceMaterial, true);
         
         pomAttenuation = opaqueSurfaceMaterialInteractionCalcHeightThroughput(
-          minimalSurfaceInteraction, visibilityRay.direction, opaqueSurfaceMaterial, texCoords
+          minimalSurfaceInteraction, visibilityRay.direction, opaqueSurfaceMaterial, texCoords, texCoordBounds
         );
     
         if (pomAttenuation <= 0.001f)

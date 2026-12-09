@@ -53,6 +53,7 @@
 #include "rtx/utility/gpu_printing.h"
 #include "rtx_nrd_settings.h"
 #include "rtx_scene_manager.h"
+#include "rtx_sky_compositor.h"
 #include "rtx_sparse_rendering.h"
 
 #include "../d3d9/d3d9_state.h"
@@ -79,6 +80,14 @@
 #include "rtx_sky.h"
 
 namespace dxvk {
+
+  struct PendingExternalSkyDraws {
+    using Draw = std::variant<ExternalDrawState, DomeLight>;
+    std::vector<Draw> draws;
+  };
+
+  // Remix API sky layers are linear HDR, so they use a float format for the sky matte and probe.
+  constexpr VkFormat kApiSkyFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 
   Metrics Metrics::s_instance;
 
@@ -145,6 +154,8 @@ namespace dxvk {
 
   RtxContext::RtxContext(const Rc<DxvkDevice>& device)
     : DxvkContext(device) {
+    m_pendingExternalSkyDraws = std::make_unique<PendingExternalSkyDraws>();
+
     // Note: This may not be the best place to check for these features/properties, they ideally would be specified as
     // required upfront, but there's no good place to do that for this RTX extension (the D3D9 stuff does it before device
     // creation), so instead we just check for what is needed.
@@ -691,6 +702,7 @@ namespace dxvk {
       if (getSceneManager().hasRenderableScene()) {
 
         VkExtent3D downscaledExtent = onInjectRtxFrameBegin(targetImage->info().extent);
+        rasterizePendingExternalSkyDraws();
 
         Resources::RaytracingOutput& rtOutput = getResourceManager().getRaytracingOutput();
 
@@ -926,6 +938,7 @@ namespace dxvk {
 
     // Sky draws still waiting for a main camera must not leak into the next frame.
     m_delayedRayTracedSky.clear();
+    discardPendingExternalSkyDraws();
 
 #ifdef REMIX_DEVELOPMENT
     queryAvailableResourceAliasing();
@@ -1144,6 +1157,48 @@ namespace dxvk {
     getSceneManager().submitExternalDraw(this, std::move(state));
   }
 
+  void RtxContext::commitExternalLightToRT(remixapi_LightHandle handle) {
+    LightManager& lightManager = getSceneManager().getLightManager();
+    lightManager.addExternalLightInstance(handle);
+    const DomeLight* dome = lightManager.getExternalDomeLight(handle);
+    if (dome != nullptr && dome->texture.getImageView() != nullptr) {
+      m_pendingExternalSkyDraws->draws.emplace_back(*dome);
+    }
+  }
+
+  void RtxContext::queueExternalSkyDraw(ExternalDrawState&& state) {
+    m_pendingExternalSkyDraws->draws.emplace_back(std::move(state));
+  }
+
+  void RtxContext::rasterizePendingExternalSkyDraws() {
+    ScopedCpuProfileZone();
+    SceneManager& sceneManager = getSceneManager();
+    GpuResidentScene* gpuScene = sceneManager.tryGpuResidentScene();
+    RtxSkyCompositor& skyCompositor = sceneManager.getSkyCompositor();
+
+    for (const PendingExternalSkyDraws::Draw& pendingDraw
+        : m_pendingExternalSkyDraws->draws) {
+      if (const auto* skyDraw = std::get_if<ExternalDrawState>(&pendingDraw)) {
+        skyCompositor.rasterizePrimarySkyMesh(this, *skyDraw);
+        skyCompositor.rasterizeSkyProbeSkyMesh(this, *skyDraw);
+      } else if (const auto* dome = std::get_if<DomeLight>(&pendingDraw)) {
+        skyCompositor.rasterizeDome(this, *dome);
+      }
+      if (gpuScene != nullptr) {
+        gpuResidentSceneRasterizeSky(*gpuScene, this, skyCompositor);
+        gpuScene = nullptr;
+      }
+    }
+    if (gpuScene != nullptr) {
+      gpuResidentSceneRasterizeSky(*gpuScene, this, skyCompositor);
+    }
+    m_pendingExternalSkyDraws->draws.clear();
+  }
+
+  void RtxContext::discardPendingExternalSkyDraws() {
+    m_pendingExternalSkyDraws->draws.clear();
+  }
+
   static uint32_t jenkinsHash(uint32_t a) {
     // http://burtleburtle.net/bob/hash/integer.html
     a = (a + 0x7ed55d16) + (a << 12);
@@ -1318,6 +1373,7 @@ namespace dxvk {
     constants.enablePlayerModelInPrimarySpace = RtxOptions::PlayerModel::enableInPrimarySpace();
     constants.enablePlayerModelPrimaryShadows = RtxOptions::PlayerModel::enablePrimaryShadows();
     constants.enablePreviousTLAS = RtxOptions::enablePreviousTLAS() && m_common->getSceneManager().isPreviousFrameSceneAvailable();
+    constants.enableUvBoundsLooping = MaterialOptions::enableUvBoundsLooping();
 
     constants.pomMode = getSceneManager().getActivePOMCount() > 0 ? RtxOptions::Displacement::mode() : DisplacementMode::Off;
     if (constants.pomMode == DisplacementMode::Off) {
@@ -1531,8 +1587,6 @@ namespace dxvk {
     constants.isLastCompositeOutputValid = restirGI.isActive() && restirGI.getLastCompositeOutput().matchesWriteFrameIdx(frameIdx - 1);
     constants.isZUp = RtxOptions::zUp();
     constants.enableCullingSecondaryRays = RtxOptions::enableCullingInSecondaryRays();
-
-    constants.domeLightArgs = getSceneManager().getLightManager().getDomeLightArgs();
 
     // Ray miss value handling
     constants.clearColorDepth = getSceneManager().getGlobals().clearColorDepth;
@@ -2765,10 +2819,13 @@ namespace dxvk {
       return;
 
     m_skyProbeImage = skyProbeImage;
+    createSkyProbePlaneViews(m_skyProbeImage, m_skyRtColorFormat, m_skyProbeCubePlanes);
+  }
 
+  void RtxContext::createSkyProbePlaneViews(const Rc<DxvkImage>& image, VkFormat format, std::array<Rc<DxvkImageView>, 6>& planes) {
     DxvkImageViewCreateInfo viewInfo;
     viewInfo.type = VK_IMAGE_VIEW_TYPE_2D;
-    viewInfo.format = m_skyRtColorFormat;
+    viewInfo.format = format;
     viewInfo.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     viewInfo.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     viewInfo.minLevel = 0;
@@ -2778,7 +2835,7 @@ namespace dxvk {
 
     for (uint32_t n = 0; n < 6; n++) {
       viewInfo.minLayer = n;
-      m_skyProbeCubePlanes[n] = m_device->createImageView(m_skyProbeImage, viewInfo);
+      planes[n] = m_device->createImageView(image, viewInfo);
     }
   }
 
@@ -3056,6 +3113,40 @@ namespace dxvk {
     if (curColorView != nullptr) {
       bindResourceView(drawCallState.getMaterialData().colorTextureSlot[0], curColorView, nullptr);
     }
+  }
+
+  void RtxContext::prepareApiSkyTargets() {
+    const Rc<DxvkImageView> skyMatteView = getResourceManager().getSkyMatte(this, kApiSkyFormat).view;
+    const Rc<DxvkImage> skyProbeImage = getResourceManager().getSkyProbe(this, kApiSkyFormat).image;
+    if (m_apiSkyProbeImage != skyProbeImage) {
+      m_apiSkyProbeImage = skyProbeImage;
+      createSkyProbePlaneViews(m_apiSkyProbeImage, kApiSkyFormat, m_apiSkyProbeCubePlanes);
+    }
+
+    const uint32_t frame = m_device->getCurrentFrameId();
+    if (m_apiSkyFrame == frame) {
+      return;
+    }
+    m_apiSkyFrame = frame;
+
+    // Remix API sky layers replace the game's sky, so they start from cleared targets in each frame.
+    const VkClearValue clearValue {};
+    DxvkContext::clearRenderTarget(skyMatteView, VK_IMAGE_ASPECT_COLOR_BIT, clearValue);
+    VkImageSubresourceRange range {};
+    range.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    range.levelCount = 1;
+    range.layerCount = 6;
+    DxvkContext::clearColorImage(m_apiSkyProbeImage, clearValue.color, range);
+  }
+
+  Rc<DxvkImageView> RtxContext::acquireSkyMatteRenderTargetView() {
+    prepareApiSkyTargets();
+    return getResourceManager().getSkyMatte(this).view;
+  }
+
+  const std::array<Rc<DxvkImageView>, 6>& RtxContext::acquireSkyProbeRenderTargetViews() {
+    prepareApiSkyTargets();
+    return m_apiSkyProbeCubePlanes;
   }
 
   void RtxContext::clearRenderTarget(const Rc<DxvkImageView>& imageView,

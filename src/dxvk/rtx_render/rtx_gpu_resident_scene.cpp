@@ -37,6 +37,7 @@
 #include "rtx_option_manager.h"
 #include "rtx_options.h"
 #include "rtx_scene_manager.h"
+#include "rtx_sky_compositor.h"
 #include "rtx_texture_manager.h"
 #include "rtx_types.h"
 #include "rtx_upload_pages.h"
@@ -360,6 +361,9 @@ namespace dxvk {
       surface.color0BufferIndex = geometry.color0BufferIndex;
       surface.color0Offset = geometry.color0Buffer.offsetFromSlice();
       surface.color0Stride = geometry.color0Buffer.stride();
+      surface.texcoordBoundsBufferIndex = geometry.texcoordBoundsBufferIndex;
+      surface.texcoordBoundsOffset = geometry.texcoordBoundsBuffer.offsetFromSlice();
+      surface.texcoordBoundsStride = geometry.texcoordBoundsBuffer.stride();
       surface.objectToWorld = record.objectToWorld;
       surface.prevObjectToWorld = record.previousObjectToWorld;
       surface.normalObjectToWorld = transpose(inverse(Matrix3(record.objectToWorld)));
@@ -548,6 +552,7 @@ namespace dxvk {
 
       std::vector<SurfaceId> frameLocal;
       std::vector<SurfaceId> pendingHistory;
+      std::vector<SurfaceId> skySurfaces;
     };
     struct FreeState {
       FreeBatch pending;
@@ -636,9 +641,6 @@ namespace dxvk {
       if (state.optionalParticleDesc.has_value()) {
         ONCE(Logger::warn("GPU-resident scene renders particles as their base triangles."));
       }
-      if (state.categories.test(InstanceCategories::Sky)) {
-        ONCE(Logger::warn("GPU-resident scene does not render Sky-category instances yet."));
-      }
       SurfaceId surface = root;
       SurfaceId previous;
       while (BlasRecord* blasRecord = sceneState.blases.entries.lget(blas)) {
@@ -664,6 +666,13 @@ namespace dxvk {
           frameLocal
         );
         sceneState.surfaces.dirty.mark(surface, SurfaceGpu | SurfaceTlas);
+        if (surfaceRecord->categories.test(InstanceCategories::Sky)) {
+          // Sky surfaces are rare, so a linear search is fine.
+          if (std::find(sceneState.surfaces.skySurfaces.begin(), sceneState.surfaces.skySurfaces.end(),
+                        surface) == sceneState.surfaces.skySurfaces.end()) {
+            sceneState.surfaces.skySurfaces.push_back(surface);
+          }
+        }
         if (existed && !frameLocal) {
           sceneState.surfaces.pendingHistory.push_back(surface);
         }
@@ -2217,6 +2226,7 @@ namespace dxvk {
     sceneState.blases.dirty.clear();
     sceneState.surfaces.frameLocal.clear();
     sceneState.surfaces.pendingHistory.clear();
+    sceneState.surfaces.skySurfaces.clear();
     sceneState.surfaces.entries.clear();
     sceneState.materials.entries.clear();
     sceneState.blases.entries.clear();
@@ -2289,6 +2299,73 @@ namespace dxvk {
     submitFrees(sceneState, *data.device, ctx);
     acceleration.scratch = nullptr;
     data.resourcesPrepared = false;
+  }
+
+  void gpuResidentSceneRasterizeSky(
+      GpuResidentScene& scene,
+      RtxContext* ctx,
+      RtxSkyCompositor& skyCompositor
+  ) {
+    SceneState& sceneState = scene.m_data->sceneState;
+    std::lock_guard lock { sceneState.mutex };
+
+    std::vector<SurfaceId>& skySurfaces = sceneState.surfaces.skySurfaces;
+    skySurfaces.erase(
+      std::remove_if(
+        skySurfaces.begin(),
+        skySurfaces.end(),
+        [&sceneState](SurfaceId id) {
+          const SurfaceRecord* surface = sceneState.surfaces.entries.lget(id);
+          return surface == nullptr
+            || !surface->categories.test(InstanceCategories::Sky)
+            || sceneState.blases.entries.lget(surface->blas) == nullptr;
+        }),
+      skySurfaces.end());
+
+    std::vector<SkyMeshDraw> skyDraws;
+    skyDraws.reserve(skySurfaces.size());
+    for (SurfaceId id : skySurfaces) {
+      const SurfaceRecord* surface = sceneState.surfaces.entries.lget(id);
+      const BlasRecord* blas = sceneState.blases.entries.lget(surface->blas);
+      if (!blas->ready
+          || !blas->geometry.positionBuffer.defined()
+          || !blas->geometry.indexBuffer.defined()) {
+        continue;
+      }
+
+      const RaytraceGeometry& geometry = blas->geometry;
+      const MaterialRecord* material = sceneState.materials.entries.lget(blas->material);
+      SkyMeshDraw& draw = skyDraws.emplace_back();
+      draw.vertexBuffer = &geometry.positionBuffer;
+      draw.indexBuffer = &geometry.indexBuffer;
+      draw.material = material != nullptr && material->source.has_value()
+        ? &*material->source
+        : nullptr;
+      draw.objectToWorld = surface->objectToWorld;
+      draw.vertexCount = geometry.indexCount;
+      draw.vertexStride = geometry.positionBuffer.stride();
+      draw.indexStride = geometry.indexBuffer.stride();
+      draw.positionOffset = geometry.positionBuffer.offsetFromSlice();
+      draw.texcoordOffset = geometry.texcoordBuffer.offsetFromSlice();
+      draw.colorOffset = geometry.color0Buffer.offsetFromSlice();
+      draw.indexed = true;
+      draw.doubleSided = surface->doubleSided;
+      if (surface->hasBlend) {
+        draw.alphaTestEnabled = surface->blend.alphaTestEnabled;
+        draw.alphaTestReferenceValue = surface->blend.alphaTestReferenceValue;
+        draw.alphaTestCompareOp = static_cast<VkCompareOp>(surface->blend.alphaTestCompareOp);
+        draw.blendMode.enableBlending = surface->blend.alphaBlendEnabled;
+        draw.blendMode.colorSrcFactor = static_cast<VkBlendFactor>(surface->blend.srcColorBlendFactor);
+        draw.blendMode.colorDstFactor = static_cast<VkBlendFactor>(surface->blend.dstColorBlendFactor);
+        draw.blendMode.colorBlendOp = static_cast<VkBlendOp>(surface->blend.colorBlendOp);
+        draw.blendMode.alphaSrcFactor = static_cast<VkBlendFactor>(surface->blend.srcAlphaBlendFactor);
+        draw.blendMode.alphaDstFactor = static_cast<VkBlendFactor>(surface->blend.dstAlphaBlendFactor);
+        draw.blendMode.alphaBlendOp = static_cast<VkBlendOp>(surface->blend.alphaBlendOp);
+        draw.blendMode.writeMask = static_cast<VkColorComponentFlags>(surface->blend.writeMask);
+      }
+    }
+
+    skyCompositor.rasterizeSkyMeshes(ctx, skyDraws);
   }
 
 }  // namespace dxvk

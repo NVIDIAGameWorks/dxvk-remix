@@ -599,6 +599,14 @@ namespace dxvk {
     // True while at least one remixapi-created mesh is still registered.
     [[nodiscard]] bool hasExternalMeshes() const { return !m_extMeshes.empty(); }
 
+    // Adds a reference to the handle. A valid texture replaces the one registered before.
+    // An invalid texture only adds a reference, so a failed load still needs its destroy.
+    void registerExternalTexture(remixapi_TextureHandle handle, TextureRef&& texture);
+    // Returns an empty texture when the handle has no texture.
+    [[nodiscard]] TextureRef accessExternalTexture(remixapi_TextureHandle handle) const;
+    // Removes a reference, and removes the texture with its last reference.
+    void destroyExternalTexture(remixapi_TextureHandle handle);
+
   private:
     void updateSecretReplacements();
 
@@ -616,6 +624,12 @@ namespace dxvk {
 
     std::unordered_map<remixapi_MaterialHandle, std::optional<MaterialData>> m_extMaterials {};
     std::unordered_map<remixapi_MeshHandle, std::shared_ptr<std::vector<RasterGeometry>>> m_extMeshes {};
+
+    struct ExternalTextureInfo {
+      TextureRef texture;
+      uint32_t refCount = 0;
+    };
+    std::unordered_map<remixapi_TextureHandle, ExternalTextureInfo> m_extTextures {};
   };
 } // namespace dxvk
 

@@ -71,6 +71,13 @@ static_assert((sizeof(TranslucentMaterialArgs) & 15) == 0);
 
 namespace dxvk {
 
+struct MaterialOptions {
+  friend class ImGUI;
+
+  RTX_OPTION("rtx.materials", bool, enableUvBoundsLooping, false,
+             "Wraps texture coordinates within the per-vertex UV bounds that Remix API meshes can provide, so materials from a texture atlas or trim sheet can tile within their region. Uses an extra G-buffer texture.");
+};
+
 struct OpaqueMaterialOptions {
   friend class ImGUI;
 

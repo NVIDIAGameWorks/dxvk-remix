@@ -39,6 +39,7 @@ namespace dxvk {
   class DxvkContext;
   class DxvkDevice;
   class RtxContext;
+  class RtxSkyCompositor;
   class SceneManager;
   struct ExternalDrawState;
   struct MaterialData;
@@ -153,6 +154,12 @@ namespace dxvk {
       GpuResidentScene& scene,
       const Rc<RtxContext>& ctx,
       DxvkBarrierSet& execBarriers
+  );
+
+  void gpuResidentSceneRasterizeSky(
+      GpuResidentScene& scene,
+      RtxContext* ctx,
+      RtxSkyCompositor& skyCompositor
   );
 
 }  // namespace dxvk

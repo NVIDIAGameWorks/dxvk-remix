@@ -38,6 +38,7 @@ MeshHandle::HandleMapT MeshHandle::s_handleMap;
 LightHandle::HandleMapT LightHandle::s_handleMap;
 SceneInstanceHandle::HandleMapT SceneInstanceHandle::s_handleMap;
 SceneLightHandle::HandleMapT SceneLightHandle::s_handleMap;
+TextureHandle::HandleMapT TextureHandle::s_handleMap;
 #endif
 }
 }
@@ -233,7 +234,8 @@ static inline constexpr uint32_t sizeOf<remixapi_HardcodedVertex>() {
   return sizeof(remixapi_HardcodedVertex::position)
        + sizeof(remixapi_HardcodedVertex::normal)
        + sizeof(remixapi_HardcodedVertex::texcoord)
-       + sizeof(remixapi_HardcodedVertex::color);
+       + sizeof(remixapi_HardcodedVertex::color)
+       + sizeof(remixapi_HardcodedVertex::texcoordBounds);
 }
 template<>
 void serialize(const remixapi_HardcodedVertex& serializeFrom, void*& pSerialize) {
@@ -241,6 +243,7 @@ void serialize(const remixapi_HardcodedVertex& serializeFrom, void*& pSerialize)
   serialize(&serializeFrom.normal[0], pSerialize, sizeOf(serializeFrom.normal));
   serialize(&serializeFrom.texcoord[0], pSerialize, sizeOf(serializeFrom.texcoord));
   serialize(&serializeFrom.color, pSerialize, sizeOf(serializeFrom.color));
+  serialize(&serializeFrom.texcoordBounds[0], pSerialize, sizeOf(serializeFrom.texcoordBounds));
 }
 template<>
 void deserialize(void*& deserializeFrom, remixapi_HardcodedVertex& deserializeTo) {
@@ -248,6 +251,7 @@ void deserialize(void*& deserializeFrom, remixapi_HardcodedVertex& deserializeTo
   deserialize(deserializeFrom, &deserializeTo.normal[0], sizeOf(deserializeTo.normal));
   deserialize(deserializeFrom, &deserializeTo.texcoord[0], sizeOf(deserializeTo.texcoord));
   deserialize(deserializeFrom, &deserializeTo.color, sizeOf(deserializeTo.color));
+  deserialize(deserializeFrom, &deserializeTo.texcoordBounds[0], sizeOf(deserializeTo.texcoordBounds));
 }
 
 // remixapi_*Handles
@@ -269,6 +273,7 @@ void deserialize(void*& deserializeFrom, HandleT& deserializeTo) { \
 REMIX_API_HANDLE_FUNCS(remixapi_MaterialHandle)
 REMIX_API_HANDLE_FUNCS(remixapi_MeshHandle)
 REMIX_API_HANDLE_FUNCS(remixapi_LightHandle)
+REMIX_API_HANDLE_FUNCS(remixapi_TextureHandle)
 
 
 //////////////////
@@ -302,10 +307,10 @@ void MaterialInfo::_deserialize(void*& pDeserialize) {
   fold_helper::deserialize(pDeserialize, MaterialInfoVars);
 }
 void MaterialInfo::_dtor() {
-  delete albedoTexture;
-  delete normalTexture;
-  delete tangentTexture;
-  delete emissiveTexture;
+  albedoTexture = nullptr;
+  normalTexture = nullptr;
+  tangentTexture = nullptr;
+  emissiveTexture = nullptr;
 }
 
 
@@ -352,9 +357,9 @@ void MaterialInfoOpaque::_deserialize(void*& pDeserialize) {
   fold_helper::deserialize(pDeserialize, MaterialInfoOpaqueVars);
 }
 void MaterialInfoOpaque::_dtor() {
-  delete roughnessTexture;
-  delete metallicTexture;
-  delete heightTexture;
+  roughnessTexture = nullptr;
+  metallicTexture = nullptr;
+  heightTexture = nullptr;
 }
 
 
@@ -379,9 +384,9 @@ void MaterialInfoOpaqueSubsurface::_deserialize(void*& pDeserialize) {
   fold_helper::deserialize(pDeserialize, MaterialInfoOpaqueSubsurfaceVars);
 }
 void MaterialInfoOpaqueSubsurface::_dtor() {
-  delete subsurfaceTransmittanceTexture;
-  delete subsurfaceThicknessTexture;
-  delete subsurfaceSingleScatteringAlbedoTexture;
+  subsurfaceTransmittanceTexture = nullptr;
+  subsurfaceThicknessTexture = nullptr;
+  subsurfaceSingleScatteringAlbedoTexture = nullptr;
 }
 
 
@@ -412,7 +417,7 @@ void MaterialInfoTranslucent::_deserialize(void*& pDeserialize) {
   fold_helper::deserialize(pDeserialize, MaterialInfoTranslucentVars);
 }
 void MaterialInfoTranslucent::_dtor() {
-  delete transmittanceTexture;
+  transmittanceTexture = nullptr;
 }
 
 
@@ -440,10 +445,11 @@ void MaterialInfoPortal::_dtor() {
 
 static_assert(sizeof(void*) != 8 || sizeof remixapi_MeshInfo == 40, "recheck Bridge member list here");
 static_assert(sizeof(void*) != 4 || sizeof remixapi_MeshInfo == 24, "recheck Bridge member list here");
+static_assert(sizeof(void*) != 8 || sizeof remixapi_MeshInfoSurfaceTriangles == 104, "recheck Bridge member list here");
+static_assert(sizeof(void*) != 4 || sizeof remixapi_MeshInfoSurfaceTriangles == 72, "recheck Bridge member list here");
 
 uint32_t MeshInfo::_calcSize() const;
-template<>
-static inline uint32_t sizeOf(const remixapi_MeshInfoSurfaceTriangles& surface);
+static inline uint64_t sizeOfSurface(const remixapi_MeshInfoSurfaceTriangles& surface);
 
 void MeshInfo::_serialize(void*& pSerialize) const;
 template<>
@@ -455,14 +461,8 @@ void deserialize(void*& pDeserialize, remixapi_MeshInfoSurfaceTriangles& surface
 
 
 uint32_t MeshInfo::_calcSize() const {
-  uint32_t size = 0;
-  size += sizeOf(sType);
-  size += sizeOf(hash);
-  size += sizeOf(surfaces_count);
-  for(size_t nSurface = 0; nSurface < surfaces_count; ++nSurface) {
-    size += sizeOf(surfaces_values[nSurface]);
-  }
-  return size;
+  // remixapi_CreateMesh rejects the meshes whose size does not fit.
+  return static_cast<uint32_t>(remixapi::util::calcMeshInfoSize(*this));
 }
 
 static inline uint32_t blendWeightSizePerVtx(const remixapi_MeshInfoSkinning& skinning) {
@@ -471,9 +471,8 @@ static inline uint32_t blendWeightSizePerVtx(const remixapi_MeshInfoSkinning& sk
 static inline uint32_t blendIndicesSizePerVtx(const remixapi_MeshInfoSkinning& skinning) {
   return skinning.blendIndices_count * skinning.bonesPerVertex * sizeof(uint32_t);
 }
-template<>
-static inline uint32_t sizeOf(const remixapi_MeshInfoSurfaceTriangles& surface) {
-  uint32_t size = 0;
+static inline uint64_t sizeOfSurface(const remixapi_MeshInfoSurfaceTriangles& surface) {
+  uint64_t size = 0;
   size += sizeOf(surface.vertices_count);
   size += surface.vertices_count * sizeOf(*surface.vertices_values);
   size += sizeOf(surface.indices_count);
@@ -487,6 +486,8 @@ static inline uint32_t sizeOf(const remixapi_MeshInfoSurfaceTriangles& surface) 
     size += surface.vertices_count * blendIndicesSizePerVtx(surface.skinning_value);
   }
   size += sizeof(uint32_t);
+  size += sizeOf(surface.flags);
+  size += sizeOf(surface.reserved);
   return size;
 }
 
@@ -525,6 +526,8 @@ void serialize(const remixapi_MeshInfoSurfaceTriangles& surface, void*& pSeriali
     bridge_util::serialize(skinning.blendIndices_values, pSerialize, blendIndicesSize);
   }
   bridge_util::serialize(surface.material, pSerialize);
+  bridge_util::serialize(surface.flags, pSerialize);
+  bridge_util::serialize(surface.reserved, pSerialize);
 }
 
 void MeshInfo::_deserialize(void*& pDeserialize) {
@@ -558,6 +561,8 @@ void deserialize(void*& pDeserialize, remixapi_MeshInfoSurfaceTriangles& surface
     deserialize_const_p(pDeserialize, skinning.blendIndices_values, blendIndicesSize);
   }
   bridge_util::deserialize(pDeserialize, surface.material);
+  bridge_util::deserialize(pDeserialize, surface.flags);
+  bridge_util::deserialize(pDeserialize, surface.reserved);
 }
 
 void MeshInfo::_dtor() {
@@ -971,10 +976,13 @@ void LightInfoDistant::_dtor() {
 
 
 
-static_assert(sizeof(void*) != 8 || sizeof remixapi_LightInfoDomeEXT == 72, "recheck Bridge member list here");
+static_assert(sizeof(void*) != 8 || sizeof remixapi_LightInfoDomeEXT == 80, "recheck Bridge member list here");
+static_assert(sizeof(void*) != 4 || sizeof remixapi_LightInfoDomeEXT == 68, "recheck Bridge member list here");
 #define LightInfoDomeVars sType, \
                           transform, \
-                          colorTexture
+                          colorTexture, \
+                          opacity, \
+                          blendType
 uint32_t LightInfoDome::_calcSize() const {
   return fold_helper::calcSize(LightInfoDomeVars);
 }
@@ -986,7 +994,7 @@ void LightInfoDome::_deserialize(void*& pDeserialize) {
   fold_helper::deserialize(pDeserialize, LightInfoDomeVars);
 }
 void LightInfoDome::_dtor() {
-  delete colorTexture;
+  colorTexture = nullptr;
 }
 
 
@@ -1088,4 +1096,15 @@ void LightInfoUSD::_dtor() {
   if (pFocus) delete pFocus;
 }
 
+}
+
+uint64_t remixapi::util::calcMeshInfoSize(const remixapi_MeshInfo& info) {
+  uint64_t size = 0;
+  size += bridge_util::sizeOf(info.sType);
+  size += bridge_util::sizeOf(info.hash);
+  size += bridge_util::sizeOf(info.surfaces_count);
+  for(size_t nSurface = 0; nSurface < info.surfaces_count; ++nSurface) {
+    size += bridge_util::sizeOfSurface(info.surfaces_values[nSurface]);
+  }
+  return size;
 }
