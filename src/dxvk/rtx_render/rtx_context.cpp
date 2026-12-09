@@ -694,14 +694,14 @@ namespace dxvk {
 
         Resources::RaytracingOutput& rtOutput = getResourceManager().getRaytracingOutput();
 
-        // The queues hold a single entry unless frame generation runs, see Resources::createDlfgResourceQueues.
-        if (rtOutput.m_primaryDepthQueue[1].isValid()) {
-          rtOutput.m_primaryDepthQueue.next();
-          rtOutput.m_primaryScreenSpaceMotionVectorQueue.next();
+        // The queues are empty while frame generation is off, see Resources::createDlfgResourceQueues.
+        if (rtOutput.m_dlfgDepthQueue[1].isValid()) {
+          rtOutput.m_dlfgScreenSpaceMotionVectorQueue.next();
+          rtOutput.m_dlfgDepthQueue.next();
         }
 
-        rtOutput.m_primaryDepth = rtOutput.m_primaryDepthQueue.get();
-        rtOutput.m_primaryScreenSpaceMotionVector = rtOutput.m_primaryScreenSpaceMotionVectorQueue.get();
+        rtOutput.m_dlfgScreenSpaceMotionVector = rtOutput.m_dlfgScreenSpaceMotionVectorQueue.get();
+        rtOutput.m_dlfgDepth = rtOutput.m_dlfgDepthQueue.get();
 
         getCommonObjects()->getTextureManager().prepareSamplerFeedback(this);
 
@@ -1446,6 +1446,8 @@ namespace dxvk {
                         | (rtOutput.m_primaryTexcoordsRaw.isValid() ? kRawAovTexcoords : 0u)
                         | (rtOutput.m_primaryNormalF32.isValid() ? kRawAovNormal : 0u);
     constants.enableCoverageAov = rtOutput.m_primaryCoverage.isValid() ? 1u : 0u;
+    constants.enableDlfgMotionOutput = rtOutput.m_dlfgScreenSpaceMotionVector.isValid() && rtOutput.m_dlfgDepth.isValid();
+    constants.enableDlfgFirstHitMotion = DxvkDLFG::useFirstHitMotionAndDepth();
 
     // Debug View
     {
@@ -2523,13 +2525,21 @@ namespace dxvk {
 
     Resources::RaytracingOutput& rtOutput = getResourceManager().getRaytracingOutput();
 
+    const Resources::Resource& motionVector = rtOutput.m_dlfgScreenSpaceMotionVector;
+    const Resources::Resource& depth = rtOutput.m_dlfgDepth;
+
+    // Frame generation can turn on after the queues are allocated at frame begin.
+    if (!motionVector.isValid() || !depth.isValid()) {
+      return;
+    }
+
     DxvkFrameInterpolationInfo dlfgInfo = {
       m_device->getCurrentFrameId(),
       m_device->getCommon()->getSceneManager().getCamera(),
-      rtOutput.m_primaryScreenSpaceMotionVector.view,
-      rtOutput.m_primaryScreenSpaceMotionVector.image->info().layout,
-      rtOutput.m_primaryDepth.view,
-      rtOutput.m_primaryDepth.image->info().layout,
+      motionVector.view,
+      motionVector.image->info().layout,
+      depth.view,
+      depth.image->info().layout,
       false,
       m_common->metaDLFG().getInterpolatedFrameCount(),
     };

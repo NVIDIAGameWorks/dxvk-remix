@@ -308,8 +308,7 @@ namespace dxvk
       Resource m_primaryWorldShadingNormalDense;
       Resource m_primaryPerceptualRoughness;
       Resource m_primaryLinearViewZ;
-      ResourceQueue m_primaryDepthQueue;
-      Resource m_primaryDepth;  // points at a resource from m_primaryDepthQueue
+      Resource m_primaryDepth;
       Resource m_primaryAlbedo;
       AliasedResource m_primaryBaseReflectivity;
       AliasedResource m_primarySpecularAlbedo;
@@ -321,8 +320,13 @@ namespace dxvk
       Resource m_primarySpecularAlbedoDLSSRR;
 
       AliasedResource m_primaryVirtualMotionVector;
-      ResourceQueue m_primaryScreenSpaceMotionVectorQueue;
       Resource m_primaryScreenSpaceMotionVector;
+      // Frame generation reads these one frame late, so they are queued. The queues are empty while frame generation is off.
+      // The PSR pass overwrites them unless rtx.dlfg.useFirstHitMotionAndDepth is on.
+      ResourceQueue m_dlfgScreenSpaceMotionVectorQueue;
+      Resource m_dlfgScreenSpaceMotionVector;  // points at a resource from m_dlfgScreenSpaceMotionVectorQueue
+      ResourceQueue m_dlfgDepthQueue;
+      Resource m_dlfgDepth;  // points at a resource from m_dlfgDepthQueue
       Resource m_primaryVirtualWorldShadingNormalPerceptualRoughness;
       AliasedResource m_primaryVirtualWorldShadingNormalPerceptualRoughnessDenoising;
       Resource m_primaryHitDistance;
@@ -639,7 +643,6 @@ namespace dxvk
     bool m_disocclusionMaskForRRAllocated = true;
     bool m_nrdDenoisingGuideResourcesAllocated = false;
     bool m_primaryDenoisingNormalAllocated = false;
-    bool m_dlfgResourceQueueAllocated = false;
     bool m_dlssNeuralRenderingResourcesAllocated = false;
     VkExtent3D m_targetExtent = { 0, 0, 0 };
 

@@ -149,6 +149,25 @@ vec2 calcMotionVectorForRayMiss(const uvec2 pixelCoordinate)
   return cameraCalcMotionVectorPixel(cb.camera, ndc, prevNDC.xy);
 }
 
+// Stores the motion vector and depth that frame generation reads.
+// The PSR pass skips them while rtx.dlfg.useFirstHitMotionAndDepth is on, so PSR pixels keep the values of their first hit.
+void geometryResolverOutputDlfgMotion(uvec2 pixelCoordinate, vec2 screenSpaceMotion, float depth)
+{
+  if (!cb.enableDlfgMotionOutput)
+  {
+    return;
+  }
+
+#ifdef GBUFFER_PSR
+  if (cb.enableDlfgFirstHitMotion)
+  {
+    return;
+  }
+#endif
+
+  DlfgScreenSpaceMotionVector[pixelCoordinate] = screenSpaceMotion;
+  DlfgDepth[pixelCoordinate] = depth;
+}
 
 // Every pixel is resolved. Under the compacted GBuffer only active pixels have a slot to store a GBuffer at.
 // The other pixels write only the per-pixel outputs. See gbuffer_guides_output.slangh.
@@ -310,7 +329,9 @@ void geometryResolverOutputMiss<
 
   if (PRIMARY_SURFACE)
   {
-    PrimaryScreenSpaceMotionVector[pixelCoordinate] = calcMotionVectorForRayMiss(pixelCoordinate);
+    const vec2 missMotion = calcMotionVectorForRayMiss(pixelCoordinate);
+    PrimaryScreenSpaceMotionVector[pixelCoordinate] = missMotion;
+    geometryResolverOutputDlfgMotion(pixelCoordinate, missMotion, cb.clearColorDepth);
     PrimarySurfaceFlags[pixelCoordinate] = 0;
     PrimaryDisocclusionThresholdMix[pixelCoordinate] = 0;
     PrimaryDepth[pixelCoordinate] = cb.clearColorDepth;
@@ -542,6 +563,7 @@ void geometryResolverOutputSurface<
 
     // Write out screen-space motion.
     PrimaryScreenSpaceMotionVector[pixelCoordinate] = projection.screenSpaceMotion;
+    geometryResolverOutputDlfgMotion(pixelCoordinate, projection.screenSpaceMotion, projection.depth);
 
     const float luminance = calcBt709Luminance(radiance);
     const bool isRadianceOutput = luminance > 0.0f;
@@ -2733,6 +2755,13 @@ void geometryResolverVertex(
 
     geometryResolverState.firstHitGuidesWritten = true;
     geometryResolverState.alphaBlendSurfaceStored = true;
+  }
+
+  // PSR pixels that skip the PSR prepare pass store their first hit for frame generation here.
+  // The surface outputs above store it for every other pixel.
+  if (geometryResolverState.performedAnyPSR() && !writeFirstHitForPSRPrepare)
+  {
+    geometryResolverOutputDlfgMotion(geometryResolverState.pixelCoordinate, projection.screenSpaceMotion, projection.depth);
   }
 
   if (hasGBufferSlot(geometryResolverState.compactedCoordinate) &&

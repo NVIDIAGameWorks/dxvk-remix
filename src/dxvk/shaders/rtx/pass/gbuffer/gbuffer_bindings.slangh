@@ -343,6 +343,14 @@ RWTexture2D<float4> PrimaryNormalF32;
 layout(r32f, binding = GBUFFER_BINDING_PRIMARY_COVERAGE_OUTPUT)
 RWTexture2D<float> PrimaryCoverage;
 
+// These match PrimaryScreenSpaceMotionVector and PrimaryDepth.
+// PSR pixels hold the values of their first hit while rtx.dlfg.useFirstHitMotionAndDepth is on, see geometryResolverOutputDlfgMotion.
+layout(rg16f, binding = GBUFFER_BINDING_DLFG_SCREEN_SPACE_MOTION_OUTPUT)
+RWTexture2D<float2> DlfgScreenSpaceMotionVector;
+
+layout(r32f, binding = GBUFFER_BINDING_DLFG_DEPTH_OUTPUT)
+RWTexture2D<float> DlfgDepth;
+
 layout(binding = GBUFFER_BINDING_NRC_QUERY_PATH_INFO_OUTPUT)
 RWStructuredBuffer<NrcPackedQueryPathInfo> QueryPathInfo;
 

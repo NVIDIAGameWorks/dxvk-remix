@@ -89,6 +89,8 @@ static FloatTexture PrimaryDepthDLSSRR = FloatTexture(9);
 static Float2Texture PrimaryScreenSpaceMotionVectorDLSSRR = Float2Texture(10);
 static FloatTexture ReprojectionConfidence = FloatTexture(11);
 static UintTexture TemporalPosition = UintTexture(12);
+// This test does not cover the frame generation motion vector and depth.
+void geometryResolverOutputDlfgMotion(uint2 pixelCoordinate, float2 screenSpaceMotion, float depth) {}
 
 struct TestConstants
 {

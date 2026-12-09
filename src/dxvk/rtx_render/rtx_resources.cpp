@@ -476,34 +476,40 @@ namespace dxvk {
     return needsNrdDenoisingGuideResources() || m_rtxdiGradientResourcesAllocated;
   }
 
-  // In-flight frame generation holds its own references, so the extra entries can be dropped immediately.
+  // In-flight frame generation holds its own references, so the entries can be dropped immediately.
+  // Toggling frame generation reallocates only the queues rather than every render resolution resource.
   void Resources::createDlfgResourceQueues(Rc<DxvkContext>& ctx) {
     const bool queueIsNeeded = ctx->isDLFGEnabled();
-    const Resource& firstDepth = m_raytracingOutput.m_primaryDepthQueue[0];
+    ResourceQueue& motionVectorQueue = m_raytracingOutput.m_dlfgScreenSpaceMotionVectorQueue;
+    ResourceQueue& depthQueue = m_raytracingOutput.m_dlfgDepthQueue;
+    const Resource& firstDepth = depthQueue[0];
+    const bool isCurrent = queueIsNeeded
+      ? firstDepth.isValid() && firstDepth.image->info().extent == m_downscaledExtent
+      : !firstDepth.isValid();
 
-    // Toggling frame generation reallocates only the queues rather than every render resolution resource.
-    if (queueIsNeeded == m_dlfgResourceQueueAllocated && firstDepth.isValid() &&
-        firstDepth.image->info().extent == m_downscaledExtent) {
+    if (isCurrent) {
       return;
     }
 
-    m_dlfgResourceQueueAllocated = queueIsNeeded;
+    // Pixels that are never written read as a ray miss, so that frame generation does not interpolate garbage.
+    const VkClearColorValue missDepth = { ctx->getCommonObjects()->getSceneManager().getGlobals().clearColorDepth, 0.0f, 0.0f, 0.0f };
 
     for (uint32_t queueIndex = 0; queueIndex < kDLFGMaxGPUFramesInFlight; ++queueIndex) {
-      Resource& primaryDepth = m_raytracingOutput.m_primaryDepthQueue[queueIndex];
-      Resource& motionVector = m_raytracingOutput.m_primaryScreenSpaceMotionVectorQueue[queueIndex];
+      Resource& motionVector = motionVectorQueue[queueIndex];
+      Resource& depth = depthQueue[queueIndex];
 
-      if (queueIndex == 0 || m_dlfgResourceQueueAllocated) {
-        primaryDepth = createImageResource(ctx, std::string("primary depth " + std::to_string(queueIndex)).c_str(), m_downscaledExtent, VK_FORMAT_R32_SFLOAT);
-        motionVector = createImageResource(ctx, std::string("primary screen space motion vector " + std::to_string(queueIndex)).c_str(), m_downscaledExtent, VK_FORMAT_R16G16_SFLOAT);
+      if (queueIsNeeded) {
+        motionVector = createImageResource(ctx, std::string("dlfg screen space motion vector " + std::to_string(queueIndex)).c_str(), m_downscaledExtent, VK_FORMAT_R16G16_SFLOAT);
+        depth = createImageResource(ctx, std::string("dlfg depth " + std::to_string(queueIndex)).c_str(), m_downscaledExtent, VK_FORMAT_R32_SFLOAT,
+                                    1, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D, 0, VK_IMAGE_USAGE_STORAGE_BIT, missDepth);
       } else {
-        primaryDepth.reset();
         motionVector.reset();
+        depth.reset();
       }
     }
 
-    m_raytracingOutput.m_primaryDepthQueue.rewind();
-    m_raytracingOutput.m_primaryScreenSpaceMotionVectorQueue.rewind();
+    motionVectorQueue.rewind();
+    depthQueue.rewind();
   }
 
   // Tracks the denoiser per frame, so guide-only changes skip a full rebuild; flipping the RTXDI gradient or illuminance requirement still rebuilds.
@@ -1354,6 +1360,8 @@ namespace dxvk {
     }
     m_raytracingOutput.m_primaryPerceptualRoughness = createImageResource(ctx, "primary perceptual roughness", m_downscaledExtent, VK_FORMAT_R8_UNORM);
     m_raytracingOutput.m_primaryLinearViewZ = createImageResource(ctx, "primary linear view Z", m_downscaledExtent, VK_FORMAT_R32_SFLOAT);
+    m_raytracingOutput.m_primaryDepth = createImageResource(ctx, "primary depth", m_downscaledExtent, VK_FORMAT_R32_SFLOAT);
+    m_raytracingOutput.m_primaryScreenSpaceMotionVector = createImageResource(ctx, "primary screen space motion vector", m_downscaledExtent, VK_FORMAT_R16G16_SFLOAT);
     m_raytracingOutput.m_primaryAlbedo = createImageResource(ctx, "primary albedo", compactedExtent, VK_FORMAT_A2B10G10R10_UNORM_PACK32);
     m_raytracingOutput.m_primaryBaseReflectivity = AliasedResource(ctx, compactedExtent, VK_FORMAT_A2B10G10R10_UNORM_PACK32, "Primary Base Reflectivity");
     m_raytracingOutput.m_primarySpecularAlbedo = AliasedResource(m_raytracingOutput.m_primaryBaseReflectivity, ctx, compactedExtent, VK_FORMAT_A2B10G10R10_UNORM_PACK32, "Primary Specular Albedo");

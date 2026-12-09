@@ -2741,6 +2741,10 @@ namespace dxvk {
       dlfgPresetCombo.getKey(&DxvkDLFG::litePresetObject());
     }
 
+    if (RtxOptions::showUI() == UIType::Advanced && ctx->getCommonObjects()->metaNGXContext().supportsDLFG()) {
+      RemixGui::Checkbox("Use First Hit Motion and Depth", &DxvkDLFG::useFirstHitMotionAndDepthObject());
+    }
+
     // Need to change Reflex in sync with DLFG, not on the next frame.
     if (dlfgChanged) {
       if (!supportsDLFG) {

@@ -415,6 +415,10 @@ struct RaytraceArgs {
   uint enableFirstHitSurfaceIndex;
   uint rawAovMask;
   uint enableCoverageAov;
+  // True only while the frame generation motion vector and depth images exist this frame.
+  uint enableDlfgMotionOutput;
+  // Keeps the first hit in those images at PSR pixels, see rtx.dlfg.useFirstHitMotionAndDepth.
+  uint enableDlfgFirstHitMotion;
 
   DisplacementMode pomMode;
   uint pomEnableDirectLighting;
