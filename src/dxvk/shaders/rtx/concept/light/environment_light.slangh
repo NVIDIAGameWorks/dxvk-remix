@@ -1,0 +1,83 @@
+/*
+* Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+*
+* Permission is hereby granted, free of charge, to any person obtaining a
+* copy of this software and associated documentation files (the "Software"),
+* to deal in the Software without restriction, including without limitation
+* the rights to use, copy, modify, merge, publish, distribute, sublicense,
+* and/or sell copies of the Software, and to permit persons to whom the
+* Software is furnished to do so, subject to the following conditions:
+*
+* The above copyright notice and this permission notice shall be included in
+* all copies or substantial portions of the Software.
+*
+* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+* IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+* FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+* THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+* LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+* FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+* DEALINGS IN THE SOFTWARE.
+*/
+#pragma once
+
+#include "rtx/utility/math.slangh"
+#include "rtx/utility/sampling.slangh"
+#include "rtx/concept/light/light_helper.slangh"
+
+// The environment light that volumetric ReSTIR samples has the radiance of a ray miss: the active dome light, otherwise the sky probe.
+// Requires SkyProbe and LinearWrapSampler to be declared by the including pass.
+
+// Returns the environment light sample that a pair of uniform light sample coordinates selects, seen from a position.
+// The coordinates select a direction uniformly over the hemisphere above the horizon or over the whole sphere, see rtx.volumetrics.environmentLightSamplingDistribution.
+// Returns a sample with a zero solid angle PDF when the environment is not sampled.
+LightSample environmentLightSampleVolume(float2 sampleCoordinates, vec3 position)
+{
+  // Temporal reuse still evaluates environment reservoirs from frames before sampling stopped.
+  if (!cb.volumeArgs.environmentLightSamplingEnabled)
+  {
+    return (LightSample)0;
+  }
+
+  // Volume reservoirs store the coordinates at half precision, so every evaluation selects the direction from the rounded value.
+  const float2 u = float2(float16_t2(sampleCoordinates));
+  float solidAnglePdf = 0.0f;
+
+  // Half precision is finest near zero, so both distributions put small y at the zenith.
+  // Using y as the hemisphere's cosine directly would leave no direction within 1.79 degrees of the zenith.
+  vec3 localDirection = vec3(0.0f);
+  if (cb.volumeArgs.environmentLightSamplingDistribution == EnvironmentLightSamplingDistribution::UniformSphere)
+  {
+    // The coarse spacing of large y falls at the nadir, where the ground usually hides the sky.
+    localDirection = calcUniformSphereDirectionSample(u, solidAnglePdf);
+  }
+  else
+  {
+    localDirection = calcUniformHemisphereDirectionSample(float2(u.x, 1.0f - u.y), solidAnglePdf);
+  }
+
+  const vec3 up = cb.volumeArgs.sceneUpDirection;
+  vec3 tangent = vec3(0.0f);
+  vec3 bitangent = vec3(0.0f);
+  calcOrthonormalBasis(up, tangent, bitangent);
+  const vec3 worldDirection = normalize(tangent * localDirection.x + bitangent * localDirection.y + up * localDirection.z);
+
+  LightSample lightSample = (LightSample)0;
+
+  // There is nothing physical to hit at infinity, so the sample is placed far away.
+  // The volume integrator attenuates at most float16Max units back from a light sample, so a farther sample would skip the fog near the froxel.
+  lightSample.position = position + worldDirection * float16Max;
+  lightSample.normal = -worldDirection;
+  lightSample.solidAnglePdf = solidAnglePdf;
+
+  if (cb.domeLightArgs.active)
+  {
+    lightSample.radiance = cb.domeLightArgs.radiance * sampleDomeLightTexture(LinearWrapSampler, worldDirection, cb.domeLightArgs.textureIndex, cb.domeLightArgs.worldToLightTransform);
+  }
+  else
+  {
+    lightSample.radiance = cb.skyBrightness * SkyProbe.SampleLevel(worldDirection, 0);
+  }
+
+  return lightSample;
+}

@@ -44,6 +44,17 @@
 #include "rtx/algorithm/rtxdi/rtxdi_reservoir_pages.slangh"
 #include "rtxdi/SparseNeighborSearchParameters.h"
 
+#ifdef VOLUME_ENVIRONMENT_LIGHT_SAMPLING
+#include "rtx/concept/light/environment_light.slangh"
+
+// Volume passes see the environment as one more light type after the regular ones.
+// Its range holds the single reserved index LIGHT_INDEX_ENVIRONMENT, and its light sample coordinates select the direction.
+bool RAB_IsVolumeEnvironmentLightActive()
+{
+  return bool(cb.volumeArgs.environmentLightSamplingEnabled);
+}
+#endif
+
 static const uint kReprojectionConfidenceHistoryLength = 16;
 
 #define RAB_SURFACE_BACKGROUND_HIT_DISTANCE -1.0
@@ -272,6 +283,16 @@ uint16_t RAB_TranslateLightIndex(uint16_t lightIndex, bool currentToPrevious)
 {
   if (lightIndex == RTXDI_INVALID_LIGHT_INDEX)
     return RTXDI_INVALID_LIGHT_INDEX;
+
+#ifdef VOLUME_ENVIRONMENT_LIGHT_SAMPLING
+  // The environment keeps its index across frames, also while it is not sampled.
+  // Its samples then have a zero PDF, so a stale environment reservoir merges with zero weight and a clamped sample count.
+  // An invalid index would make temporal correction keep the reservoir's unclamped sample count instead.
+  if (lightIndex == LIGHT_INDEX_ENVIRONMENT)
+  {
+    return uint16_t(LIGHT_INDEX_ENVIRONMENT);
+  }
+#endif
 
   return lightMapping[lightIndex + (currentToPrevious ? 0 : cb.lightCount)];
 }
@@ -1293,6 +1314,14 @@ RAB_LightSample RAB_GetLightSample(uint lightID, float2 lightUV, RAB_Surface sur
 
 RAB_LightSample RAB_GetLightSample(uint lightID, float2 lightUV, RAB_VolumeInteraction volumeInteraction, bool usePreviousLights = false)
 {
+#ifdef VOLUME_ENVIRONMENT_LIGHT_SAMPLING
+  // The environment is the same in both frames.
+  if (lightID == LIGHT_INDEX_ENVIRONMENT)
+  {
+    return environmentLightSampleVolume(lightUV, volumeInteraction.volumeInteraction.position);
+  }
+#endif
+
   const MemoryPolymorphicLight memoryPolymorphicLight = RAB_GetMemoryPolymorphicLight(lightID, usePreviousLights);
 
   return memoryPolymorphicLightSampleArea(memoryPolymorphicLight, lightUV, volumeInteraction.volumeInteraction);
@@ -1307,6 +1336,13 @@ RAB_LightSample RAB_GetLightSampleWithTypeHint(uint lightID, float2 lightUV, uin
 
 RAB_LightSample RAB_GetLightSampleWithTypeHint(uint lightID, float2 lightUV, uint lightType, RAB_VolumeInteraction volumeInteraction)
 {
+#ifdef VOLUME_ENVIRONMENT_LIGHT_SAMPLING
+  if (lightType == lightTypeCount)
+  {
+    return environmentLightSampleVolume(lightUV, volumeInteraction.volumeInteraction.position);
+  }
+#endif
+
   const DecodedPolymorphicLight decodedPolymorphicLight = RAB_GetDecodedPolymorphicLightWithTypeHint(lightID, lightType);
   
   return decodedPolymorphicLightSampleArea(decodedPolymorphicLight, lightUV, volumeInteraction.volumeInteraction);
@@ -1490,16 +1526,43 @@ bool RAB_VolumeReSTIR_TraceNEEVisibility(
 
 uint RAB_GetLightCount()
 {
+#ifdef VOLUME_ENVIRONMENT_LIGHT_SAMPLING
+  if (RAB_IsVolumeEnvironmentLightActive())
+  {
+    return cb.lightCount + 1;
+  }
+#endif
+
   return cb.lightCount;
 }
 
 uint RAB_GetLightTypeCount()
 {
+#ifdef VOLUME_ENVIRONMENT_LIGHT_SAMPLING
+  return lightTypeCount + 1;
+#else
   return lightTypeCount;
+#endif
 }
 
 RTXDI_LightRange RAB_GetLightRange(uint lightType)
 {
+#ifdef VOLUME_ENVIRONMENT_LIGHT_SAMPLING
+  // The environment range must not read lightRanges, which only holds the regular light types.
+  if (lightType == lightTypeCount)
+  {
+    const uint environmentCount = RAB_IsVolumeEnvironmentLightActive() ? 1 : 0;
+
+    RTXDI_LightRange environmentRange;
+    environmentRange.firstIndex = LIGHT_INDEX_ENVIRONMENT;
+    environmentRange.count = environmentCount;
+    environmentRange.sampleCount = 0;
+    environmentRange.volumeRISSampleCount = environmentCount;
+
+    return environmentRange;
+  }
+#endif
+
   LightRangeInfo range = cb.lightRanges[lightType];
 
   RTXDI_LightRange result;

@@ -28,6 +28,14 @@ static const uint froxelVolumePortal0 = 1;
 static const uint froxelVolumePortal1 = 2;
 static const uint froxelVolumeCount = 3;
 
+// The directions that volumetric environment light sampling draws from, see rtx.volumetrics.environmentLightSamplingDistribution.
+enum class EnvironmentLightSamplingDistribution : uint {
+  UniformUpperHemisphere = 0,
+  UniformSphere,
+
+  Count
+};
+
 // Note: Ensure 16B alignment
 struct VolumeArgs {
   VolumeDefinitionCamera cameras[froxelVolumeCount];
@@ -98,8 +106,8 @@ struct VolumeArgs {
   float maxAttenuationDistanceForNoAtmosphere;
   uint resetHistory;
   uint16_t enableTranslucentShadows;
-  uint16_t pad0;
-  uint pad1;
+  uint16_t environmentLightSamplingEnabled;
+  EnvironmentLightSamplingDistribution environmentLightSamplingDistribution;
 };
 
 #ifdef __cplusplus

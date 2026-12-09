@@ -388,9 +388,9 @@ namespace dxvk {
       ++m_lightTypeRanges[static_cast<uint32_t>(light.getType())].count;
       ++m_currentActiveLightCount;
 
-      // Note: Highest light index reserved for the invalid index sentinel.
-      if (m_currentActiveLightCount == LIGHT_INDEX_INVALID) {
-        ONCE(Logger::info(str::format("[RTX-Compatibility-Info] Raytracing support more than 65535 lights currently, skipping some lights for now.")));
+      // Note: The two highest light indices are reserved for the invalid index sentinel and the environment light.
+      if (m_currentActiveLightCount == LIGHT_INDEX_ENVIRONMENT) {
+        ONCE(Logger::info(str::format("[RTX-Compatibility-Info] Raytracing supports at most 65534 lights currently, skipping some lights for now.")));
         break;
       }
     }

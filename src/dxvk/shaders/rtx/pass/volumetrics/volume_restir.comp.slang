@@ -35,6 +35,8 @@
 // volumetric ReSTIR operations done with respect to light radiance take it into account (e.g.
 // ensuring lights that are significantly boosted are sampled from more).
 #define ENABLE_VOLUMETRIC_RADIANCE_SCALE 1
+// Exposes the environment light as an extra light type through the RTXDI application bridge, which only volume passes sample.
+#define VOLUME_ENVIRONMENT_LIGHT_SAMPLING 1
 
 #define INITIAL       0
 #define VISIBILITY    1

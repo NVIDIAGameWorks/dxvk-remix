@@ -35,6 +35,11 @@ Sampler3D<float> PrevAccumulatedRadianceAge;
 layout(rgba32ui, binding = VOLUME_INTEGRATE_BINDING_VOLUME_RESERVOIRS_OUTPUT)
 Texture3D<uint4> VolumeReservoirs;
 
+layout(binding = VOLUME_INTEGRATE_BINDING_SKY_PROBE)
+SamplerCube<float3> SkyProbe;
+layout(binding = VOLUME_INTEGRATE_BINDING_LINEAR_WRAP_SAMPLER)
+SamplerState LinearWrapSampler;
+
 // Outputs
 
 layout(rgba16f, binding = VOLUME_INTEGRATE_BINDING_ACCUMULATED_RADIANCE_OUTPUT_Y)

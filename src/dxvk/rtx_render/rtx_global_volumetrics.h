@@ -131,6 +131,16 @@ namespace dxvk {
     RTX_OPTION_ARGS("rtx.volumetrics", float, spatialReuseSamplingRadius, 0.8f, "Search radius (in froxels) to search for neighbour candidates in spatial reuse pass.",
                     args.minValue = 0.0f);
     RTX_OPTION_FLAG("rtx.volumetrics", bool, enableReferenceMode, false, RtxOptionFlags::NoSave, "Enables reference mode for volumetrics.  This is very expensive, but allows for rendering engineers to test how close sampling approximations are to the real thing. This will not save.");
+    RTX_OPTION("rtx.volumetrics", bool, environmentLightSamplingEnabled, false,
+               "Samples the environment in volumetric lighting: the active dome light, otherwise the sky probe.\n"
+               "Directions are distributed uniformly as rtx.volumetrics.environmentLightSamplingDistribution selects, by default over the hemisphere above the horizon.\n"
+               "Volumetric ReSTIR streams one environment candidate into its initial light sampling, and reference mode adds one environment sample per froxel each frame.\n"
+               "This adds sky light to the fog and to particles and other surfaces lit through the froxel radiance cache, which otherwise receive no sky light.");
+    RTX_OPTION("rtx.volumetrics", EnvironmentLightSamplingDistribution, environmentLightSamplingDistribution, EnvironmentLightSamplingDistribution::UniformUpperHemisphere,
+               "The directions that environment light sampling draws from, when rtx.volumetrics.environmentLightSamplingEnabled is set.\n"
+               "0: Uniform Upper Hemisphere, 1: Uniform Sphere.\n"
+               "The upper hemisphere skips light from below the horizon, which the ground usually hides from the fog.\n"
+               "The sphere also samples that light, but sends half of its samples below the horizon.");
     RTX_OPTION_ARGS("rtx.volumetrics", bool, enable, true,
                "Enabling volumetric lighting provides higher quality ray traced physical volumetrics, disabling falls back to cheaper depth based fog.\n"
                "Note that disabling this option does not disable the froxel radiance cache as a whole as it is still needed for other non-volumetric lighting approximations.",
