@@ -209,6 +209,8 @@ dxvk_src = files([
   'rtx_render/rtx_composite.h',
   'rtx_render/rtx_context.cpp',
   'rtx_render/rtx_context.h',
+  'rtx_render/rtx_crash_report_tags.cpp',
+  'rtx_render/rtx_crash_report_tags.h',
   'rtx_render/rtx_gpu_crash.cpp',
   'rtx_render/rtx_gpu_crash.h',
   'rtx_render/rtx_debug_view.cpp',

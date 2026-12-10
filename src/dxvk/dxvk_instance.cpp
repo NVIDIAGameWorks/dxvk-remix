@@ -29,6 +29,10 @@
 #include "rtx_render/rtx_options.h"
 #include "rtx_render/rtx_mod_manager.h"
 #include "rtx_render/rtx_nsight_capture.h"
+// NV-DXVK start: Integration-provided crash report tags
+// Including this header registers rtx.crashReporting.sentryTags, because no other linked code references it.
+#include "rtx_render/rtx_crash_report_tags.h"
+// NV-DXVK end
 
 // NV-DXVK start: Integrate Aftermath
 #include "GFSDK_Aftermath_GpuCrashDump.h"
@@ -428,7 +432,11 @@ namespace dxvk {
 
     // NV-DXVK start: Sentry tags (set early so they are attached to any crash report).
     {
-      sentry::setTag("game", env::getExeName());
+      // Later instances keep the game tag, which rtx.crashReporting.sentryTags may have replaced.
+      static std::once_flag s_gameTagOnce;
+      std::call_once(s_gameTagOnce, [] {
+        sentry::setTag("game", env::getExeName());
+      });
       // Game arch: x64 = game directly loaded our x64 DLL; x86 = x86 game (or x86 game using bridge to x64 runtime).
       if (env::isRemixBridgeActive()) {
         sentry::setTag("game_arch", "x86");  // We are the x64 NvRemixBridge process serving an x86 game
