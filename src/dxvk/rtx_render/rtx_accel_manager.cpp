@@ -1200,10 +1200,10 @@ namespace dxvk {
       // Try to reuse our dynamic BLAS if it exists
       Rc<PooledBlas>& selectedBlas = blasEntry->dynamicBlas;
 
-      // Rebuild a BLAS whose flags changed, or whose size matches neither a fresh build nor its compacted copy.
-      // A static mesh never updates, so a change of its geometry flags forces a rebuild of a BLAS of its own.
+      // Rebuild a BLAS whose build or geometry flags changed, or whose size matches neither a fresh build nor its compacted copy.
+      // A BLAS is refit only when its geometry changes, so a change of its geometry flags alone must force the rebuild.
       bool build = forceRebuild || !selectedBlas.ptr() || selectedBlas->buildInfo.flags != buildInfo.flags ||
-                   (isStaticBlas(*blasEntry) && selectedBlas->buildInfo.pGeometries[0].flags != blasEntry->buildGeometries[0].flags) ||
+                   selectedBlas->buildInfo.pGeometries[0].flags != blasEntry->buildGeometries[0].flags ||
                    (selectedBlas->accelStructure->info().size != sizeInfo.accelerationStructureSize &&
                     selectedBlas->accelStructure->info().size != selectedBlas->compactedSize);
 

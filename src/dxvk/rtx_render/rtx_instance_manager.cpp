@@ -1430,7 +1430,12 @@ namespace dxvk {
       currentInstance.m_vkInstance.flags |= VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR;
     } else if (currentInstance.isOpaque() && !currentInstance.surface.alphaState.isFullyOpaque && currentInstance.surface.alphaState.isBlendingDisabled) {
       // Alpha-tested geometry goes to the primary TLAS as non-opaque geometry with potential duplicate hits.
-      currentInstance.m_geometryFlags = 0;
+      // A surface cut only by dissolve keeps the flags of its opaque state, so that a fade does not give its BLAS mixed flags
+      // and does not blow up the merged BLAS. Its instance flags still send every hit to the dissolve
+      // (see determineInstanceFlags), and it binds no opacity micromap.
+      const bool cutOnlyByDissolve = currentInstance.surface.alphaBlendDissolve != AlphaBlendDissolve::None &&
+                                     currentInstance.surface.alphaState.alphaTestType == AlphaTestType::kAlways;
+      currentInstance.m_geometryFlags = cutOnlyByDissolve ? VK_GEOMETRY_OPAQUE_BIT_KHR : 0;
     } else if (currentInstance.isOpaque() && !currentInstance.surface.alphaState.isFullyOpaque) {
       // Alpha-blended geometry goes to the primary TLAS as non-opaque geometry with no duplicate hits.
       currentInstance.m_geometryFlags = VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR;
