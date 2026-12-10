@@ -82,7 +82,7 @@ namespace dxvk {
     // crashType ("GPU"/"CPU"/"unknown") is recorded in the crash-upload.log header for diagnostics.
     void runUploadHelper(const char* sentryDatabasePathUtf8, const char* crashType);
 
-    // Finish the "App Startup" transaction that was started during initialize(). Call once when
+    // Sends the "App Startup" transaction when usage tracking is permitted. Call once when
     // the first frame is presented. Measures time from Sentry init to first present. Safe to call
     // multiple times; only the first call has an effect.
     void onFirstFrame();

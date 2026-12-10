@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstdarg>
 #include <cstdio>
 #include <filesystem>
@@ -95,7 +96,10 @@ namespace sentry {
     static std::atomic<bool> s_shutdownDone{ false };
     static std::atomic<bool> s_sentryInitialized{ false };
 
-    static std::atomic<sentry_transaction_t*> s_startupTransaction{ nullptr };
+    // When the "App Startup" transaction began, in microseconds since the Unix epoch.
+    // Zero when there is none to send. Finishing a transaction sends it, so the transaction is
+    // only created once it is known that it may be sent.
+    static std::atomic<uint64_t> s_startupTimestampUs{ 0 };
     static std::mutex s_sentryMutex;
     static std::mutex s_gpuCrashQueueMutex;
     static std::string s_pendingGpuCrashPath;
@@ -293,26 +297,27 @@ namespace sentry {
         return;
       }
 
-      sentry_transaction_t* tx = s_startupTransaction.exchange(nullptr, std::memory_order_acq_rel);
-      if (!tx) {
-        return;
-      }
-
+      // The timestamp is taken under the lock. A caller that finds none then knows that the
+      // caller who took it has finished, so shutdown() does not go on while the first frame is
+      // about to send the transaction, which would make the first frame drop it.
       std::lock_guard<std::mutex> lock(s_sentryMutex);
-      if (!s_sentryInitialized.load(std::memory_order_acquire)) {
-        sentry_transaction_finish(tx);
-        return;
-      }
-      // Shutdown started while we were taking the transaction; finish without telemetry.
-      if (s_shutdownDone.load(std::memory_order_acquire)) {
-        sentry_transaction_finish(tx);
+      const uint64_t startTimestampUs = s_startupTimestampUs.exchange(0, std::memory_order_acq_rel);
+      if (startTimestampUs == 0) {
         return;
       }
 
-      if (!LocalData::app().get<bool>(kAllowUsageReportingKey, false)) {
-        sentry_transaction_finish(tx);
+      if (!s_sentryInitialized.load(std::memory_order_acquire) || s_shutdownDone.load(std::memory_order_acquire)) {
         return;
       }
+
+      // The transaction is usage tracking. Permission for crash reports does not cover it.
+      if (!LocalData::app().get<bool>(kAllowUsageReportingKey, false)) {
+        return;
+      }
+
+      sentry_transaction_context_t* txCtx = sentry_transaction_context_new("App Startup", "app.lifecycle");
+      sentry_transaction_context_set_sampled(txCtx, 1);
+      sentry_transaction_t* tx = sentry_transaction_start_ts(txCtx, sentry_value_new_null(), startTimestampUs);
 
       const bool crashAllowed = userAllowsCrashReporting();
       if (crashAllowed) {
@@ -571,6 +576,12 @@ namespace sentry {
       // The open lock file of the report's folder. Another instance cannot handle the report
       // while this one holds it.
       HANDLE claim = INVALID_HANDLE_VALUE;
+
+      // The open dump and, when the session left them, its log and its scope file. See
+      // openEntry(): the files that were checked stay in place for as long as these are open.
+      HANDLE dump = INVALID_HANDLE_VALUE;
+      HANDLE log = INVALID_HANDLE_VALUE;
+      HANDLE scope = INVALID_HANDLE_VALUE;
     };
 
     // Max time (ms) a launch waits for the upload of an earlier session's crash report.
@@ -621,13 +632,80 @@ namespace sentry {
       return ec ? path : absolutePath;
     }
 
+    enum class EntryKind {
+      Missing,
+      File,
+      Folder,
+      // A junction, a symbolic link or another reparse point, or a file that has a second name.
+      Link,
+      // The entry could not be opened or looked at.
+      Unknown,
+    };
+
+    // Opens the entry itself, without following a link, and returns what it is. Another user of
+    // the machine may be able to write to the log folder, and a link in place of a report's
+    // folder or file would lead what is read, sent and deleted there somewhere else.
+    //
+    // The handle is only set when the entry is of the wanted kind, and the caller closes it.
+    // While it is open, Windows does not rename, remove or replace the entry or a folder above
+    // it, and nobody else can write to a file that is held this way. A path that led to the
+    // entry when it was opened therefore leads to the same entry until the handle is closed.
+    //
+    // A file with a second name (a hard link) counts as a link. Its content can belong to
+    // something outside the report, and holding it would keep others from writing to it there.
+    EntryKind openEntry(const std::filesystem::path& path, EntryKind wanted, HANDLE& handle) {
+      handle = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                           FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+      if (handle == INVALID_HANDLE_VALUE) {
+        const DWORD error = GetLastError();
+        return (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) ? EntryKind::Missing : EntryKind::Unknown;
+      }
+
+      EntryKind kind = EntryKind::Unknown;
+      BY_HANDLE_FILE_INFORMATION info = {};
+      if (GetFileInformationByHandle(handle, &info)) {
+        if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+          kind = EntryKind::Link;
+        } else if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+          kind = EntryKind::Folder;
+        } else {
+          kind = info.nNumberOfLinks > 1 ? EntryKind::Link : EntryKind::File;
+        }
+      }
+      if (kind != wanted) {
+        CloseHandle(handle);
+        handle = INVALID_HANDLE_VALUE;
+      }
+      return kind;
+    }
+
+    // A session id is a UUID in the form that sentry_uuid_as_string() writes.
+    // Returns false for a folder name that is not one.
+    bool parseSessionId(const std::wstring& name, std::string& sessionId) {
+      if (name.size() != 36) {
+        return false;
+      }
+      sessionId.clear();
+      for (size_t i = 0; i < name.size(); ++i) {
+        const wchar_t c = name[i];
+        const bool isHexDigit = (c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f') || (c >= L'A' && c <= L'F');
+        const bool isSeparator = i == 8 || i == 13 || i == 18 || i == 23;
+        if (isSeparator ? c != L'-' : !isHexDigit) {
+          return false;
+        }
+        sessionId.push_back(static_cast<char>(c));
+      }
+      return true;
+    }
+
     // Returns the log files that are attached to reports about the current session.
     std::vector<std::filesystem::path> findSessionLogs() {
       const auto logsDir = util::RtxFileSys::path(util::RtxFileSys::Logs);
       std::vector<std::filesystem::path> logs;
       for (const char* fileName : { "remix-dxvk.log", "bridge32.log", "bridge64.log" }) {
         const auto logPath = logsDir / fileName;
-        if (std::filesystem::exists(logPath)) {
+        std::error_code ec;
+        if (std::filesystem::exists(logPath, ec)) {
           logs.push_back(logPath);
         }
       }
@@ -682,21 +760,26 @@ namespace sentry {
       const std::filesystem::path sessionDir(s_fallback.sessionDir);
       const auto tempPath = sessionDir / kPendingScopeTempFileName;
 
-      std::ofstream file(tempPath, std::ios::binary | std::ios::trunc);
-      if (!file.is_open()) {
-        return;
-      }
-      file << "release\t" << escapeScopeField(s_sessionRelease) << '\n';
+      std::string text = "release\t" + escapeScopeField(s_sessionRelease) + '\n';
       for (const auto& [key, value] : s_sessionTags) {
-        file << "tag\t" << escapeScopeField(key) << '\t' << escapeScopeField(value) << '\n';
+        text += "tag\t" + escapeScopeField(key) + '\t' + escapeScopeField(value) + '\n';
       }
       for (const auto& [key, value] : s_sessionContexts) {
-        file << "context\t" << escapeScopeField(key) << '\t' << escapeScopeField(value) << '\n';
+        text += "context\t" + escapeScopeField(key) + '\t' + escapeScopeField(value) + '\n';
       }
-      file.close();
-      if (file.fail()) {
-        std::error_code ec;
-        std::filesystem::remove(tempPath, ec);
+
+      // CREATE_NEW fails when anything carries the name, so the text is not written through a
+      // link. Deleting a link deletes the link and not what it points to.
+      DeleteFileW(tempPath.c_str());
+      const HANDLE file = CreateFileW(tempPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+      if (file == INVALID_HANDLE_VALUE) {
+        return;
+      }
+      DWORD written = 0;
+      const bool isWritten = WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) && written == text.size();
+      CloseHandle(file);
+      if (!isWritten) {
+        DeleteFileW(tempPath.c_str());
         return;
       }
 
@@ -786,7 +869,8 @@ namespace sentry {
         return;
       }
 
-      const HANDLE dumpFile = CreateFileW(s_fallback.dumpTempPath, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+      // CREATE_NEW fails when anything carries the name, so the dump is not written through a link.
+      const HANDLE dumpFile = CreateFileW(s_fallback.dumpTempPath, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
       if (dumpFile == INVALID_HANDLE_VALUE) {
         freeFallbackSnapshot(snapshot);
         return;
@@ -813,7 +897,11 @@ namespace sentry {
       MoveFileExW(s_fallback.dumpTempPath, s_fallback.dumpPath, MOVEFILE_REPLACE_EXISTING);
 
       // The next launch truncates the log before Sentry starts.
-      CopyFileW(s_fallback.logSourcePath, s_fallback.logCopyPath, FALSE);
+      // An entry that already carries the copy's name is removed first, so a file that was put
+      // there is not taken for this session's log. The copy then fails when anything carries
+      // the name again, so it is not written through a link.
+      DeleteFileW(s_fallback.logCopyPath);
+      CopyFileW(s_fallback.logSourcePath, s_fallback.logCopyPath, TRUE);
     }
 
     // Runs on its own thread because a dump cannot describe the thread that writes it.
@@ -910,17 +998,34 @@ namespace sentry {
         return;
       }
 
+      // Both folders are held open while the lock is made, so that it is made in the folders
+      // that were checked. A link in place of either would lead the dump somewhere else.
+      const auto pendingDir = sessionDir.parent_path();
       std::error_code ec;
-      std::filesystem::create_directories(sessionDir, ec);
-      if (ec) {
-        Logger::warn("Sentry: failed to create the crash report folder, crashes will not be reported");
+      std::filesystem::create_directories(pendingDir, ec);
+      HANDLE pendingDirHandle = INVALID_HANDLE_VALUE;
+      HANDLE sessionDirHandle = INVALID_HANDLE_VALUE;
+      if (openEntry(pendingDir, EntryKind::Folder, pendingDirHandle) == EntryKind::Folder) {
+        std::filesystem::create_directory(sessionDir, ec);
+        openEntry(sessionDir, EntryKind::Folder, sessionDirHandle);
+      }
+      if (sessionDirHandle == INVALID_HANDLE_VALUE) {
+        if (pendingDirHandle != INVALID_HANDLE_VALUE) {
+          CloseHandle(pendingDirHandle);
+        }
+        Logger::warn("Sentry: failed to create the crash report folder as a plain folder, crashes will not be reported");
         return;
       }
 
       // The lock tells another running instance that this folder is in use.
       // Windows deletes it when the process ends, however it ends.
+      // CREATE_NEW fails when anything carries the lock's name, a link included.
       s_fallback.sessionLock = CreateFileW((sessionDir / kPendingLockFileName).c_str(), GENERIC_WRITE, 0, nullptr,
-                                           CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+                                           CREATE_NEW, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+
+      // The open lock keeps both folders in place from here on.
+      CloseHandle(sessionDirHandle);
+      CloseHandle(pendingDirHandle);
 
       // Another instance that scanned in between can have claimed the folder as a leftover one.
       // It owns the folder then, so this session must neither write into it nor delete it.
@@ -978,11 +1083,10 @@ namespace sentry {
         return;
       }
 
-      // A filter that another module installed since then has to stay in place.
-      const LPTOP_LEVEL_EXCEPTION_FILTER currentFilter = SetUnhandledExceptionFilter(s_fallback.previousFilter);
-      if (currentFilter != fallbackCrashFilter) {
-        SetUnhandledExceptionFilter(currentFilter);
-      }
+      // The top-level filter stays registered. Another module can have registered its own since,
+      // and Windows only tells which filter is current by replacing it, which would drop a filter
+      // that is registered in that moment. The module is pinned, and once tearingDown is set the
+      // filter does nothing but call the filter that was there before it.
       if (s_fallback.heapCorruptionHandler != nullptr) {
         RemoveVectoredExceptionHandler(s_fallback.heapCorruptionHandler);
         s_fallback.heapCorruptionHandler = nullptr;
@@ -1018,8 +1122,17 @@ namespace sentry {
       std::filesystem::remove(sessionDir.parent_path(), ec);
     }
 
+    void closeReportFiles(const PendingCrash& crash) {
+      for (const HANDLE file : { crash.dump, crash.log, crash.scope }) {
+        if (file != INVALID_HANDLE_VALUE) {
+          CloseHandle(file);
+        }
+      }
+    }
+
     // Gives up a report without deleting it, so a later launch can handle it.
     void releasePendingCrash(const PendingCrash& crash) {
+      closeReportFiles(crash);
       if (crash.claim != INVALID_HANDLE_VALUE) {
         CloseHandle(crash.claim);
       }
@@ -1034,12 +1147,17 @@ namespace sentry {
     // Deletes a report's files while its claim is still held, then gives up the claim.
     // Removing a folder only succeeds once nothing is left in it.
     void removePendingCrash(const PendingCrash& crash) {
+      // A file cannot be deleted while it is held open. Removing a link removes the link and
+      // not what it points to, so a file that is swapped for one from here on does no harm.
+      closeReportFiles(crash);
       std::error_code ec;
       for (const wchar_t* fileName : { kPendingDumpFileName, kPendingDumpTempFileName, kPendingLogFileName,
                                        kPendingScopeFileName, kPendingScopeTempFileName }) {
         std::filesystem::remove(crash.dir / fileName, ec);
       }
-      releasePendingCrash(crash);
+      if (crash.claim != INVALID_HANDLE_VALUE) {
+        CloseHandle(crash.claim);
+      }
       std::filesystem::remove(crash.dir, ec);
       std::filesystem::remove(crash.dir.parent_path(), ec);
     }
@@ -1056,32 +1174,70 @@ namespace sentry {
       std::vector<PendingCrash> crashes;
       std::vector<PendingCrash> endedSessions;
 
-      std::error_code ec;
       // A claimed report is deleted later, possibly as late as shutdown.
       const auto pendingDir = toAbsolutePath(getSentryDatabaseDir() / kPendingCrashDirName);
+
+      // The folder is held open for the scan. See openEntry().
+      HANDLE pendingDirHandle = INVALID_HANDLE_VALUE;
+      if (openEntry(pendingDir, EntryKind::Folder, pendingDirHandle) != EntryKind::Folder) {
+        return crashes;
+      }
+
+      std::error_code ec;
       for (auto it = std::filesystem::directory_iterator(pendingDir, ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
-        const std::filesystem::path sessionDir = it->path();
-        const std::string sessionId = sessionDir.filename().string();
-        std::error_code entryError;
-        if (!std::filesystem::is_directory(sessionDir, entryError) || sessionId == s_sessionId) {
+        PendingCrash crash;
+        crash.dir = it->path();
+
+        // Only a folder that a session made for itself is touched. It is named after the session.
+        if (!parseSessionId(crash.dir.filename().native(), crash.sessionId) || crash.sessionId == s_sessionId) {
+          continue;
+        }
+
+        // The session's folder is held open while the lock is opened, so that the lock is
+        // opened in the folder that was checked.
+        HANDLE sessionDirHandle = INVALID_HANDLE_VALUE;
+        if (openEntry(crash.dir, EntryKind::Folder, sessionDirHandle) != EntryKind::Folder) {
           continue;
         }
 
         // Opening the lock without sharing fails while a running session owns the folder,
-        // and while another instance is handling its report.
-        const HANDLE claim = CreateFileW((sessionDir / kPendingLockFileName).c_str(), GENERIC_WRITE, 0, nullptr,
-                                         OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
-        if (claim == INVALID_HANDLE_VALUE) {
+        // and while another instance is handling its report. A link under the lock's name is
+        // opened itself and not followed.
+        crash.claim = CreateFileW((crash.dir / kPendingLockFileName).c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
+                                  FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+
+        // The open lock keeps the session's folder in place from here on.
+        CloseHandle(sessionDirHandle);
+        if (crash.claim == INVALID_HANDLE_VALUE) {
           continue;
         }
 
-        if (std::filesystem::exists(sessionDir / kPendingDumpFileName, entryError)) {
-          crashes.push_back({ sessionDir, sessionId, claim });
-        } else {
-          endedSessions.push_back({ sessionDir, sessionId, claim });
+        // The report's files stay open until the report is given up or deleted.
+        const EntryKind dumpKind = openEntry(crash.dir / kPendingDumpFileName, EntryKind::File, crash.dump);
+        if (dumpKind == EntryKind::Missing) {
+          // The session ended without a crash.
+          endedSessions.push_back(crash);
+          continue;
         }
+        const auto isFileOrMissing = [](EntryKind kind) {
+          return kind == EntryKind::File || kind == EntryKind::Missing;
+        };
+        if (dumpKind != EntryKind::File
+            || !isFileOrMissing(openEntry(crash.dir / kPendingLogFileName, EntryKind::File, crash.log))
+            || !isFileOrMissing(openEntry(crash.dir / kPendingScopeFileName, EntryKind::File, crash.scope))) {
+          // A link is not followed, and a file that cannot be opened now may open later.
+          // Nothing of the report is sent or deleted.
+          Logger::warn(str::format("Sentry: the crash report of session ", crash.sessionId,
+                                   " has an entry that is not a plain file or cannot be opened, it is kept for a later launch"));
+          releasePendingCrash(crash);
+          continue;
+        }
+        crashes.push_back(crash);
       }
 
+      // The claims keep the folder in place for the reports that are returned, and removing
+      // the folder of the last ended session removes this one as well.
+      CloseHandle(pendingDirHandle);
       removePendingCrashes(endedSessions);
       return crashes;
     }
@@ -1090,7 +1246,11 @@ namespace sentry {
     // Returns false when Sentry could not capture it.
     // The caller must hold s_sentryMutex and have user consent.
     bool sendPendingCrash(const PendingCrash& crash) {
-      const SavedScope crashedScope = loadSavedScope(crash.dir / kPendingScopeFileName);
+      // The report's files have been held open since they were checked, so the paths below
+      // still lead to them, however long the dialog was open.
+      const SavedScope crashedScope = crash.scope != INVALID_HANDLE_VALUE
+        ? loadSavedScope(crash.dir / kPendingScopeFileName)
+        : SavedScope();
 
       for (const auto& [key, value] : crashedScope.tags) {
         sentry_set_tag(key.c_str(), value.c_str());
@@ -1109,9 +1269,8 @@ namespace sentry {
       }
 
       sentry_clear_attachments();
-      const auto logPath = crash.dir / kPendingLogFileName;
-      if (std::filesystem::exists(logPath)) {
-        sentry_attach_filew(logPath.c_str());
+      if (crash.log != INVALID_HANDLE_VALUE) {
+        sentry_attach_filew((crash.dir / kPendingLogFileName).c_str());
       }
 
       // A nil id means that nothing was queued.
@@ -1137,24 +1296,9 @@ namespace sentry {
       return captured;
     }
 
-    // Takes over the claims of the given reports.
-    void sendPendingCrashes(const std::vector<PendingCrash>& crashes) {
-      if (crashes.empty()) {
-        return;
-      }
-
-      std::lock_guard<std::mutex> lock(s_sentryMutex);
-
-      // Only a report that Sentry captured may be deleted. The others stay for the next launch.
-      std::vector<PendingCrash> capturedCrashes;
-      for (const auto& crash : crashes) {
-        if (sendPendingCrash(crash)) {
-          capturedCrashes.push_back(crash);
-        } else {
-          releasePendingCrash(crash);
-        }
-      }
-
+    // Puts the current session's scope back after the report of an earlier one was captured.
+    // The caller must hold s_sentryMutex.
+    void restoreSessionScope() {
       {
         std::lock_guard<std::mutex> scopeLock(s_sessionScopeMutex);
         for (const auto& [key, value] : s_sessionTags) {
@@ -1168,6 +1312,28 @@ namespace sentry {
       }
       for (const auto& logPath : findSessionLogs()) {
         sentry_attach_filew(logPath.c_str());
+      }
+    }
+
+    // Takes over the claims of the given reports.
+    void sendPendingCrashes(const std::vector<PendingCrash>& crashes) {
+      if (crashes.empty()) {
+        return;
+      }
+
+      std::lock_guard<std::mutex> lock(s_sentryMutex);
+
+      // Only a report that Sentry captured may be deleted. The others stay for the next launch.
+      // The scope is put back after each report, so a report without a saved scope starts from
+      // this launch's scope and not from what the report before it left.
+      std::vector<PendingCrash> capturedCrashes;
+      for (const auto& crash : crashes) {
+        if (sendPendingCrash(crash)) {
+          capturedCrashes.push_back(crash);
+        } else {
+          releasePendingCrash(crash);
+        }
+        restoreSessionScope();
       }
 
       if (capturedCrashes.empty()) {
@@ -1250,7 +1416,7 @@ namespace sentry {
       s_sessionRelease = version;
     }
 
-    // Start the "App Startup" transaction to measure time-to-first-frame. The transaction is
+    // The "App Startup" transaction measures time-to-first-frame. The transaction is
     // lightweight (no log file attachments) and is finished from onFirstFrame(). Tags set on the
     // global scope (app_folder, gpu, game, etc.) are merged in at finish time.
     const std::string appFolder = std::filesystem::path(env::getExePath()).parent_path().filename().string();
@@ -1274,9 +1440,11 @@ namespace sentry {
       installFallbackCrashHandler();
     }
 
-    sentry_transaction_context_t* txCtx = sentry_transaction_context_new("App Startup", "app.lifecycle");
-    sentry_transaction_context_set_sampled(txCtx, 1);
-    s_startupTransaction.store(sentry_transaction_start(txCtx, sentry_value_new_null()), std::memory_order_release);
+    // The "App Startup" transaction counts from here. See finishStartupTransaction().
+    const auto sinceEpoch = std::chrono::system_clock::now().time_since_epoch();
+    s_startupTimestampUs.store(
+      static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(sinceEpoch).count()),
+      std::memory_order_release);
 
     if (isAutomationMode()) {
       sentry_user_consent_give();
@@ -1298,20 +1466,27 @@ namespace sentry {
     if (!backendCrashed && pendingCrashes.empty()) {
       return false;
     }
-    if (backendCrashed) {
-      sentry_clear_crashed_last_run();
-    }
+
+    // Sentry reports the backend's crash on every launch until its marker is cleared. The marker
+    // is cleared once the crash has been dealt with, so that the next launch does not ask again.
+    const auto clearBackendCrash = [backendCrashed]() {
+      if (backendCrashed) {
+        sentry_clear_crashed_last_run();
+      }
+    };
 
     // Under the bridge, the bridge client owns the post-crash dialog and upload: it detects the
     // server crash immediately when the server process exits and prompts there. Clear the
-    // crashed-last-run flag (above) and stay silent so the user is not prompted a second time on
-    // the next launch.
+    // crashed-last-run flag and stay silent so the user is not prompted a second time on the
+    // next launch.
     if (env::isRemixBridgeActive()) {
+      clearBackendCrash();
       releasePendingCrashes(pendingCrashes);
       return false;
     }
 
     if (isAutomationMode()) {
+      clearBackendCrash();
       sendPendingCrashes(pendingCrashes);
       return true;
     }
@@ -1322,14 +1497,25 @@ namespace sentry {
     // A pending report has not left the machine yet, so the user can still have it deleted.
     const bool hasUnsentReport = !pendingCrashes.empty();
     const std::wstring message = buildCrashReportMessage(
-      hasUnsentReport ? CrashPromptKind::CpuNextLaunchUnsent : CrashPromptKind::CpuNextLaunch, hasPermission);
+      hasUnsentReport ? CrashPromptKind::CpuNextLaunchUnsent : CrashPromptKind::CpuNextLaunch, hasPermission,
+      false, static_cast<uint32_t>(pendingCrashes.size()));
 
     if (hasPermission && !hasUnsentReport) {
       MessageBoxW(nullptr, message.c_str(), kCrashReportDialogTitle, MB_OK | MB_ICONINFORMATION);
+      clearBackendCrash();
       return true;
     }
 
     const int result = MessageBoxW(nullptr, message.c_str(), kCrashReportDialogTitle, MB_YESNO | MB_ICONQUESTION);
+
+    if (result != IDYES && result != IDNO) {
+      // Windows could not show the dialog, so nobody answered it. Nothing is sent or deleted,
+      // and the backend's crash marker stays, so a later launch asks again.
+      Logger::warn("Sentry: failed to show the crash report dialog, nothing is sent or deleted and a later launch asks again");
+      releasePendingCrashes(pendingCrashes);
+      return hasPermission;
+    }
+    clearBackendCrash();
 
     if (result == IDYES) {
       if (!hasPermission) {
