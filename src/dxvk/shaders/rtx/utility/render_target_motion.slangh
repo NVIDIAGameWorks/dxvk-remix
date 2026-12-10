@@ -94,11 +94,11 @@ bool renderTargetHistoryIsValid(bool projectionValid, bool invalidChain)
 
 // NRD consumes world-space motion for both lobes. Send rejected correspondence well
 // outside the previous image, rather than substituting stationary-object motion.
+// The result is relative to the current camera, like previousCameraPosition.
 float3 renderTargetRejectedHistoryPosition(
-  float4x4 previousProjectionToView, float4x4 previousViewToWorld, float screenDistance)
+  float4x4 previousProjectionToView, float4x4 previousViewToWorld, float3 previousCameraPosition, float screenDistance)
 {
   const float4 view = mul(previousProjectionToView, float4(4.0f, 4.0f, 1.0f, 1.0f));
   const float3 direction = normalize(view.xyz);
-  const float3 previousCameraPosition = float3(previousViewToWorld[0].w, previousViewToWorld[1].w, previousViewToWorld[2].w);
   return previousCameraPosition + mul((float3x3)previousViewToWorld, direction) * max(screenDistance, 1.0f);
 }

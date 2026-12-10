@@ -28,7 +28,7 @@
 extern "C" void testRenderTargetMotionIntegration(void*, void*, void*);
 
 int main() {
-  constexpr size_t kCount = 19 * 16;
+  constexpr size_t kCount = 20 * 16;
   float results[kCount][4] = {};
   struct { uint32_t start[3]; uint32_t end[3]; } dispatch = {{0,0,0},{1,1,1}};
   struct { float (*pData)[4]; size_t count; } uniforms = {results,kCount};
@@ -94,5 +94,12 @@ int main() {
   }
   if (!require(sample[3][0] == 0 && sample[3][1] == 0 && sample[3][2] == 0, 18, "restored ray differs from the packed primary sample")) { return -1; }
   std::cout << "PASS: POM packing/restoration and quantized edge UV anchor\n";
+  const auto* farSummary = results + 19 * 16 + 13;
+  if (!require(farSummary[0][1] == 1.f, 19, "static far camera rejected history or reported object motion")) { return -1; }
+  if (!require(farSummary[0][0] < 0.0001f, 19, "far cameras changed the motion of a static scene")) {
+    std::cerr << "Largest difference: " << farSummary[0][0] << '\n';
+    return -1;
+  }
+  std::cout << "PASS: static camera far from the origin\n";
   return 0;
 }

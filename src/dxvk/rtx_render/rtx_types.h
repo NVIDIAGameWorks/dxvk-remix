@@ -901,11 +901,13 @@ struct DrawCallState {
 
   bool isDrawingToRaytracedRenderTarget = false;
   bool isUsingRaytracedRenderTarget = false;
+  bool isRaytracedRenderTargetScreenSpace = false; // Rays teleport to the render target camera, instead of being projected with UV
 
   void setRaytracedRenderTarget(const Rc<DxvkImage>& pImage) {
     raytracedRenderTargetImage = pImage;
     raytracedRenderTargetDescriptorHash = pImage != nullptr ? pImage->getDescriptorHash() : kEmptyHash;
     isUsingRaytracedRenderTarget = pImage != nullptr;
+    isRaytracedRenderTargetScreenSpace = false;
   }
 
   XXH64_hash_t getCapturedMaterialHash(XXH64_hash_t legacyMaterialHash) const {

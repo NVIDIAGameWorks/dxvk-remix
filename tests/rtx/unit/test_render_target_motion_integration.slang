@@ -25,6 +25,11 @@
 #include "rtx/algorithm/render_target_motion_output.slangh"
 #include "rtx/algorithm/rtxdi/rtxdi_temporal_history.slangh"
 
+float4x4 translation(float3 offset)
+{
+  return float4x4(1,0,0,offset.x, 0,1,0,offset.y, 0,0,1,offset.z, 0,0,0,1);
+}
+
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void testRenderTargetMotionIntegration()
@@ -90,7 +95,7 @@ void testRenderTargetMotionIntegration()
     screenInteraction.textureCoordinates = float2(0.5);
     const Ray cameraRay = restoreRenderTargetCameraRay(cb.renderTargetCamera,
       sphereDirectionToSnorm2x16(float3(0,0,1)), incomingRay);
-    beginRenderTargetMotion(state, screenInteraction, cameraRay);
+    beginRenderTargetMotion(state, screenInteraction, cameraRay, false);
     state.accumulatedHitDistance = 11;
     bool composedAccepts = true;
     float3 objectMotion = test == 0 || test == 4 || test == 14 ? float3(0) : float3(0,0,-2);
@@ -102,7 +107,7 @@ void testRenderTargetMotionIntegration()
       screen = makeScreen(float3(0,0,test == 9 ? -1 : 1));
       screenInteraction = makeScreenInteraction(screen);
       screenInteraction.motion = float3(0,0,test == 9 ? -2 : 0);
-      beginRenderTargetMotion(state, screenInteraction, cameraRay);
+      beginRenderTargetMotion(state, screenInteraction, cameraRay, false);
       state.accumulatedHitDistance = 12;
       if (test == 10) { objectMotion = 0; }
       float3 uncheckedPrevious;
@@ -151,7 +156,7 @@ void testRenderTargetMotionIntegration()
   Surface restoredScreen = makeScreen(float3(0,0,10));
   SurfaceInteraction rawInteraction = makeScreenInteraction(restoredScreen);
   rawInteraction.textureCoordinates = rawUV;
-  beginRenderTargetMotion(restoredState, rawInteraction, restoredRay);
+  beginRenderTargetMotion(restoredState, rawInteraction, restoredRay, false);
   const float4x4 mapping = restoredState.renderTargetPreviousWorld;
   float3 restoredPosition;
   bool valid = renderTargetPreviousPosition(mapping,float4(restoredDirection,0),restoredPosition);
@@ -164,4 +169,62 @@ void testRenderTargetMotionIntegration()
     float4(2,0,0,0),float4(0,-2,0,0),edgeUV,projection);
   valid = renderTargetPreviousPosition(edgeMapping,float4(-0.50001,0,1,0),restoredPosition);
   results[resultBase + 2] = float4(restoredPosition,valid);
+
+  // A static remote scene must keep the motion it has at the origin when both cameras are far from it.
+  // Absolute world positions there round to a visible fraction of a pixel.
+  cb = (TestConstants)0;
+  cb.camera.viewToProjection = projection;
+  cb.camera.projectionToView = inverseProjection;
+  cb.camera.prevProjectionToView = inverseProjection;
+  cb.camera.translatedWorldToView = identity;
+  cb.camera.prevTranslatedWorldToView = identity;
+  cb.camera.prevTranslatedWorldToProjection = projection;
+  cb.camera.projectionToPrevProjection = identity;
+  cb.camera.resolution = uint2(64,32);
+  cb.renderTargetCamera = cb.camera;
+  cb.writePrimaryVirtualMotionVector = true;
+  resultBase = 19 * 16;
+  float maxDifference = 0.0f;
+  float minValidity = 1.0f;
+  for (uint sample = 0; sample < 8; ++sample)
+  {
+    float3 motions[2];
+    for (uint far = 0; far < 2; ++far)
+    {
+      const float3 eye = far ? float3(6000, -6000, 6000) : float3(0);
+      const float3 remoteEye = far ? float3(-6000, 6000, -6000) : float3(0);
+      cb.camera.worldToView = translation(-eye);
+      cb.camera.viewToWorld = translation(eye);
+      cb.camera.prevViewToWorld = translation(eye);
+      cb.camera.prevWorldToView = translation(-eye);
+      cb.camera.worldToProjectionJittered = mul(projection, translation(-eye));
+      cb.camera.prevWorldToProjection = cb.camera.worldToProjectionJittered;
+      cb.renderTargetCamera.worldToView = translation(-remoteEye);
+      cb.renderTargetCamera.viewToWorld = translation(remoteEye);
+      cb.renderTargetCamera.prevViewToWorld = translation(remoteEye);
+      cb.renderTargetCamera.prevWorldToView = translation(-remoteEye);
+      cb.renderTargetCamera.prevWorldToProjection = mul(projection, translation(-remoteEye));
+
+      GeometryPSRResolverState state = (GeometryPSRResolverState)0;
+      state.primarySurface = true;
+      state.pixelCoordinate = uint2(5 + 8 * sample, 3 + 4 * sample);
+      state.compactedCoordinate = uint2(3,4);
+      state.accumulatedHitDistance = 48;
+      state.accumulatedRotation = float4(0,0,0,1);
+      const Ray incomingRay = rayCreatePrimaryFromPixel(cb.camera, state.pixelCoordinate, false);
+      const SurfaceInteraction screenInteraction = makeScreenInteraction(makeScreen(rayEvaluate(incomingRay, 48)));
+      const float3 remoteDirection = normalize(float3(0.05f * sample - 0.2f, 0.1f - 0.03f * sample, 1));
+      const Ray cameraRay = restoreRenderTargetCameraRay(cb.renderTargetCamera,
+        sphereDirectionToSnorm2x16(remoteDirection), incomingRay);
+      beginRenderTargetMotion(state, screenInteraction, cameraRay, false);
+      state.accumulatedHitDistance = 48 + (sample % 2 == 0 ? 39 : 150);
+      outputRenderTargetMotion(state, float3(0), false);
+      const float4 motion = PrimaryVirtualMotionVector[state.compactedCoordinate];
+      motions[far] = motion.xyz;
+      minValidity = min(minValidity, motion.w);
+    }
+    const float3 difference = abs(motions[1] - motions[0]);
+    maxDifference = max(maxDifference, max(difference.x, max(difference.y, difference.z)));
+  }
+  results[resultBase + 13] = float4(maxDifference, minValidity, 0, 1);
 }

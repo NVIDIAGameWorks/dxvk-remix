@@ -500,6 +500,12 @@ struct Surface
     set { data13.z = newValue ? packedFlagSet(data13.z, 1 << 14) : packedFlagUnset(data13.z, 1 << 14); }
   }
 
+  property bool isRaytracedRenderTargetScreenSpace
+  {
+    get { return packedFlagGet(data13.z, 1 << 15); }
+    set { data13.z = newValue ? packedFlagSet(data13.z, 1 << 15) : packedFlagUnset(data13.z, 1 << 15); }
+  }
+
   // Set on surfaces converted by rtx.enableAlphaBlendDissolve, see calculateAlphaBlendDissolve.
   property uint8_t alphaBlendDissolve
   {

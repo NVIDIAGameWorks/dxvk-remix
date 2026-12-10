@@ -31,8 +31,11 @@ Ray restoreRenderTargetCameraRay(Camera camera, uint encodedDirection, Ray incom
   return cameraRay;
 }
 
+// renderTargetPreviousWorld maps previous positions relative to the render target camera
+// to previous screen positions relative to the main camera.
+// Camera-relative positions keep fp32 precise far from the origin.
 void beginRenderTargetMotion(
-  inout GeometryPSRResolverState state, SurfaceInteraction screenInteraction, Ray cameraRay)
+  inout GeometryPSRResolverState state, SurfaceInteraction screenInteraction, Ray cameraRay, bool isScreenSpace)
 {
   const float3 dpdu = screenInteraction.previousTextureDpDu;
   const float3 dpdv = screenInteraction.previousTextureDpDv;
@@ -40,16 +43,18 @@ void beginRenderTargetMotion(
 
   const bool nested = state.renderTargetScreenDistance > 0.0f;
   const Ray primaryRay = rayCreatePrimaryFromPixel(cb.camera, state.pixelCoordinate, false);
+  // The anchor is relative to the camera that sees the screen.
   const float3 anchor = nested
-    ? cameraGetWorldPosition(cb.renderTargetCamera) + state.renderTargetDirection *
-        (state.accumulatedHitDistance - state.renderTargetPathStartDistance)
-    : rayEvaluate(primaryRay, state.accumulatedHitDistance);
-  float4 previousAnchor = float4(anchor + quaternionTransformVector(state.accumulatedRotation, screenInteraction.motion, true), 1.0f);
+    ? state.renderTargetDirection * (state.accumulatedHitDistance - state.renderTargetPathStartDistance)
+    : primaryRay.direction * state.accumulatedHitDistance;
+  const float3 screenMotion = quaternionTransformVector(state.accumulatedRotation, screenInteraction.motion, true);
+  float4 previousAnchor = float4(anchor + screenMotion, 1.0f);
   float4 previousDpDu = float4(quaternionTransformVector(state.accumulatedRotation, dpdu, true), 0.0f);
   float4 previousDpDv = float4(quaternionTransformVector(state.accumulatedRotation, dpdv, true), 0.0f);
   if (nested)
   {
-    previousAnchor = mul(state.renderTargetPreviousWorld, previousAnchor);
+    previousAnchor = mul(state.renderTargetPreviousWorld, float4(
+      cameraSumCancellingTerms(anchor, screenMotion, -cb.renderTargetCamera.previousCameraPositionDelta), 1.0f));
     previousDpDu = mul(state.renderTargetPreviousWorld, previousDpDu);
     previousDpDv = mul(state.renderTargetPreviousWorld, previousDpDv);
   }
@@ -61,10 +66,35 @@ void beginRenderTargetMotion(
   state.renderTargetPreviousWorld = renderTargetPreviousWorldTransform(
     previousAnchor, previousDpDu, previousDpDv,
     renderTargetSampleUV(cameraRay.direction, cb.renderTargetCamera.worldToView, cb.renderTargetCamera.viewToProjection),
-    cb.renderTargetCamera.prevWorldToProjection);
+    cb.renderTargetCamera.prevTranslatedWorldToProjection);
+  if (isScreenSpace)
+  {
+    // Teleported rays do not use the UV mapping above.
+    // A position keeps its direction and moves to the screen's previous depth.
+    float screenViewDepth = cameraTranslatedWorldPosToLinearViewZ(cb.camera, anchor);
+    float previousScreenViewDepth = mul(cb.camera.prevTranslatedWorldToView, float4(
+      cameraSumCancellingTerms(anchor, screenMotion, -cb.camera.previousCameraPositionDelta), 1.0f)).z;
+    float directionViewDepth = cameraTranslatedWorldPosToLinearViewZ(cb.camera, cameraRay.direction);
+    // The offset removes the camera ray's pixel jitter.
+    float3 sampleOffset = anchor - cameraRay.direction * (screenViewDepth / directionViewDepth);
+    // The previous main camera is at the position delta.
+    float3 previousOrigin = cb.camera.previousCameraPositionDelta + sampleOffset;
+    float4x4 previousViewToTranslatedWorld = cb.camera.prevViewToWorld;
+    previousViewToTranslatedWorld[0].w = previousOrigin.x;
+    previousViewToTranslatedWorld[1].w = previousOrigin.y;
+    previousViewToTranslatedWorld[2].w = previousOrigin.z;
+    float4x4 previousTranslatedWorldToView = cb.camera.prevTranslatedWorldToView;
+    state.renderTargetPreviousWorld = mul(previousViewToTranslatedWorld, float4x4(
+      previousTranslatedWorldToView[0], previousTranslatedWorldToView[1], previousTranslatedWorldToView[2],
+      previousTranslatedWorldToView[2] / previousScreenViewDepth)); // w = view depth / previous screen depth
+
+    // The mapping does not hold through mirrors or refraction.
+    state.renderTargetHistoryInvalid |= any(state.accumulatedRotation != getIdentityQuaternion());
+  }
   state.renderTargetDirection = cameraRay.direction;
   state.renderTargetPathStartDistance = state.accumulatedHitDistance;
-  state.renderTargetHistoryInvalid |= nested || !validUV;
+  // Teleported rays do not use the UV basis.
+  state.renderTargetHistoryInvalid |= nested || (!isScreenSpace && !validUV);
 }
 
 void outputRenderTargetMotion(GeometryPSRResolverState state, float3 objectMotion, bool miss)
@@ -74,18 +104,19 @@ void outputRenderTargetMotion(GeometryPSRResolverState state, float3 objectMotio
     return;
   }
 
-  const float3 remotePosition = cameraGetWorldPosition(cb.renderTargetCamera)
-    + state.renderTargetDirection * (state.accumulatedHitDistance - state.renderTargetPathStartDistance)
-    + quaternionTransformVector(state.accumulatedRotation, objectMotion, true);
+  const float3 previousRemotePosition = cameraSumCancellingTerms(
+    state.renderTargetDirection * (state.accumulatedHitDistance - state.renderTargetPathStartDistance),
+    quaternionTransformVector(state.accumulatedRotation, objectMotion, true),
+    -cb.renderTargetCamera.previousCameraPositionDelta);
   float3 previousPosition;
   const bool valid = renderTargetHistoryIsValid(renderTargetPreviousPosition(state.renderTargetPreviousWorld,
-    miss ? float4(state.renderTargetDirection, 0.0f) : float4(remotePosition, 1.0f), previousPosition), state.renderTargetHistoryInvalid);
+    miss ? float4(state.renderTargetDirection, 0.0f) : float4(previousRemotePosition, 1.0f), previousPosition), state.renderTargetHistoryInvalid);
   const Ray primaryRay = rayCreatePrimaryFromPixel(cb.camera, state.pixelCoordinate, false);
-  const float3 virtualPosition = rayEvaluate(primaryRay, state.renderTargetScreenDistance);
+  const float3 virtualPosition = primaryRay.direction * state.renderTargetScreenDistance;
   if (!valid)
   {
-    previousPosition = renderTargetRejectedHistoryPosition(
-      cb.camera.prevProjectionToView, cb.camera.prevViewToWorld, state.renderTargetScreenDistance);
+    previousPosition = renderTargetRejectedHistoryPosition(cb.camera.prevProjectionToView, cb.camera.prevViewToWorld,
+      cb.camera.previousCameraPositionDelta, state.renderTargetScreenDistance);
   }
   const float3 motion = previousPosition - virtualPosition;
   VirtualHitProjection projection = projectVirtualHit(state.pixelCoordinate, state.renderTargetScreenDistance, motion);
