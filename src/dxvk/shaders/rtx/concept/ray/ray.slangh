@@ -143,15 +143,25 @@ float renderTargetSpreadAngle(Camera camera, vec2 screenUV, vec2 textureGradient
 
 // Creates a ray from the render target's camera through the screen point at the given texture coordinates.
 // The texture gradients are the view ray's footprint on the screen, see renderTargetSpreadAngle.
-Ray rayCreateRenderTarget(Camera camera, vec2 screenUV, vec2 textureGradientX, vec2 textureGradientY, Ray viewRay)
+Ray rayCreateRenderTarget(Camera camera, vec2 screenUV, vec2 textureGradientX, vec2 textureGradientY, Ray viewRay,
+  bool isScreenSpace)
 {
   Ray ray;
 
   ray.origin = cameraGetWorldPosition(camera);
   // The camera is a pinhole, so the whole screen footprint becomes spread angle.
   ray.coneRadius = 0.0f;
-  ray.spreadAngle = renderTargetSpreadAngle(camera, screenUV, textureGradientX, textureGradientY);
-  ray.direction = cameraScreenUVToDirection(camera, frac(screenUV), false).worldDirection;
+  if (isScreenSpace)
+  {
+    ray.spreadAngle = viewRay.spreadAngle;
+    // Rays are not projected onto UV, so it acts more like a portal
+    ray.direction = viewRay.direction;
+  }
+  else
+  {
+    ray.spreadAngle = renderTargetSpreadAngle(camera, screenUV, textureGradientX, textureGradientY);
+    ray.direction = cameraScreenUVToDirection(camera, frac(screenUV), false).worldDirection;
+  }
   ray.tMax = viewRay.tMax;
 
   return ray;

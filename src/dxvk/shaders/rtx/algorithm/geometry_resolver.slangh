@@ -2642,7 +2642,7 @@ void geometryResolverVertex(
     // Transmission PSR holds the camera view, which is the primary surface when both paths exist.
     {
       Ray newRay = rayCreateRenderTarget(cb.renderTargetCamera, surfaceInteraction.textureCoordinates,
-        surfaceInteraction.textureGradientX, surfaceInteraction.textureGradientY, ray);
+        surfaceInteraction.textureGradientX, surfaceInteraction.textureGradientY, ray, surface.isRaytracedRenderTargetScreenSpace);
 
       const GbufferPSRData psrData = packRenderTargetPSRData(packPSRData(newRay, SURFACE_INDEX_INVALID,
         geometryResolverState.attenuation * cameraWeight,
@@ -3303,13 +3303,13 @@ void geometryPSRResolverVertex(
     const bool sampleCamera = getNextSampleBlueNoise(cameraRandomState) < interaction.opacity;
     Ray newRay = sampleCamera
       ? rayCreateRenderTarget(cb.renderTargetCamera, surfaceInteraction.textureCoordinates,
-          surfaceInteraction.textureGradientX, surfaceInteraction.textureGradientY, ray)
+          surfaceInteraction.textureGradientX, surfaceInteraction.textureGradientY, ray, surface.isRaytracedRenderTargetScreenSpace)
       : rayCreateDirection(rayInteraction, surfaceInteraction, ray, ray.direction, true);
     if (sampleCamera)
     {
       geometryPSRResolverState.coneSpreadAngle = newRay.spreadAngle;
       // Capture the screen mapping before resetting the accumulated rotation.
-      beginRenderTargetMotion(geometryPSRResolverState, surfaceInteraction, newRay);
+      beginRenderTargetMotion(geometryPSRResolverState, surfaceInteraction, newRay, surface.isRaytracedRenderTargetScreenSpace);
       geometryPSRResolverState.attenuation = accumulateCameraAttenuation(
         geometryPSRResolverState.attenuation, opaqueSurfaceMaterialRenderTargetGain(material));
       geometryPSRResolverState.insideMedium = false;
@@ -4634,7 +4634,7 @@ void geometryPSRResolverPass(ivec2 pixelCoordinate, bool isTransmissionPSR) {
     // The continuation holds the screen hit's radius for the background lobe, but the camera is a pinhole.
     geometryPSRResolverState.coneRadius = 0.0f;
     geometryPSRResolverState.accumulatedRotation = unpackFloat4x16(psrData.origin.yz);
-    beginRenderTargetMotion(geometryPSRResolverState, screenInteraction, cameraRay);
+    beginRenderTargetMotion(geometryPSRResolverState, screenInteraction, cameraRay, screen.isRaytracedRenderTargetScreenSpace);
     geometryPSRResolverState.accumulatedRotation = getIdentityQuaternion();
   }
 

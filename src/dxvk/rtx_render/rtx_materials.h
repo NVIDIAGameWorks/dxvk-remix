@@ -372,7 +372,8 @@ struct RtSurface {
     textureFlags |= ((static_cast<uint32_t>(textureAlphaOperation)  & 0x7) << 11);
 
     textureFlags |= eyeParams ? (1 << 14) : 0;
-    // textureFlags bits 15-16 unused
+    textureFlags |= isRaytracedRenderTargetScreenSpace ? (1 << 15) : 0;
+    // textureFlags bit 16 unused
 
     static_assert(static_cast<uint32_t>(TexGenMode::Count) <= 4);
     textureFlags |= ((static_cast<uint32_t>(texgenMode) & 0x3) << 17);
@@ -452,6 +453,7 @@ struct RtSurface {
   AlphaBlendDissolve alphaBlendDissolve = AlphaBlendDissolve::None;
   // Set on view-model instances, which the view-model perspective correction shrinks around the camera.
   bool isViewModel = false;
+  bool isRaytracedRenderTargetScreenSpace = false;
 
   RtTextureArgSource textureColorArg1Source = RtTextureArgSource::Texture;
   RtTextureArgSource textureColorArg2Source = RtTextureArgSource::None;
