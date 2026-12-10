@@ -59,6 +59,24 @@ Use `#include "util_sentry.h"` and the `dxvk::sentry::` helpers when you want to
 
 `setUser` is not exposed; use tags or context for user-related metadata if needed.
 
+### Integration identity
+
+An integration can add its own tags with `rtx.crashReporting.sentryTags`, written as `key=value` pairs separated by semicolons:
+
+`rtx.crashReporting.sentryTags = game=rtx-remix-minecraft;version=0.1.1;commit=d5f4a4b;mc_version=1.21.1;loader=fabric`
+
+- `game` replaces the executable name (`java.exe` for Minecraft). Without it, `game` stays the executable name.
+- Up to 8 tags. Keys are 1 to 32 characters from `a-z 0-9 _`. Values are 1 to 64 characters from `A-Z a-z 0-9 . _ - +`.
+- Keys the runtime sets itself and the Sentry event-field names in `kReservedTagKeys` and `kReservedTagKeyPrefixes` (`src/util/util_sentry_tags.h`) are reserved. Rejected entries are skipped and logged.
+
+Set the option in `rtx.conf`, or with `SetConfigVariable` once the runtime has started: after `remixapi_Startup` returns, or through the bridge once `remixapi_InitializeLibrary` succeeds, which needs the game to have called `Direct3DCreate9` or `Direct3DCreate9Ex`. An earlier call is dropped, because the option layers are created when the runtime starts.
+
+A `SetConfigVariable` change takes effect when options are next resolved, at the end of the current frame. An empty value through `SetConfigVariable` leaves the current tags in place, because the config parser ignores empty strings. Save Settings does not write the option to `user.conf`, so it cannot copy one build's tags into it. A value already in `user.conf` is kept and still overrides `rtx.conf`.
+
+`CrashReportTags::onChange()` sets the tags when `RtxOptions::Create()` forces the initial callbacks and again whenever the option changes. A value from `rtx.conf` also reaches the App Startup transaction. A `SetConfigVariable` value reaches it only when options resolve before the first present, which does not happen when the runtime shuts down first or the GPU has no ray tracing support. Keys dropped from a later value are removed from the scope. The Sentry `environment` stays the compile-time value.
+
+When the runtime sets a new tag, add its key to `kReservedTagKeys` in `src/util/util_sentry_tags.h`, unless it matches a prefix in `kReservedTagKeyPrefixes`. Otherwise an integration can override it.
+
 ---
 
 ## 3. Integration Reference (Engineers / Modifying the System)

@@ -797,6 +797,14 @@ namespace sentry {
       saveSessionScope();
     }
 
+    void forgetSessionTag(const std::string& key) {
+      std::lock_guard<std::mutex> lock(s_sessionScopeMutex);
+      if (s_sessionTags.erase(key) == 0) {
+        return;
+      }
+      saveSessionScope();
+    }
+
     void recordSessionContext(const std::string& key, const std::string& value) {
       std::lock_guard<std::mutex> lock(s_sessionScopeMutex);
       const auto existing = s_sessionContexts.find(key);
@@ -1591,6 +1599,14 @@ namespace sentry {
     recordSessionTag(key, value);
   }
 
+  void removeTag(const std::string& key) {
+    if (!isSentryActive()) {
+      return;
+    }
+    sentry_remove_tag(key.c_str());
+    forgetSessionTag(key);
+  }
+
   void setContext(const std::string& key, const std::string& value) {
     if (!isSentryActive()) {
       return;
@@ -1801,6 +1817,8 @@ namespace sentry {
   void addBreadcrumb(const std::string&, const std::string&, int) {}
 
   void setTag(const std::string&, const std::string&) {}
+
+  void removeTag(const std::string&) {}
 
   void setContext(const std::string&, const std::string&) {}
 
