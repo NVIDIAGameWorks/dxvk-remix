@@ -115,8 +115,30 @@ class AccelManager : public CommonDeviceObject {
     }
   };
 
+  // Key of a BLAS of a geometry alone.
+  // The instances of a geometry share one such BLAS for each set of geometry flags, since a BLAS bakes them in.
+  struct UniqueBlasKey {
+    BlasEntry* blasEntry = nullptr;
+    VkGeometryFlagsKHR geometryFlags = 0;
+    uint32_t padding = 0;
+
+    bool operator==(const UniqueBlasKey& other) const {
+      return blasEntry == other.blasEntry && geometryFlags == other.geometryFlags;
+    }
+  };
+
+  struct UniqueBlasKeyHash {
+    size_t operator()(const UniqueBlasKey& k) const {
+      return static_cast<size_t>(hashStructByMemory<UniqueBlasKey,
+          &UniqueBlasKey::blasEntry,
+          &UniqueBlasKey::geometryFlags,
+          &UniqueBlasKey::padding>(k));
+    }
+  };
+
   struct UniqueBlasInstances {
     BlasEntry* blasEntry = nullptr;
+    VkGeometryFlagsKHR geometryFlags = 0;
     std::vector<RtInstance*> instances;
   };
 
@@ -126,12 +148,11 @@ public:
 
   explicit AccelManager(DxvkDevice* device);
 
-  // Static BLASes: a large mesh whose vertices do not change gets a BLAS of its own, built once for trace speed and then compacted.
+  // Static BLASes: a mesh that gets a BLAS of its own and whose vertices do not change gets one built once for trace speed and then compacted.
   // Skinned meshes do not get one, since they need BLAS updates when they animate.
   struct StaticBlasOptions {
-    RTX_OPTION("rtx.staticBlas", bool, enable, true, "Builds the ray tracing data of large unchanging meshes only once, and stores it compactly. This lowers memory use and avoids stutters when such meshes come into view. Has no effect while rtx.forceMergeAllMeshes is on.");
-    RTX_OPTION("rtx.staticBlas", uint32_t, minPrims, 10000, "The minimum number of triangles a mesh needs to get its own compact ray tracing data.");
-    RTX_OPTION("rtx.staticBlas", uint32_t, minStaticFrames, 60, "The number of frames a mesh must go without changes to its vertices before it gets its own compact ray tracing data. Values below 1 count as 1.");
+    RTX_OPTION("rtx.staticBlas", bool, enable, true, "Builds the ray tracing data of unchanging meshes that get a BLAS of their own, such as replacement meshes, meshes with several instances, or meshes over rtx.maxPrimsInMergedBLAS triangles, only once, and stores it compactly. This lowers memory use and avoids stutters when such meshes come into view. Has no effect while rtx.forceMergeAllMeshes is on.");
+    RTX_OPTION("rtx.staticBlas", uint32_t, minStaticFrames, 60, "The number of frames a mesh must go without changes to its vertices before it gets its own compact ray tracing data. A replacement mesh whose vertices have not changed since it was created skips this wait. Values below 1 count as 1.");
     RTX_OPTION("rtx.staticBlas", uint32_t, compactionBudgetMB, 32, "The maximum size in MB of the ray tracing data that one frame compacts, counting its size before compaction. The rest is compacted in later frames. Data larger than this limit is compacted alone in a frame. 0 removes the limit.");
   };
 
@@ -242,8 +263,8 @@ private:
                    const std::vector<VkTransformMatrixKHR>& instanceTransforms,
                    size_t& currentScratchOffset);
   
-  void addBlas(RtInstance* instance, BlasEntry* blasEntry, const Matrix4* instanceToObject);
-  void addPointInstancerBlas(RtInstance* rtInstance, BlasEntry* blasEntry);
+  void addBlas(RtInstance* instance, const PooledBlas& blas, const Matrix4* instanceToObject);
+  void addPointInstancerBlas(RtInstance* rtInstance, const PooledBlas& blas);
 
   void createBlasBuffersAndInstances(Rc<DxvkContext> ctx, 
                                      const std::vector<std::unique_ptr<BlasBucket>>& blasBuckets,
@@ -325,10 +346,17 @@ private:
   // The map is lookup-only; the vector preserves first-seen emission order.
   std::vector<UniqueBlasInstances> m_uniqueDynamicBlas;
   uint32_t m_uniqueDynamicBlasCount = 0;
-  std::unordered_map<BlasEntry*, uint32_t> m_uniqueDynamicBlasIndex;
+  std::unordered_map<UniqueBlasKey, uint32_t, UniqueBlasKeyHash> m_uniqueDynamicBlasIndex;
 
   void resetUniqueDynamicBlasGroups();
 
+  // Moves a BLAS into the pool, after tracking it for the frames in flight that may still trace it.
+  void retireBlas(const Rc<DxvkContext>& ctx, Rc<PooledBlas>&& blas);
+  // Retires the BLASes of the entry's geometry flags that no instance used in this frame's scene pass.
+  void retireUnusedDynamicBlases(const Rc<DxvkContext>& ctx, BlasEntry& blasEntry, uint32_t currentFrame);
+
+  // Returns whether the routing loop in mergeInstancesIntoBlas gives the instance's geometry a BLAS of its own, leaving static BLASes aside.
+  bool requestsOwnBlas(const RtInstance& instance, const BlasEntry& blasEntry) const;
   // Decides BlasEntry::staticBlas for the geometries of the instances that mergeInstancesIntoBlas routes.
   // Returns whether any decision changed.
   bool decideStaticBlasRouting(const std::vector<RtInstance*>& instances, uint32_t currentFrame);
@@ -343,8 +371,8 @@ private:
   // Holds the frame when the next geometry has gone unchanged long enough for a static BLAS.
   // Going unchanged does not change the scene, so mergeInstancesIntoBlas forces a scene pass at that frame.
   uint32_t m_nextStaticBlasFrame = kInvalidFrameIndex;
-  // Holds the static BLAS options of the last scene pass, so that changing one forces a pass.
-  std::tuple<bool, uint32_t, uint32_t> m_staticBlasSettings;
+  // Holds the static BLAS options of the last scene pass, and the merging options that decide which meshes get a BLAS of their own, so that changing one forces a pass.
+  std::tuple<bool, uint32_t, uint32_t, bool, uint32_t> m_staticBlasSettings;
 
   Rc<DxvkBuffer> m_vkInstanceBuffer; // Note: Holds Vulkan AS Instances, not RtInstances
   Rc<DxvkBuffer> m_surfaceBuffer;
