@@ -68,7 +68,7 @@ void RtxOptionLayerSensor::updateRange(const Rc<DxvkContext>& context, const siz
     
     // Look up the layer
     if (!m_configPath[i].empty()) {
-      const uint32_t priority = clampComponentLayerPriority(m_priority[i]);
+      const uint32_t priority = clampDynamicLayerPriority(m_priority[i]);
       const RtxOptionLayer* layer = RtxOptionManager::getLayer({ priority, m_configPath[i] });
       
       if (layer != nullptr) {

@@ -2,6 +2,7 @@
 Runs a 32-bit test app against the bridge client, the 64-bit server and the Remix runtime,
 with rtx.gpuResidentScene enabled, and checks the colors of the app's panels in a screenshot.
 With --defaultScene, rtx.gpuResidentScene stays disabled, and only the retained-light panels are checked.
+UV bounds looping is left out of rtx.conf, because the app enables it with a config layer.
 
 The client and server come from a regular bridge build, and the runtime from a regular runtime build (_output).
 The test is skipped when they are missing.
@@ -30,7 +31,6 @@ SKIPPED_RUNTIME_EXTENSIONS = (".pdb", ".lib", ".exp")
 
 GPU_RESIDENT_CONF = "rtx.gpuResidentScene = True\n"
 RTX_CONF = """rtx.bloom.enable = False
-rtx.materials.enableUvBoundsLooping = True
 rtx.autoExposure.enabled = False
 """
 
@@ -47,7 +47,7 @@ PROBES = [
     ("instance moved by SceneInstanceUpdate", 1, 0, 0.0, "blue"),
     ("removed instance", 2, 0, 0.0, "dark"),
     ("material changed by UpdateMaterial", 0, 1, 0.0, "green"),
-    ("frame-local instance, left half wrapped to the blue half by UV bounds", 1, 1, -0.5, "blue"),
+    ("frame-local instance, left half wrapped to the blue half by UV bounds, which a config layer enables", 1, 1, -0.5, "blue"),
     ("emissive texture, left half", 2, 1, -0.5, "red"),
     ("emissive texture, right half", 2, 1, 0.5, "blue"),
     ("re-created mesh and material, with a second handle of a texture after DestroyTexture of the first", 2, 2, -0.5, "red"),

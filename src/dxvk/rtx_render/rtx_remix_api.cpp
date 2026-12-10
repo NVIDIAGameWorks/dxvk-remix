@@ -51,9 +51,12 @@
 
 #include <windows.h>
 
+#include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <optional>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -92,6 +95,17 @@ namespace {
   std::unordered_set<uint64_t> s_retainedLightIds;
   std::unordered_map<uint64_t, dxvk::RtLight*> s_retainedLights;
 
+  // Config layer handles are ids, which the API thread checks under s_mutex.
+  // A layer stays registered while the API holds a reference, so the pointer stays valid until the last API release.
+  // The layer registry is not owned by a device, so the ids stay valid across device registrations.
+  struct ApiConfigLayer {
+    dxvk::RtxOptionLayer* layer;
+    uint32_t refCount;
+  };
+  uint64_t s_nextConfigLayerId { 1 };
+  std::unordered_map<uint64_t, ApiConfigLayer> s_configLayers;
+  std::unordered_map<const dxvk::RtxOptionLayer*, uint64_t> s_configLayerIds;
+
 
   dxvk::D3D9DeviceEx* tryAsDxvk() {
     return s_dxvkDevice;
@@ -100,10 +114,11 @@ namespace {
 
   // from rtx_mod_usd.cpp
   XXH64_hash_t hack_getNextGeomHash() {
-    static uint64_t s_id = UINT64_MAX;
-    std::lock_guard lock { s_mutex };
-    --s_id;
-    return XXH64(&s_id, sizeof(s_id), 0);
+    // This helper also runs from CS callbacks. It must not acquire s_mutex,
+    // which API calls may hold while synchronizing the CS thread.
+    static std::atomic<uint64_t> s_id { UINT64_MAX };
+    const uint64_t id = s_id.fetch_sub(1, std::memory_order_relaxed) - 1;
+    return XXH64(&id, sizeof(id), 0);
   }
 
 
@@ -1888,6 +1903,136 @@ namespace {
     return REMIXAPI_ERROR_CODE_SUCCESS;
   }
 
+  remixapi_ErrorCode REMIXAPI_CALL remixapi_AcquireConfigLayer(
+    const char* path,
+    float priority,
+    float blendThreshold,
+    remixapi_ConfigLayerHandle* out_handle) {
+    if (!path || path[0] == '\0' || !out_handle ||
+        !std::isfinite(priority) || !std::isfinite(blendThreshold)) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+
+    *out_handle = nullptr;
+    const std::string configPath{ path };
+    const float clampedThreshold = std::clamp(blendThreshold, 0.0f, 1.0f);
+    const dxvk::RtxOptionLayerKey layerKey = {
+      dxvk::clampDynamicLayerPriority(priority), configPath
+    };
+
+    if (priority < static_cast<float>(dxvk::kMinDynamicRtxOptionLayerPriority) ||
+        priority > static_cast<float>(dxvk::kMaxDynamicRtxOptionLayerPriority)) {
+      dxvk::Logger::warn(dxvk::str::format(
+        "remixapi_AcquireConfigLayer: priority ", priority, " for '", configPath,
+        "' is outside the valid dynamic layer range and will be clamped."));
+    }
+
+    dxvk::RtxOptionLayer* acquiredLayer = nullptr;
+    uint64_t id = 0;
+
+    // The acquire waits for the CS thread, which owns the layer registry, because it returns a handle and the file status.
+    // EmitCs and SynchronizeCsThread both use the device's current CS chunk, so they run together under s_mutex.
+    // A cached layer is returned without reading its file again.
+    {
+      std::lock_guard lock{ s_mutex };
+      // The device is read under s_mutex, so a concurrent shutdown cannot release it before EmitCs.
+      dxvk::D3D9DeviceEx* remixDevice = tryAsDxvk();
+      if (!remixDevice) {
+        return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+      }
+      remixDevice->EmitCs([
+        &acquiredLayer,
+        configPath,
+        layerKey,
+        clampedThreshold](dxvk::DxvkContext*) {
+        acquiredLayer = dxvk::RtxOptionManager::acquireLayer(
+          configPath, layerKey, 0.0f, clampedThreshold,
+          false, nullptr, false,
+          dxvk::ConfigFileLoadFailureBehavior::Fail);
+      });
+      remixDevice->SynchronizeCsThread();
+
+      // Repeated acquires of a layer share its id, and each one adds an API reference.
+      if (acquiredLayer != nullptr) {
+        const auto [found, inserted] = s_configLayerIds.try_emplace(acquiredLayer, s_nextConfigLayerId);
+        if (inserted) {
+          s_configLayers.emplace(s_nextConfigLayerId++, ApiConfigLayer { acquiredLayer, 0 });
+        }
+        id = found->second;
+        s_configLayers.at(id).refCount++;
+      }
+    }
+
+    if (acquiredLayer == nullptr) {
+      dxvk::Logger::warn(dxvk::str::format(
+        "remixapi_AcquireConfigLayer: '", configPath,
+        "': file not found or unreadable."));
+      return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+    }
+    *out_handle = reinterpret_cast<remixapi_ConfigLayerHandle>(static_cast<uintptr_t>(id));
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
+  remixapi_ErrorCode REMIXAPI_CALL remixapi_SetConfigLayerBlending(
+    remixapi_ConfigLayerHandle handle,
+    float strength,
+    float blendThreshold) {
+    if (!handle || !std::isfinite(strength) || !std::isfinite(blendThreshold)) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+
+    const uint64_t id = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(handle));
+    const float clampedStrength = std::clamp(strength, 0.0f, 1.0f);
+    const float clampedThreshold = std::clamp(blendThreshold, 0.0f, 1.0f);
+
+    std::lock_guard lock{ s_mutex };
+    // The device is read under s_mutex, so a concurrent shutdown cannot release it before EmitCs.
+    dxvk::D3D9DeviceEx* remixDevice = tryAsDxvk();
+    if (!remixDevice) {
+      return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+    }
+    const auto found = s_configLayers.find(id);
+    if (found == s_configLayers.end()) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    dxvk::RtxOptionLayer* layer = found->second.layer;
+    remixDevice->EmitCs([layer, clampedStrength, clampedThreshold](dxvk::DxvkContext*) {
+      layer->requestEnabled(true);
+      layer->requestBlendStrength(clampedStrength);
+      layer->requestBlendThreshold(clampedThreshold);
+    });
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
+  remixapi_ErrorCode REMIXAPI_CALL remixapi_ReleaseConfigLayer(
+    remixapi_ConfigLayerHandle handle) {
+    if (!handle) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+
+    const uint64_t id = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(handle));
+    std::lock_guard lock{ s_mutex };
+    // The device is read under s_mutex, so a concurrent shutdown cannot release it before EmitCs.
+    dxvk::D3D9DeviceEx* remixDevice = tryAsDxvk();
+    if (!remixDevice) {
+      return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+    }
+    const auto found = s_configLayers.find(id);
+    if (found == s_configLayers.end()) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    const dxvk::RtxOptionLayer* layer = found->second.layer;
+    // The id is dropped before the layer can be freed, so a later layer at the same address gets a new id.
+    if (--found->second.refCount == 0) {
+      s_configLayerIds.erase(layer);
+      s_configLayers.erase(found);
+    }
+    remixDevice->EmitCs([layer](dxvk::DxvkContext*) {
+      dxvk::RtxOptionManager::releaseLayer(layer);
+    });
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
   remixapi_ErrorCode REMIXAPI_CALL remixapi_pick_RequestObjectPicking(
     const remixapi_Rect2D* pixelRegion,
     PFN_remixapi_pick_RequestObjectPickingUserCallback callback,
@@ -2488,8 +2633,11 @@ extern "C"
       interf.SceneLightRemove = remixapi_SceneLightRemove;
       interf.CreateTextureFromFile = remixapi_CreateTextureFromFile;
       interf.DestroyTexture = remixapi_DestroyTexture;
+      interf.AcquireConfigLayer = remixapi_AcquireConfigLayer;
+      interf.SetConfigLayerBlending = remixapi_SetConfigLayerBlending;
+      interf.ReleaseConfigLayer = remixapi_ReleaseConfigLayer;
     }
-    static_assert(sizeof(interf) == 264, "Add/remove function registration");
+    static_assert(sizeof(interf) == 288, "Add/remove function registration");
 
     remixapi_version::writeClientInterface(interf, info->version, out_result);
     return REMIXAPI_ERROR_CODE_SUCCESS;

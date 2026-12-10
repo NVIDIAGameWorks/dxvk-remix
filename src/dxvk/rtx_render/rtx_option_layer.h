@@ -370,7 +370,7 @@ namespace dxvk {
 
     bool m_enabled;
     bool m_dirty;
-    bool m_blendStrengthDirty;
+    bool m_blendStrengthDirty = false;
     
     // Cache-related state (mutable because they are computed lazily from const methods)
     mutable bool m_hasValues = false;        // True if this layer has any option values
@@ -394,7 +394,7 @@ namespace dxvk {
     // 0 = no effect, 1 = fully applied.
     float m_blendStrength;
 
-    // Only used for non-float variables in a layer. These variables will be only enabled when strength larger than threshold.
+    // Only used for non-float variables in a layer. These variables are enabled when strength is at or above the threshold.
     float m_blendThreshold;
 
     // Pending requests from multiple components during the current frame.

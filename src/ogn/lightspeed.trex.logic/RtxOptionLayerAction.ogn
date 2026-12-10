@@ -35,7 +35,7 @@
         "uiName": "Blend Strength"
       },
       "blendThreshold": {
-        "description": ["The blend threshold for non-float options (0.0 to 1.0). Non-float options are only applied when blend strength exceeds this threshold. If multiple components control the same layer, the MINIMUM blend threshold will be used."],
+        "description": ["The blend threshold for non-float options (0.0 to 1.0). Non-float options are applied when blend strength reaches this threshold. If multiple components control the same layer, the MINIMUM blend threshold will be used."],
         "type": "float",
         "default": 0.100000,
         "metadata": {

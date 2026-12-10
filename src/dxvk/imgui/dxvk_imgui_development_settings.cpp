@@ -562,7 +562,7 @@ namespace dxvk {
         bool pendingEnabled = optionLayer.getPendingEnabled();
         float pendingStrength = optionLayer.getPendingBlendStrength();
         float pendingThreshold = optionLayer.getPendingBlendThreshold();
-        const bool isLayerActive = !hasSaveableConfig || (pendingEnabled && pendingStrength > pendingThreshold);
+        const bool isLayerActive = !hasSaveableConfig || (pendingEnabled && pendingStrength >= pendingThreshold);
         
         // Apply header styling
         bool pushedStyle = false;

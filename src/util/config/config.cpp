@@ -1033,8 +1033,12 @@ namespace dxvk {
   }
 
   // NV-DXVK start: Configuration parsing logic moved out for sharing between multiple configuration loading functions
-  static Config parseConfigFile(std::string filePath) {
+  static Config parseConfigFile(std::string filePath, bool* fileRead) {
     Config config;
+
+    if (fileRead) {
+      *fileRead = false;
+    }
     
     // Open the file if it exists
     std::ifstream stream(str::tows(filePath.c_str()).c_str());
@@ -1057,6 +1061,16 @@ namespace dxvk {
 
     while (std::getline(stream, line))
       parseUserConfigLine(config, ctx, line);
+
+    // getline sets failbit at the end of the file too, so only eofbit without badbit marks a complete read.
+    if (stream.bad() || !stream.eof()) {
+      Logger::err(str::format("Failed to read config file: ", filePath));
+      return config;
+    }
+
+    if (fileRead) {
+      *fileRead = true;
+    }
     
     Logger::info("Parsed config file.");
     return config;
@@ -1447,9 +1461,9 @@ namespace dxvk {
   }
 
   // NV-DXVK start: Config file loading
-  Config Config::getOptionLayerConfig(const std::string& configPath) {
+  Config Config::getOptionLayerConfig(const std::string& configPath, bool* fileRead) {
     Logger::info(str::format("Attempting to parse option layer: ", configPath, "..."));
-    return parseConfigFile(configPath);
+    return parseConfigFile(configPath, fileRead);
   }
   // NV-DXVK end 
 

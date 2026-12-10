@@ -55,10 +55,14 @@ constexpr bool isClientVersionCompatible(uint64_t clientVersion, uint64_t runtim
 // Every version that appends a function pointer adds a branch here.
 // A client newer than the runtime gets the runtime's whole interface, and the functions that the runtime lacks stay null.
 constexpr size_t clientInterfaceSize(uint64_t clientVersion) {
+  if (clientVersion < REMIXAPI_VERSION_MAKE(0, 7, 1)) {
+    return offsetof(remixapi_Interface, AcquireConfigLayer);
+  }
   return sizeof(remixapi_Interface);
 }
 
-static_assert(sizeof(remixapi_Interface) == 33 * sizeof(void*), "Add a branch to clientInterfaceSize for the new interface");
+static_assert(sizeof(remixapi_Interface) == 36 * sizeof(void*), "Add a branch to clientInterfaceSize for the new interface");
+static_assert(offsetof(remixapi_Interface, AcquireConfigLayer) == 33 * sizeof(void*), "0.7.0 clients allocate 33 function pointers");
 
 // Writes only the part of the interface that the client's version knows.
 inline void writeClientInterface(const remixapi_Interface& interf, uint64_t clientVersion, remixapi_Interface* pOut) {

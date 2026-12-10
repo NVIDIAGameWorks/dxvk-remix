@@ -39,6 +39,7 @@ LightHandle::HandleMapT LightHandle::s_handleMap;
 SceneInstanceHandle::HandleMapT SceneInstanceHandle::s_handleMap;
 SceneLightHandle::HandleMapT SceneLightHandle::s_handleMap;
 TextureHandle::HandleMapT TextureHandle::s_handleMap;
+ConfigLayerHandle::HandleMapT ConfigLayerHandle::s_handleMap;
 #endif
 }
 }

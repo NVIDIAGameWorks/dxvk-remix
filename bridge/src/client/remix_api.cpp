@@ -610,6 +610,76 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_SetConfigVariable(const char* var, con
   return REMIXAPI_ERROR_CODE_SUCCESS;
 }
 
+remixapi_ErrorCode REMIXAPI_CALL remixapi_AcquireConfigLayer(
+  const char*                 path,
+  float                       priority,
+  float                       blendThreshold,
+  remixapi_ConfigLayerHandle* out_handle) {
+  ASSERT_REMIXAPI_PFN_TYPE(remixapi_AcquireConfigLayer);
+  if (!path || !out_handle) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+
+  // Every call gets its own handle, which holds one reference to the runtime's layer.
+  ConfigLayerHandle newHandle;
+  UID currentUID = 0;
+  {
+    ClientMessage c(Commands::RemixApi_AcquireConfigLayer);
+    currentUID = c.get_uid();
+    send(c, path);
+    send(c, priority);
+    send(c, blendThreshold);
+    sendHandle(c, newHandle);
+  }
+
+  // The server replies with the runtime's result, which tells a missing file from a loaded one.
+  // The runtime waits for its render thread, so this waits as long as device creation does, not for the short ack timeout.
+  if (Result::Success != DeviceBridge::waitForCommand(Commands::Bridge_Response, 0, nullptr, true, currentUID)) {
+    Logger::err("[remixapi_AcquireConfigLayer] No response from server.");
+    return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+  }
+  const auto status = static_cast<remixapi_ErrorCode>(DeviceBridge::get_data());
+  DeviceBridge::consumeResponse();
+  if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
+    return status;
+  }
+
+  *out_handle = newHandle;
+  return REMIXAPI_ERROR_CODE_SUCCESS;
+}
+
+remixapi_ErrorCode REMIXAPI_CALL remixapi_SetConfigLayerBlending(
+  remixapi_ConfigLayerHandle handle,
+  float                      strength,
+  float                      blendThreshold) {
+  ASSERT_REMIXAPI_PFN_TYPE(remixapi_SetConfigLayerBlending);
+  ConfigLayerHandle layerHandle(handle);
+  // The server does not send the runtime's result back, so the client rejects the values that the runtime rejects.
+  if (!layerHandle.isValid() || !std::isfinite(strength) || !std::isfinite(blendThreshold)) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  {
+    ClientMessage c(Commands::RemixApi_SetConfigLayerBlending);
+    sendHandle(c, layerHandle);
+    send(c, strength);
+    send(c, blendThreshold);
+  }
+  return REMIXAPI_ERROR_CODE_SUCCESS;
+}
+
+remixapi_ErrorCode REMIXAPI_CALL remixapi_ReleaseConfigLayer(remixapi_ConfigLayerHandle handle) {
+  ASSERT_REMIXAPI_PFN_TYPE(remixapi_ReleaseConfigLayer);
+  ConfigLayerHandle layerHandle(handle);
+  if (!layerHandle.isValid()) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  {
+    ClientMessage c(Commands::RemixApi_ReleaseConfigLayer);
+    sendHandle(c, layerHandle);
+  }
+  return REMIXAPI_ERROR_CODE_SUCCESS;
+}
+
 remixapi_ErrorCode REMIXAPI_CALL remixapi_SetWaterSim(const remixapi_WaterSimInfo* info) {
   ASSERT_REMIXAPI_PFN_TYPE(remixapi_SetWaterSim);
   if (!info || info->sType != REMIXAPI_STRUCT_TYPE_WATER_SIM_INFO) {
@@ -738,6 +808,9 @@ extern "C" {
       interf.SceneLightRemove = remixapi_SceneLightRemove;
       interf.CreateTextureFromFile = remixapi_CreateTextureFromFile;
       interf.DestroyTexture = remixapi_DestroyTexture;
+      interf.AcquireConfigLayer = remixapi_AcquireConfigLayer;
+      interf.SetConfigLayerBlending = remixapi_SetConfigLayerBlending;
+      interf.ReleaseConfigLayer = remixapi_ReleaseConfigLayer;
       interf.dxvk_CreateD3D9 = remixapi_dxvk_CreateD3D9;
       interf.dxvk_RegisterD3D9Device = remixapi_dxvk_RegisterD3D9Device;
       // interf.dxvk_GetExternalSwapchain = remixapi_dxvk_GetExternalSwapchain;

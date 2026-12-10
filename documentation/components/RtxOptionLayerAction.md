@@ -41,7 +41,7 @@ The blend strength for the option layer \(0\.0 = no effect, 1\.0 = full effect\.
 
 ### Blend Threshold
 
-The blend threshold for non\-float options \(0\.0 to 1\.0\)\. Non\-float options are only applied when blend strength exceeds this threshold\. If multiple components control the same layer, the MINIMUM blend threshold will be used\.
+The blend threshold for non\-float options \(0\.0 to 1\.0\)\. Non\-float options are applied when blend strength reaches this threshold\. If multiple components control the same layer, the MINIMUM blend threshold will be used\.
 
 
 **Value Constraints:**

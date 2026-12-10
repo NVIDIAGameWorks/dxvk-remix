@@ -2543,7 +2543,13 @@ namespace dxvk {
           }
         ));
       } else {
-        request->callback(std::vector<ObjectPickingValue>{}, std::nullopt);
+        // The callback can call into the Remix API, which may be waiting for this thread, so it must not run inline.
+        m_objectPickingReadback.asyncTasks.push_back(std::async(
+          std::launch::async,
+          [cCallback = std::move(request->callback)]() {
+            cCallback(std::vector<ObjectPickingValue>{}, std::nullopt);
+          }
+        ));
       }
     }
 
