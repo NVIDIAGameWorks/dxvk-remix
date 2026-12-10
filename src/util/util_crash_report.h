@@ -63,7 +63,8 @@ namespace dxvk {
   // Builds the crash-report dialog message from shared parts so the runtime and bridge produce
   // identical wording. \p hasPermission selects the "will upload" vs. "ask for permission" text.
   // \p memoryExhausted adds a line saying video memory ran out shortly before the crash.
-  inline std::wstring buildCrashReportMessage(CrashPromptKind kind, bool hasPermission, bool memoryExhausted = false) {
+  // \p unsentReportCount is how many reports a CpuNextLaunchUnsent question sends or deletes.
+  inline std::wstring buildCrashReportMessage(CrashPromptKind kind, bool hasPermission, bool memoryExhausted = false, uint32_t unsentReportCount = 1) {
     std::wstring message;
 
     // Part 1: what happened.
@@ -87,10 +88,14 @@ namespace dxvk {
     }
 
     // Part 2: upload intent / consent request.
-    if (hasPermission && kind == CrashPromptKind::CpuNextLaunchUnsent) {
+    if (hasPermission && kind == CrashPromptKind::CpuNextLaunchUnsent && unsentReportCount > 1) {
+      message +=
+        L"Would you like to send the " + std::to_wstring(unsentReportCount) + L" unsent crash reports to help improve Remix? "
+        L"Choosing No deletes them and leaves crash reporting on.\n\n";
+    } else if (hasPermission && kind == CrashPromptKind::CpuNextLaunchUnsent) {
       message +=
         L"Would you like to send the crash report to help improve Remix? "
-        L"Choosing No deletes all unsent crash reports and leaves crash reporting on.\n\n";
+        L"Choosing No deletes it and leaves crash reporting on.\n\n";
     } else if (hasPermission) {
       message += L"A crash report will be uploaded to help improve Remix. ";
     } else {
