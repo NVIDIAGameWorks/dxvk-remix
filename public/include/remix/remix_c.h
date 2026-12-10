@@ -62,7 +62,7 @@
 
 #define REMIXAPI_VERSION_MAJOR 0
 #define REMIXAPI_VERSION_MINOR 7
-#define REMIXAPI_VERSION_PATCH 0
+#define REMIXAPI_VERSION_PATCH 1
 
 
 // External
@@ -214,6 +214,7 @@ extern "C" {
   typedef struct remixapi_TextureHandle_T* remixapi_TextureHandle;
   typedef struct remixapi_SceneInstanceHandle_T* remixapi_SceneInstanceHandle;
   typedef struct remixapi_SceneLightHandle_T* remixapi_SceneLightHandle;
+  typedef struct remixapi_ConfigLayerHandle_T* remixapi_ConfigLayerHandle;
 
   typedef const wchar_t* remixapi_Path;
 
@@ -883,6 +884,26 @@ extern "C" {
     const char*               key,
     const char*               value);
 
+
+  // Loads a conf file as an option layer and returns its handle. Each successful call needs one ReleaseConfigLayer call.
+  // Returns REMIXAPI_ERROR_CODE_GENERAL_FAILURE when the file is missing or unreadable.
+  // See "Runtime Control Through the Remix API" in documentation/RemixConfig.md.
+  typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_AcquireConfigLayer)(
+    const char*                 path,
+    float                       priority,
+    float                       blendThreshold,
+    remixapi_ConfigLayerHandle* out_handle);
+
+  // Sets the layer's blend strength and threshold. See documentation/RemixConfig.md.
+  typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_SetConfigLayerBlending)(
+    remixapi_ConfigLayerHandle  handle,
+    float                       strength,
+    float                       blendThreshold);
+
+  // Releases one reference. The handle must not be used after its final release.
+  typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_ReleaseConfigLayer)(
+    remixapi_ConfigLayerHandle  handle);
+
   typedef struct remixapi_PresentInfo {
     remixapi_StructType       sType;
     void*                     pNext;
@@ -1001,6 +1022,10 @@ extern "C" {
     PFN_remixapi_SceneLightRemove   SceneLightRemove;
     PFN_remixapi_CreateTextureFromFile      CreateTextureFromFile;
     PFN_remixapi_DestroyTexture             DestroyTexture;
+
+    PFN_remixapi_AcquireConfigLayer     AcquireConfigLayer;
+    PFN_remixapi_SetConfigLayerBlending SetConfigLayerBlending;
+    PFN_remixapi_ReleaseConfigLayer     ReleaseConfigLayer;
   } remixapi_Interface;
 
   // NOTE: Zero-initialize out_result before the call. A runtime older than this header writes

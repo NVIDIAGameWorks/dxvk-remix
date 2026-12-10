@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - remixapi_Interface.CreateTextureFromFile. The handle is the file's asset hash, so every call with the same path string returns the same handle.
 - remixapi_Interface.DestroyTexture. It releases one `CreateTextureFromFile` call, and the last release removes the texture.
 - The 32-bit bridge forwards both functions, and maps the texture handles in materials and dome lights. Like its other create calls, it does not wait for the runtime's result, so every call returns success and its own handle.
+- remixapi_ConfigLayerHandle (0.7.1)
+- remixapi_Interface.AcquireConfigLayer (0.7.1). It loads a conf file as an option layer that starts disabled. See [RemixConfig.md](RemixConfig.md#runtime-control-through-the-remix-api).
+- remixapi_Interface.SetConfigLayerBlending (0.7.1)
+- remixapi_Interface.ReleaseConfigLayer (0.7.1)
+- The 32-bit bridge forwards the three functions above. `AcquireConfigLayer` waits for the runtime's result, and each successful call returns its own handle.
 
 ### Changed
 - Dome lights and instances with the `Sky` category are drawn into the sky each frame as layers, in the order they were submitted. In a frame with any of them, they replace the sky that a Direct3D 9 game draws. With `rtx.gpuResidentScene`, the `Sky` instances are drawn together right after the first dome. See [RemixSDK.md](RemixSDK.md#resources).

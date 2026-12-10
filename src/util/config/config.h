@@ -330,8 +330,10 @@ namespace dxvk {
     // NV-DXVK end
     
     // NV-DXVK start: Config file loading
-    // Load a config file from the specified path
-    static Config getOptionLayerConfig(const std::string& configPath);
+    // Load a config file from the specified path.
+    // If fileRead is provided, it is set to whether the whole file could be read.
+    // This tells a missing or unreadable file apart from a valid empty config.
+    static Config getOptionLayerConfig(const std::string& configPath, bool* fileRead = nullptr);
     // NV-DXVK end
 
     /**

@@ -68,7 +68,27 @@ For numeric settings (like brightness or exposure), layers can **blend** togethe
 
 This enables smooth transitions. For example, when entering a dark cave, a "cave lighting" layer can gradually fade in from 0% to 100% over a few seconds, creating a seamless visual transition rather than an abrupt change.
 
-For on/off settings (like enabling a feature), blending works differently. These settings use a "threshold", so they only take effect once the blend strength crosses a certain percentage.
+For on/off settings (like enabling a feature), blending works differently. These settings use a "threshold", so they only take effect once the blend strength reaches a certain percentage.
+
+### Runtime Control Through the Remix API
+
+Applications can control conf-file layers through `AcquireConfigLayer`, `SetConfigLayerBlending`, and `ReleaseConfigLayer`.
+
+- When no matching layer is cached, `AcquireConfigLayer` parses the file synchronously and creates it disabled at blend strength 0. Its `blendThreshold` argument sets the layer's initial threshold for non-float values. It must be finite and is clamped to [0,1]. Absolute paths are recommended. Relative paths are resolved against the process working directory.
+- A layer is identified by its clamped priority and path. Acquiring the same layer again returns the cached handle without reading the file and increments its reference count; every successful acquire must have a matching release.
+- Priorities must be finite. They are rounded and clamped to the dynamic range 100 through 10,000,000. Higher-priority layers override or blend on top of lower-priority layers. At the same priority, paths sort alphabetically, with the alphabetically first path taking precedence for non-blended values. Priority 10,000 is the Remix Logic default, so applications should use another priority unless sharing that ordering is intentional.
+- `SetConfigLayerBlending` requests a strength and threshold. Both must be finite and are clamped to [0,1]. Float and vector values interpolate using the strength; non-float values become active when strength is greater than or equal to the threshold. Requests take effect during option resolution and then persist until changed. If a layer receives several requests between resolves, it uses the maximum requested strength and minimum requested threshold.
+- Missing or unreadable files fail initial acquisition. A readable file with no options, including a comments-only stub, succeeds as a no-op layer. To pick up file edits, release all references and acquire the layer again.
+- `ReleaseConfigLayer` removes one reference. The final release removes the layer, invalidates its handle, and causes affected options to update during the next option-resolution pass.
+
+These functions require a registered Remix device. A native application registers it with `Startup`. Through the 32-bit bridge, the application's D3D9 device is registered when it is created, and `Startup` is not available. With otherwise valid arguments, calls made before the Remix device is registered return `REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED`. They may be called from any application thread. `AcquireConfigLayer` waits for its CS-thread operation because it returns a handle and file status, while blend and release requests are queued in call order. A handle must not be used after its final release. Natively, blend and release calls with such a handle return `REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS`.
+
+Through the 32-bit bridge:
+
+- `AcquireConfigLayer` waits for the runtime's result, so it reports a missing file and invalid arguments as it does without the bridge.
+- Each successful `AcquireConfigLayer` returns a new handle, even when the runtime returns its cached layer. Each handle holds one reference, so release every handle once.
+- A relative path resolves against the working directory of the bridge server process, not of the application. Use absolute paths.
+- `SetConfigLayerBlending` and `ReleaseConfigLayer` return before the runtime runs them. The client rejects non-finite values itself, and an unknown handle appears only in the bridge server log.
 
 ### Debugging Layers
 
@@ -388,7 +408,7 @@ This design ensures that:
 | User Settings | 0xFFFFFFFE | user.conf |
 | Quality Presets | 0xFFFFFFFF | Highest priority |
 
-Dynamic layers use priorities in the range 100 to 0xFFFFFFFF - 100.
+Dynamic layers use priorities in the range 100 to 10,000,000.
 
 ## Creating Dynamic Layers
 

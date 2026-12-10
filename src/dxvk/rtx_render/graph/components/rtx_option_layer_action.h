@@ -36,7 +36,7 @@ namespace components {
       "\n\nLowest priority layer uses LERP to blend with default value, then each higher priority layer uses LERP to blend with the previous layer's result." \
       "\n\nIf multiple components control the same layer, the MAX blend strength will be used.", property.hardMin = 0.0f, property.hardMax = 1.0f, property.optional = true) \
   X(RtComponentPropertyType::Float, 0.1f, blendThreshold, "Blend Threshold", \
-      "The blend threshold for non-float options (0.0 to 1.0). Non-float options are only applied when blend strength exceeds this threshold." \
+      "The blend threshold for non-float options (0.0 to 1.0). Non-float options are applied when blend strength reaches this threshold." \
       " If multiple components control the same layer, the MINIMUM blend threshold will be used.", property.hardMin = 0.0f, property.hardMax = 1.0f, property.optional = true) \
   X(RtComponentPropertyType::Float, kDefaultDynamicRtxOptionLayerPriority, priority, "Priority", \
       "The priority for the option layer. Numbers are rounded to the nearest positive integer. Higher values are blended on top of lower values." \
@@ -85,7 +85,7 @@ private:
   void cleanupInstance(const size_t index);
 
   uint32_t getPriority(const float originalPriority) const {
-    return clampComponentLayerPriority(originalPriority);
+    return clampDynamicLayerPriority(originalPriority);
   }
 };
 
@@ -133,7 +133,7 @@ void RtxOptionLayerAction::updateRange(const Rc<DxvkContext>& context, const siz
     // Check if configPath or priority has changed
     if (m_holdsReference[i]) {
       const bool configPathChanged = (m_configPath[i] != m_cachedConfigPath[i]);
-      const bool priorityChanged = (m_priority[i] != m_cachedPriority[i]);
+      const bool priorityChanged = (getPriority(m_priority[i]) != getPriority(m_cachedPriority[i]));
       
       if (configPathChanged || priorityChanged) {
         cleanupInstance(i);

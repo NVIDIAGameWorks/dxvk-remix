@@ -177,7 +177,7 @@ namespace dxvk {
       mutable GenericValue value; // The actual option value (owned by this struct)
       OptionType optionType = OptionType::Bool; // Type of value, used for proper cleanup
       mutable float blendStrength = 1.0f; // Blend weight, which allows smooth interpolation between overlapping option layers.
-      mutable float blendThreshold = 0.5; // Blending strength threshold for this option layer. Only applicable to non-float variables. The option is enabled only when the blend strength exceeds this threshold.
+      mutable float blendThreshold = 0.5; // Blending strength threshold for this option layer. Only applicable to non-float variables. The option is enabled when the blend strength reaches this threshold.
     };
 
   public:

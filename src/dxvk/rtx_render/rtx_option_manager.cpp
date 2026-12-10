@@ -64,7 +64,8 @@ namespace dxvk {
   RtxOptionLayer* RtxOptionManager::acquireLayer(
     const std::string& configPath, const RtxOptionLayerKey& layerKey,
     float blendStrength, float blendThreshold,
-    bool isSystemLayer, const Config* config) {
+    bool isSystemLayer, const Config* config, bool initiallyEnabled,
+    ConfigFileLoadFailureBehavior fileLoadFailureBehavior) {
     
     std::lock_guard<std::mutex> lock(s_layerMutex);
     
@@ -108,7 +109,12 @@ namespace dxvk {
     if (config) {
       layer = std::make_unique<RtxOptionLayer>(*config, configPath, effectiveLayerKey, blendStrength, blendThreshold);
     } else if (!configPath.empty()) {
-      layer = std::make_unique<RtxOptionLayer>(Config::getOptionLayerConfig(configPath), configPath, effectiveLayerKey, blendStrength, blendThreshold);
+      bool fileRead = false;
+      Config loadedConfig = Config::getOptionLayerConfig(configPath, &fileRead);
+      if (!fileRead && fileLoadFailureBehavior == ConfigFileLoadFailureBehavior::Fail) {
+        return nullptr;
+      }
+      layer = std::make_unique<RtxOptionLayer>(loadedConfig, configPath, effectiveLayerKey, blendStrength, blendThreshold);
     } else {
       // Create an empty layer with no file
       layer = std::make_unique<RtxOptionLayer>(Config(), configPath, effectiveLayerKey, blendStrength, blendThreshold);
@@ -116,6 +122,7 @@ namespace dxvk {
     
     // Insert into the registry
     RtxOptionLayer* result = layer.get();
+    result->m_enabled = initiallyEnabled;
     layerMap.emplace(result->getLayerKey(), std::move(layer));
     
     // Increment reference count for the new layer

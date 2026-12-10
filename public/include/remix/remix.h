@@ -205,6 +205,9 @@ namespace remix {
     Result< void >                    SceneLightUpdate(remixapi_SceneLightHandle handle, const remixapi_LightInfo& info);
     Result< void >                    SceneLightRemove(remixapi_SceneLightHandle handle);
     Result< void >                    SetConfigVariable(const char* key, const char* value);
+    Result< remixapi_ConfigLayerHandle > AcquireConfigLayer(const char* path, float priority, float blendThreshold);
+    Result< void >                    SetConfigLayerBlending(remixapi_ConfigLayerHandle handle, float strength, float blendThreshold);
+    Result< void >                    ReleaseConfigLayer(remixapi_ConfigLayerHandle handle);
 
     Result< remixapi_TextureHandle >  CreateTextureFromFile(remixapi_Path filePath);
     Result< void >                    DestroyTexture(remixapi_TextureHandle handle);
@@ -244,7 +247,7 @@ namespace remix {
         return status;
       }
 
-      static_assert(sizeof(remixapi_Interface) == 264,
+      static_assert(sizeof(remixapi_Interface) == 288,
                     "Change version, update C++ wrapper when adding new functions");
 
       remix::Interface interfaceInCpp = {};
@@ -286,6 +289,32 @@ namespace remix {
       return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
     }
     return m_CInterface.SetConfigVariable(key, value);
+  }
+
+  inline Result< remixapi_ConfigLayerHandle > Interface::AcquireConfigLayer(const char* path, float priority, float blendThreshold) {
+    if (!m_CInterface.AcquireConfigLayer) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    remixapi_ConfigLayerHandle handle = nullptr;
+    remixapi_ErrorCode status = m_CInterface.AcquireConfigLayer(path, priority, blendThreshold, &handle);
+    if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
+      return status;
+    }
+    return handle;
+  }
+
+  inline Result< void > Interface::SetConfigLayerBlending(remixapi_ConfigLayerHandle handle, float strength, float blendThreshold) {
+    if (!m_CInterface.SetConfigLayerBlending) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    return m_CInterface.SetConfigLayerBlending(handle, strength, blendThreshold);
+  }
+
+  inline Result< void > Interface::ReleaseConfigLayer(remixapi_ConfigLayerHandle handle) {
+    if (!m_CInterface.ReleaseConfigLayer) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    return m_CInterface.ReleaseConfigLayer(handle);
   }
 
   inline Result< void > Interface::Present(const remixapi_PresentInfo* info) {

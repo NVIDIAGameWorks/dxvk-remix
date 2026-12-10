@@ -30,6 +30,7 @@
 //          and a removed instance (dark).
 //   Row 1: a material that UpdateMaterial turns from red to green,
 //          a frame-local instance of the textured panel whose UV bounds wrap its left half to the blue half,
+//          with UV bounds looping enabled by a config layer that the app acquires twice and releases once,
 //          and an emissive texture from CreateTextureFromFile with a red left half and a blue right half.
 //   Row 2: a diffuse panel lit by a retained light that SceneLightUpdate turns from red to green,
 //          a diffuse panel whose retained light SceneLightRemove removes (dark),
@@ -42,6 +43,7 @@
 // so the lit panel also shows that the runtime gave the meshes distinct handles.
 // Both modes also create a texture from a missing file and destroy it.
 // The server never maps that handle, so the destroy must not stop the server.
+// The config layer calls run in both modes, and the app checks the results that AcquireConfigLayer brings back.
 // The camera comes from a D3D9 draw, as the bridge does not forward SetupCamera.
 // While the GPU-resident scene is enabled, that draw only sets the camera and is not ray traced.
 
@@ -49,6 +51,7 @@
 #include <array>
 #include <cmath>
 #include <fstream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -81,12 +84,16 @@ namespace {
   // The default scene path uses the material hashes as handles, and the GPU-resident scene ignores them.
   uint64_t g_nextHash = 1;
 
-  void checkStatus(const remixapi_ErrorCode status, const char* what) {
-    if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
-      std::printf("FAILED: %s returned %u.\n", what, static_cast<unsigned>(status));
+  void expectStatus(const remixapi_ErrorCode status, const remixapi_ErrorCode expected, const char* what) {
+    if (status != expected) {
+      std::printf("FAILED: %s returned %u instead of %u.\n", what, static_cast<unsigned>(status), static_cast<unsigned>(expected));
       std::fflush(stdout);
       g_passed = false;
     }
+  }
+
+  void checkStatus(const remixapi_ErrorCode status, const char* what) {
+    expectStatus(status, REMIXAPI_ERROR_CODE_SUCCESS, what);
   }
 
   Vec3 panelCenter(const int column, const int row) {
@@ -151,6 +158,17 @@ namespace {
                                255, 0, 0, 255,  0, 0, 255, 255 };
     file.write(reinterpret_cast<const char*>(texels), sizeof(texels));
     return path;
+  }
+
+  // Writes a conf file that enables UV bounds looping, and returns its absolute path.
+  std::string writeLayerConf() {
+    char exePath[MAX_PATH] = {};
+    const DWORD len = GetModuleFileNameA(nullptr, exePath, MAX_PATH);
+    const std::string path(exePath, len);
+    const std::string confPath = path.substr(0, path.find_last_of("\\/") + 1) + "gpu_resident_layer.conf";
+    std::ofstream conf(confPath);
+    conf << "rtx.materials.enableUvBoundsLooping = True\n";
+    return confPath;
   }
 
   remixapi_MaterialInfoOpaqueEXT makeOpaque(const remixapi_Float3D albedo) {
@@ -310,7 +328,30 @@ namespace {
     remixapi_SceneInstanceHandle recreatedInstance = nullptr;
     remixapi_SceneLightHandle light = nullptr;
     remixapi_SceneLightHandle removedLight = nullptr;
+    remixapi_ConfigLayerHandle layer = nullptr;
+    remixapi_ConfigLayerHandle sameLayer = nullptr;
   };
+
+  // Acquires the layer twice, which gives two handles to one runtime layer, and blends it in fully.
+  void acquireLayers(Scene& scene, const std::string& confPath) {
+    checkStatus(g_remix.AcquireConfigLayer(confPath.c_str(), 5000.0f, 0.5f, &scene.layer), "AcquireConfigLayer");
+    checkStatus(g_remix.AcquireConfigLayer(confPath.c_str(), 5000.0f, 0.5f, &scene.sameLayer), "AcquireConfigLayer(same layer)");
+    if (scene.layer == scene.sameLayer) {
+      logLine("FAILED: Two AcquireConfigLayer calls returned the same handle.");
+      g_passed = false;
+    }
+
+    remixapi_ConfigLayerHandle rejected = nullptr;
+    const std::string missingPath = confPath + ".missing";
+    expectStatus(g_remix.AcquireConfigLayer(missingPath.c_str(), 5000.0f, 0.5f, &rejected),
+                 REMIXAPI_ERROR_CODE_GENERAL_FAILURE, "AcquireConfigLayer(missing file)");
+    expectStatus(g_remix.AcquireConfigLayer(confPath.c_str(), std::numeric_limits<float>::quiet_NaN(), 0.5f, &rejected),
+                 REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS, "AcquireConfigLayer(NaN priority)");
+    expectStatus(g_remix.SetConfigLayerBlending(scene.layer, std::numeric_limits<float>::infinity(), 0.5f),
+                 REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS, "SetConfigLayerBlending(infinite strength)");
+
+    checkStatus(g_remix.SetConfigLayerBlending(scene.layer, 1.0f, 0.5f), "SetConfigLayerBlending");
+  }
 
   void addLights(Scene& scene) {
     remixapi_LightInfoSphereEXT sphere = makePanelSphere(panelCenter(0, 2));
@@ -340,6 +381,8 @@ namespace {
   }
 
   void createScene(Scene& scene, const std::wstring& texturePath) {
+    acquireLayers(scene, writeLayerConf());
+
     // The bridge client returns success before the server's create fails.
     remixapi_TextureHandle missingTexture = nullptr;
     const std::wstring missingPath = exeDirectory() + L"missing_texture.dds";
@@ -392,6 +435,9 @@ namespace {
   }
 
   void changeScene(Scene& scene) {
+    // The second handle keeps the layer, so UV bounds looping stays enabled.
+    checkStatus(g_remix.ReleaseConfigLayer(scene.layer), "ReleaseConfigLayer");
+    scene.layer = nullptr;
     changeLights(scene);
     if (g_defaultScene) {
       return;
@@ -432,6 +478,7 @@ namespace {
   }
 
   void destroyScene(Scene& scene) {
+    checkStatus(g_remix.ReleaseConfigLayer(scene.sameLayer), "ReleaseConfigLayer(same layer)");
     checkStatus(g_remix.SceneLightRemove(scene.light), "SceneLightRemove");
     if (g_defaultScene) {
       checkStatus(g_remix.DestroyMesh(scene.lit), "DestroyMesh(lit)");
@@ -503,8 +550,9 @@ int main() {
   }
   if (g_remix.SceneInstanceAdd == nullptr || g_remix.SceneInstanceUpdate == nullptr
       || g_remix.SceneInstanceRemove == nullptr || g_remix.UpdateMaterial == nullptr
-      || g_remix.SceneLightAdd == nullptr || g_remix.SceneLightUpdate == nullptr || g_remix.SceneLightRemove == nullptr) {
-    logLine("FAILED: The bridge client does not expose the retained-instance and retained-light functions.");
+      || g_remix.SceneLightAdd == nullptr || g_remix.SceneLightUpdate == nullptr || g_remix.SceneLightRemove == nullptr
+      || g_remix.AcquireConfigLayer == nullptr || g_remix.SetConfigLayerBlending == nullptr || g_remix.ReleaseConfigLayer == nullptr) {
+    logLine("FAILED: The bridge client does not expose the retained-instance, retained-light and config layer functions.");
     return 1;
   }
 

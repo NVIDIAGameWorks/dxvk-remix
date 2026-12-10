@@ -3641,6 +3641,61 @@ void ProcessDeviceCommandQueue() {
         break;
       }
 
+      case RemixApi_AcquireConfigLayer:
+      {
+        void* pPath = nullptr;
+        const uint32_t pathSize = DeviceBridge::getReaderChannel().data->pull(&pPath);
+        const std::string path(static_cast<const char*>(pPath), pathSize);
+        float priority = 0.0f;
+        float blendThreshold = 0.0f;
+        DeviceBridge::copy_data(priority);
+        DeviceBridge::copy_data(blendThreshold);
+        auto bridgeHandle = DeviceBridge::get_data();
+
+        remixapi_ConfigLayerHandle remixApiHandle = nullptr;
+        remixapi_ErrorCode status = REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+        if (remixapi::g_remix.AcquireConfigLayer) {
+          status = remixapi::g_remix.AcquireConfigLayer(path.c_str(), priority, blendThreshold, &remixApiHandle);
+        }
+        if (status == REMIXAPI_ERROR_CODE_SUCCESS) {
+          ConfigLayerHandle(bridgeHandle, remixApiHandle);
+        } else {
+          Logger::err("[RemixApi_AcquireConfigLayer] Remix API call failed!");
+        }
+        ServerMessage c(Commands::Bridge_Response, currentUID);
+        c.send_data(static_cast<uint32_t>(status));
+        break;
+      }
+
+      case RemixApi_SetConfigLayerBlending:
+      {
+        ConfigLayerHandle handle(DeviceBridge::get_data());
+        float strength = 0.0f;
+        float blendThreshold = 0.0f;
+        DeviceBridge::copy_data(strength);
+        DeviceBridge::copy_data(blendThreshold);
+        if (!handle.isValid()) {
+          Logger::err("[RemixApi_SetConfigLayerBlending] Invalid config layer handle!");
+        } else if (remixapi::g_remix.SetConfigLayerBlending) {
+          remixapi::g_remix.SetConfigLayerBlending(handle, strength, blendThreshold);
+        }
+        break;
+      }
+
+      case RemixApi_ReleaseConfigLayer:
+      {
+        ConfigLayerHandle handle(DeviceBridge::get_data());
+        if (!handle.isValid()) {
+          Logger::err("[RemixApi_ReleaseConfigLayer] Invalid config layer handle!");
+        } else {
+          if (remixapi::g_remix.ReleaseConfigLayer) {
+            remixapi::g_remix.ReleaseConfigLayer(handle);
+          }
+          handle.invalidate();
+        }
+        break;
+      }
+
       case RemixApi_CreateD3D9:
       {
         Logger::err("[RemixApi_CreateD3D9] Not yet supported. Device used by Remix API defaults to "

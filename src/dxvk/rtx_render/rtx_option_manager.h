@@ -42,10 +42,23 @@ namespace dxvk {
   class DxvkDevice;
   class Config;
 
-  // Helper function to convert and clamp RtxOptionLayer priority value for components
-  inline uint32_t clampComponentLayerPriority(float priorityValue) {
-    uint32_t priority = static_cast<uint32_t>(std::round(priorityValue));
-    return std::clamp(priority, kMinDynamicRtxOptionLayerPriority, kMaxDynamicRtxOptionLayerPriority);
+  enum class ConfigFileLoadFailureBehavior {
+    CreateEmptyLayer,
+    Fail,
+  };
+
+  // Convert and clamp a dynamic RtxOptionLayer priority supplied as a float.
+  inline uint32_t clampDynamicLayerPriority(float priorityValue) {
+    if (!std::isfinite(priorityValue)) {
+      return kMinDynamicRtxOptionLayerPriority;
+    }
+
+    const float roundedPriority = std::round(priorityValue);
+    const float clampedPriority = std::clamp(
+      roundedPriority,
+      static_cast<float>(kMinDynamicRtxOptionLayerPriority),
+      static_cast<float>(kMaxDynamicRtxOptionLayerPriority));
+    return static_cast<uint32_t>(clampedPriority);
   }
 
   // Non-templated helper class for global RtxOption operations
@@ -77,6 +90,12 @@ namespace dxvk {
     // Layer management
     // ============================================================================
     
+    // System layers are created during RtxOptions bootstrap, before the CS thread exists.
+    // After device creation, the layer registry and the layer request state belong to the CS thread.
+    // s_layerMutex only guards the acquire and release bookkeeping.
+    // A returned layer must be dereferenced only on the CS thread.
+    // The Remix API reaches these functions through EmitCs, see "Runtime Control Through the Remix API" in documentation/RemixConfig.md.
+
     // Acquire a layer by config path and priority. Creates the layer if it doesn't exist.
     // Increments reference count. Each acquire must be matched with a release (for dynamic layers).
     // System layers (isSystemLayer=true) use reserved priorities and are never released.
@@ -86,10 +105,15 @@ namespace dxvk {
     //   - blendStrength/blendThreshold: Blending parameters (default 1.0/0.1)
     //   - isSystemLayer: If true, validates priority is in system range; if false, clamps to dynamic range
     //   - config: Optional pre-loaded config (if null and configPath is set, loads from file)
+    //   - initiallyEnabled: Enabled state of a newly created layer. A reused layer keeps its state.
+    //   - fileLoadFailureBehavior: What happens when a manager-loaded config file is missing or cannot be read
     static RtxOptionLayer* acquireLayer(
       const std::string& configPath, const RtxOptionLayerKey& layerKey,
       float blendStrength = 1.0f, float blendThreshold = 0.1f,
-      bool isSystemLayer = false, const Config* config = nullptr);
+      bool isSystemLayer = false, const Config* config = nullptr,
+      bool initiallyEnabled = true,
+      ConfigFileLoadFailureBehavior fileLoadFailureBehavior =
+        ConfigFileLoadFailureBehavior::CreateEmptyLayer);
     
     // Release a previously acquired layer. Decrements the reference count.
     // When the count reaches zero, the layer is removed from the system.

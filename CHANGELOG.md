@@ -10,6 +10,7 @@
 - Add Remix API texture handles: `CreateTextureFromFile` loads an image file and returns a reference-counted handle, released with `DestroyTexture`. Materials and dome lights take these handles, including through the 32-bit bridge.
 - Add Remix API UV bounds, which wrap texture coordinates inside a per-vertex atlas region, enabled with `rtx.materials.enableUvBoundsLooping`.
 - Add Remix API sky layers: dome lights and `Sky`-category instances are composited into the sky as layers, with per-dome `opacity` and `blendType`.
+- Add Remix API config layers: `AcquireConfigLayer` loads a conf file as an option layer, `SetConfigLayerBlending` blends it in, and `ReleaseConfigLayer` removes it, including through the 32-bit bridge.
 
 ### Changed
 

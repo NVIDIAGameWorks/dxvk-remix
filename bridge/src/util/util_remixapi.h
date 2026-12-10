@@ -84,6 +84,7 @@ using LightHandle = Handle<remixapi_LightHandle>;
 using SceneInstanceHandle = Handle<remixapi_SceneInstanceHandle>;
 using SceneLightHandle = Handle<remixapi_SceneLightHandle>;
 using TextureHandle = Handle<remixapi_TextureHandle>;
+using ConfigLayerHandle = Handle<remixapi_ConfigLayerHandle>;
 
 struct AnyInfoPrototype {
   remixapi_StructType sType;

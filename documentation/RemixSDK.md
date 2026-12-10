@@ -165,6 +165,8 @@ Push a camera, mesh instances and lights to define a scene for the *current* fra
 
 *Note: to set `rtx.conf` options at runtime, use `remixapi_Interface::SetConfigVariable`. For keys in dynamic option namespaces, see [Dynamic Option Namespaces](RemixConfig.md#dynamic-option-namespaces).*
 
+*Note: to load a conf file as an option layer and blend it in at runtime, see [Runtime Control Through the Remix API](RemixConfig.md#runtime-control-through-the-remix-api).*
+
 *Note: [remixapi_example_c.c](/tests/rtx/apps/RemixAPI_C/remixapi_example_c.c) contains all the steps listed above, and should draw a triangle.*
 
 
