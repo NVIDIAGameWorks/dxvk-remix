@@ -1177,6 +1177,7 @@ namespace dxvk {
       newDrawCallState->overrideGeometryData(
         std::shared_ptr<const RasterGeometry>(replacement.geometry, &replacement.geometry->data));
       newDrawCallState->modifyCategoryFlags() = replacement.categories.applyCategoryFlags(newDrawCallState->getCategoryFlags());
+      newDrawCallState->isReplacementMesh = true;
 
       // rtx.bakeRigidReplacementSkinning: static geometry that follows one bone of a skinned draw is moved by that bone.
       // A draw without bones already has its one bone in objectToWorld (see finalizeSkinningData).

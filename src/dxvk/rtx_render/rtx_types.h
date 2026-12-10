@@ -896,6 +896,9 @@ struct DrawCallState {
   // Set for draws submitted through the Remix API rather than by the game.
   bool isExternalDraw = false;
 
+  // Set for the meshes of a mesh replacement, whose vertices come from the mod rather than the game.
+  bool isReplacementMesh = false;
+
   bool isDrawingToRaytracedRenderTarget = false;
   bool isUsingRaytracedRenderTarget = false;
 
@@ -1123,12 +1126,18 @@ struct BlasEntry {
   // Frame when the vertex data of this geometry was last updated, used to detect static geometries
   uint32_t frameLastUpdated = kInvalidFrameIndex;
 
-  // Holds a BLAS of this geometry alone, when it is not merged with others.
+  // A BLAS of this geometry alone, when it is not merged with others.
   // This also holds a static BLAS, despite the name.
-  Rc<PooledBlas> dynamicBlas = nullptr;
-  // Holds the frameLastUpdated that dynamicBlas was last built or updated with.
-  // A geometry can change while all its instances are hidden, and this tells that its BLAS misses the change.
-  uint32_t dynamicBlasGeometryFrame = kInvalidFrameIndex;
+  struct DynamicBlas {
+    Rc<PooledBlas> blas = nullptr;
+    // Holds the geometry flags that the BLAS bakes in.
+    VkGeometryFlagsKHR geometryFlags = 0;
+    // Holds the frameLastUpdated that the BLAS was last built or updated with.
+    // A geometry can change while all its instances are hidden, and this tells that its BLAS misses the change.
+    uint32_t geometryFrame = kInvalidFrameIndex;
+  };
+  // Holds a BLAS for each set of geometry flags that the instances of this geometry use.
+  std::vector<DynamicBlas> dynamicBlases;
 
   // Is true when this geometry gets a static BLAS under rtx.staticBlas: a BLAS of its own, built once for trace speed and compacted. Skinned geometries do not get one.
   // AccelManager decides it once per scene pass for all instances of the geometry, so that they all take the same route.
@@ -1138,14 +1147,12 @@ struct BlasEntry {
   uint32_t staticBlasPass = 0;
   // Records whether that pass changed staticBlas.
   bool staticBlasChanged = false;
-  // Holds the geometry flags of this geometry's first draw in the scene pass that is not point-instanced, which its other such draws are compared with.
-  VkGeometryFlagsKHR staticBlasGeometryFlags = 0;
-  // Records whether staticBlasGeometryFlags holds a draw of the current scene pass.
-  bool staticBlasGeometryFlagsRecorded = false;
-  // Is set once instances of this geometry have had different geometry flags, which then keeps it out of a static BLAS.
-  // This stops the geometry from switching back and forth, and recompacting each time, while an instance with other flags enters and leaves the scene.
-  // Such a geometry also goes to merged BLASes, which keep each instance's flags, except for point instancers, which always get a BLAS of their own.
-  bool hasMixedGeometryFlags = false;
+  // Records whether, in that pass, an instance of this geometry gets a BLAS of its own without a static BLAS (AccelManager::requestsOwnBlas).
+  // Only such a geometry, or one that had a static BLAS in the previous pass, can get a static BLAS.
+  bool staticBlasOwnRequested = false;
+  // Holds the scene pass in which an instance of this geometry splits it into one build geometry per billboard, to bind opacity micromaps per billboard.
+  // A BLAS of its own holds one build geometry, so in that pass all instances of the geometry are merged, whatever their geometry flags.
+  uint32_t splitLayoutPass = 0;
 
   std::vector<VkAccelerationStructureGeometryKHR> buildGeometries;
   std::vector<VkAccelerationStructureBuildRangeInfoKHR> buildRanges;
@@ -1155,6 +1162,19 @@ struct BlasEntry {
   BlasEntry() = default;
 
   BlasEntry(const DrawCallState& input_);
+
+  // Returns the BLAS for these geometry flags.
+  // Adds one without a BLAS when there is none.
+  DynamicBlas& getDynamicBlas(VkGeometryFlagsKHR geometryFlags) {
+    for (DynamicBlas& dynamicBlas : dynamicBlases) {
+      if (dynamicBlas.geometryFlags == geometryFlags) {
+        return dynamicBlas;
+      }
+    }
+    DynamicBlas& dynamicBlas = dynamicBlases.emplace_back();
+    dynamicBlas.geometryFlags = geometryFlags;
+    return dynamicBlas;
+  }
 
   void cacheMaterial(const LegacyMaterialData& newMaterial) {
     if (input.getMaterialData().getHash() != newMaterial.getHash()) {
@@ -1200,7 +1220,7 @@ struct BlasEntry {
       "  cachedMaterials: ", m_materials.size(), "\n",
       "  buildGeometries: ", buildGeometries.size(), "\n",
       "  buildRanges: ", buildRanges.size(), "\n",
-      "  dynamicBlas: ", (dynamicBlas != nullptr ? "valid" : "null")));
+      "  dynamicBlases: ", dynamicBlases.size()));
     
     // Print main material info
     Logger::warn("=== Main Material Info ===");

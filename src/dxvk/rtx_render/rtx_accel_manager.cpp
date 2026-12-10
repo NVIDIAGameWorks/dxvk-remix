@@ -292,6 +292,16 @@ namespace dxvk {
     return true;
   }
 
+  // Returns whether the instance splits its geometry into one build geometry per billboard, so that each billboard binds its own opacity micromap.
+  // ToDo: get rid of usesIndices requirement, it's not needed to build OMMs. It's only used by fillGeometryInfoFromBlasEntry.
+  static bool usesSplitBillboardGeometry(const BlasEntry& blasEntry, const RtInstance& instance, const OpacityMicromapManager* opacityMicromapManager) {
+    return blasEntry.modifiedGeometryData.usesIndices() &&
+           opacityMicromapManager &&
+           opacityMicromapManager->isActive() &&
+           OpacityMicromapManager::usesOpacityMicromap(instance) &&
+           OpacityMicromapManager::usesSplitBillboardOpacityMicromap(instance);
+  }
+
   static void fillGeometryInfoFromBlasEntry(BlasEntry& blasEntry, RtInstance& instance, const OpacityMicromapManager* opacityMicromapManager) {
     ScopedCpuProfileZone();
     blasEntry.buildGeometries.clear();
@@ -304,12 +314,7 @@ namespace dxvk {
     const bool usesIndices = blasEntry.modifiedGeometryData.usesIndices();
 
     // Associate each billboard with a unique geometry entry
-    // ToDo: get rid of usesIndices requirement, it's not needed to build OMMs. It's only used below
-    if (usesIndices && 
-        opacityMicromapManager &&
-        opacityMicromapManager->isActive() &&
-        OpacityMicromapManager::usesOpacityMicromap(instance) &&
-        OpacityMicromapManager::usesSplitBillboardOpacityMicromap(instance)) {
+    if (usesSplitBillboardGeometry(blasEntry, instance, opacityMicromapManager)) {
 
       VkAccelerationStructureGeometryKHR geometry = {};
       geometry.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
@@ -501,6 +506,42 @@ namespace dxvk {
     return AccelManager::StaticBlasOptions::enable() && !RtxOptions::forceMergeAllMeshes();
   }
 
+  bool AccelManager::requestsOwnBlas(const RtInstance& instance, const BlasEntry& blasEntry) const {
+    const uint32_t minPrimsInDynamicBLAS = std::max(RtxOptions::minPrimsInDynamicBLAS(), 100u);
+    const uint32_t maxPrimsForMergedBLAS = RtxOptions::maxPrimsInMergedBLAS();
+    const uint32_t blasPrims = blasEntry.modifiedGeometryData.calculatePrimitiveCount();
+
+    // Static geometry moved by a bone every frame (RasterGeometry::rigidBone) gets its own BLAS, built once.
+    // In a merged BLAS, its new transform every frame would rebuild that BLAS.
+    const bool movedByBone = blasEntry.input.getGeometryData().rigidBone >= 0;
+
+    // A BLAS built for compaction belongs to a static BLAS, which isStaticBlas routes, so it is dropped when the geometry loses it.
+    const bool keepDynamicBlas = std::any_of(blasEntry.dynamicBlases.begin(), blasEntry.dynamicBlases.end(), [](const BlasEntry::DynamicBlas& dynamicBlas) {
+      return dynamicBlas.blas != nullptr && !(dynamicBlas.blas->buildInfo.flags & VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR);
+    });
+
+    // A replacement mesh gets a BLAS of its own that TLAS instances place.
+    // Merged BLASes would copy it once per instance.
+    const bool ownReplacement = blasEntry.input.isReplacementMesh;
+
+    // Figure out if this blas should be a dynamic one
+    const bool requestDynamicBlas = ownReplacement ||
+                                    movedByBone ||
+                                    instance.surface.instancesToObject != nullptr ||    // Point instancer geometry is replicated many times in a scene, we want to reuse the BLAS memory for these objects
+                                    blasEntry.input.getSkinningState().numBones != 0 || // Skinned meshes are always desirable to give a dynamic BLAS, since we'll want to make use of BVH update for performance reasons
+                                    blasEntry.getLinkedInstances().size() > 1  ||       // Meshes that are used in instances multiple times should benefit from BLAS reuse
+                                    keepDynamicBlas ||                                  // If we already have a dynamic BLAS, keep using it.
+                                    blasPrims > maxPrimsForMergedBLAS ||                // Avoid large meshes ending up in the merged BLAS which is built every frame.  # prims is proportional to build cost.
+                                    RtxOptions::minimizeBlasMerging();                  // Option to attempt putting as many objects into dynamic BLAS as possible.
+
+    const bool forceMergedBlas = (blasEntry.splitLayoutPass == m_scenePass ||                                    // An instance splits this geometry into one build geometry per billboard, which only merged BLASes hold
+                                  (!RtxOptions::minimizeBlasMerging() && !movedByBone && !ownReplacement && blasPrims < minPrimsInDynamicBLAS) ||   // Avoid creating lots of small dynamic BLAS
+                                  RtxOptions::forceMergeAllMeshes()) &&                                         // Setting to force all meshes into the merged BLAS
+                                    instance.surface.instancesToObject == nullptr;                              // Never merge point instancer geometry
+
+    return requestDynamicBlas && !forceMergedBlas;
+  }
+
   bool AccelManager::decideStaticBlasRouting(const std::vector<RtInstance*>& instances, const uint32_t currentFrame) {
     ++m_scenePass;
     m_routedBlasEntries.clear();
@@ -508,11 +549,9 @@ namespace dxvk {
     const bool enabled = isStaticBlasEnabled();
     // Disabled static BLASes leave every decision stale, so isStaticBlas returns false without visiting the instances.
     // Geometries that had one are not in cached buckets, so no bucket needs re-routing.
-    // Mixed geometry flags are only recorded while static BLASes are enabled, so only geometries recorded then go to merged BLASes for them.
     if (!enabled) {
       return false;
     }
-    const uint32_t minPrims = StaticBlasOptions::minPrims();
     // A mesh must go at least one frame unchanged, so that one changing every frame never gets a static BLAS.
     const uint32_t minStaticFrames = std::max(StaticBlasOptions::minStaticFrames(), 1u);
 
@@ -532,33 +571,27 @@ namespace dxvk {
         const bool previous = blasEntry->staticBlas && blasEntry->staticBlasPass + 1 == m_scenePass;
         blasEntry->staticBlasPass = m_scenePass;
         m_routedBlasEntries.emplace_back(blasEntry, previous);
-        blasEntry->staticBlasGeometryFlagsRecorded = false;
-        blasEntry->staticBlas = !blasEntry->hasMixedGeometryFlags;
+        blasEntry->staticBlas = true;
+        blasEntry->staticBlasOwnRequested = false;
       }
       blasEntry->staticBlas = blasEntry->staticBlas && instanceQualifies;
-
-      // All instances must have the same geometry flags, since their shared BLAS bakes them in.
-      // Point-instanced draws are left out, since they never go to merged BLASes, where mixed flags would send the others.
-      if (instance->surface.instancesToObject == nullptr) {
-        if (!blasEntry->staticBlasGeometryFlagsRecorded) {
-          blasEntry->staticBlasGeometryFlags = instance->getGeometryFlags();
-          blasEntry->staticBlasGeometryFlagsRecorded = true;
-        } else if (instance->getGeometryFlags() != blasEntry->staticBlasGeometryFlags) {
-          blasEntry->hasMixedGeometryFlags = true;
-          blasEntry->staticBlas = false;
-        }
-      }
+      blasEntry->staticBlasOwnRequested = blasEntry->staticBlasOwnRequested || requestsOwnBlas(*instance, *blasEntry);
     }
 
-    // A mesh must be large, must not be skinned, and must go unchanged for a while.
+    // A mesh must get a BLAS of its own anyway, must not be skinned, and must go unchanged for a while.
+    // A mesh that would be merged stays merged, whatever its size: rtx.maxPrimsInMergedBLAS decides which meshes are too large to merge.
+    // A static mesh stays static while it does not change, even when nothing else gives it a BLAS of its own any more,
+    // for example when it is down to one instance, since merging it would discard its compacted BLAS.
     // A skinned mesh keeps an updateable BLAS, since a compacted BLAS cannot be updated when the mesh animates.
+    // A replacement whose vertices never changed goes static at once, so that it does not get a fast-build BLAS first.
     bool anyChanged = false;
     for (const auto& [blasEntry, previous] : m_routedBlasEntries) {
       const uint32_t unchangedFrames = currentFrame - blasEntry->frameLastUpdated;
-      const bool eligible = blasEntry->staticBlas && blasEntry->input.getSkinningState().numBones == 0 &&
-                            blasEntry->modifiedGeometryData.calculatePrimitiveCount() >= minPrims;
-      blasEntry->staticBlas = eligible && unchangedFrames >= minStaticFrames;
-      if (eligible && unchangedFrames < minStaticFrames) {
+      const bool isReplacement = blasEntry->input.isReplacementMesh;
+      const bool eligible = blasEntry->staticBlas && (blasEntry->staticBlasOwnRequested || previous) && blasEntry->input.getSkinningState().numBones == 0;
+      const bool neverUpdated = isReplacement && blasEntry->frameLastUpdated == blasEntry->frameCreated;
+      blasEntry->staticBlas = eligible && (unchangedFrames >= minStaticFrames || neverUpdated);
+      if (eligible && !blasEntry->staticBlas) {
         // Saturates, so that a wrapping frame counter cannot schedule a pass in the past.
         const uint64_t staticFrame = uint64_t(currentFrame) + (minStaticFrames - unchangedFrames);
         m_nextStaticBlasFrame = std::min(m_nextStaticBlasFrame, uint32_t(std::min<uint64_t>(staticFrame, kInvalidFrameIndex - 1)));
@@ -712,8 +745,10 @@ namespace dxvk {
     // processing every frame without bumping m_sceneGeneration.
     {
       // A static BLAS decision can change without a scene change, when a geometry has gone unchanged long enough or an option changed.
-      const std::tuple<bool, uint32_t, uint32_t> staticBlasSettings {
-        isStaticBlasEnabled(), StaticBlasOptions::minPrims(), StaticBlasOptions::minStaticFrames() };
+      // The merging options count too, since only a mesh that gets a BLAS of its own can get a static one.
+      const std::tuple<bool, uint32_t, uint32_t, bool, uint32_t> staticBlasSettings {
+        isStaticBlasEnabled(), RtxOptions::minPrimsInDynamicBLAS(), RtxOptions::maxPrimsInMergedBLAS(), RtxOptions::minimizeBlasMerging(),
+        StaticBlasOptions::minStaticFrames() };
       if (currentFrame >= m_nextStaticBlasFrame || staticBlasSettings != m_staticBlasSettings) {
         m_staticBlasSettings = staticBlasSettings;
         m_lastProcessedGeneration = UINT64_MAX;
@@ -934,6 +969,20 @@ namespace dxvk {
       }
     }
 
+    // A BLAS of its own holds one build geometry, but an instance that binds opacity micromaps per billboard splits its geometry into one per billboard.
+    // The instances share the build geometries of their BlasEntry, so all instances of such a geometry are merged, whatever their geometry flags.
+    // This is decided before routing, so that the order of the instances does not matter.
+    // Instances in clean cached buckets count too, since they must take the same route as the rest of their geometry.
+    for (RtInstance* instance : instances) {
+      if (instance->isHidden() || instance->isMarkedForGC() || instance->getVkInstance().mask == 0 || instance->getBillboardCount() == 0) {
+        continue;
+      }
+      BlasEntry* blasEntry = instance->getBlas();
+      if (usesSplitBillboardGeometry(*blasEntry, *instance, opacityMicromapManager)) {
+        blasEntry->splitLayoutPass = m_scenePass;
+      }
+    }
+
     std::vector<std::unique_ptr<BlasBucket>> blasBuckets;
     blasBuckets.reserve(instances.size());
 
@@ -1005,12 +1054,7 @@ namespace dxvk {
       // A geometry can change while all its instances are hidden, so the cached info is also refilled when it predates the last change.
       const bool blasGeometryChanged = blasEntry->frameLastUpdated == currentFrame || blasEntry->buildGeometriesFrame != blasEntry->frameLastUpdated;
       const bool billboardGeometryChanged = instance->isBillboardGeometryDirty();
-      const bool usesSplitBillboardOmmGeometry =
-        blasEntry->modifiedGeometryData.usesIndices() &&
-        opacityMicromapManager &&
-        opacityMicromapManager->isActive() &&
-        OpacityMicromapManager::usesOpacityMicromap(*instance) &&
-        OpacityMicromapManager::usesSplitBillboardOpacityMicromap(*instance);
+      const bool usesSplitBillboardOmmGeometry = usesSplitBillboardGeometry(*blasEntry, *instance, opacityMicromapManager);
       const uint32_t expectedGeometryCount = usesSplitBillboardOmmGeometry ? instance->getBillboardCount() : 1u;
       const bool hasCachedGeometryInfo =
         blasEntry->buildGeometries.size() == expectedGeometryCount &&
@@ -1024,63 +1068,33 @@ namespace dxvk {
         fillGeometryInfoFromBlasEntry(*blasEntry, *instance, opacityMicromapManager);
       }
 
-      const uint32_t minPrimsInDynamicBLAS = std::max(RtxOptions::minPrimsInDynamicBLAS(), 100u);
-      const uint32_t maxPrimsForMergedBLAS = RtxOptions::maxPrimsInMergedBLAS();
-      const uint32_t blasPrims = blasEntry->modifiedGeometryData.calculatePrimitiveCount();
-
-      // Static geometry moved by a bone every frame (RasterGeometry::rigidBone) gets its own BLAS, built once.
-      // In a merged BLAS, its new transform every frame would rebuild that BLAS.
-      const bool movedByBone = blasEntry->input.getGeometryData().rigidBone >= 0;
-
-      // Only a geometry with a static BLAS gets a BLAS built for compaction, so the BLAS is dropped when the geometry loses it.
-      const bool keepDynamicBlas = blasEntry->dynamicBlas != nullptr &&
-                                   (isStaticBlas(*blasEntry) || !(blasEntry->dynamicBlas->buildInfo.flags & VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR));
-
-      // Figure out if this blas should be a dynamic one
-      const bool requestDynamicBlas = movedByBone ||
-                                      instance->surface.instancesToObject != nullptr ||    // Point instancer geometry is replicated many times in a scene, we want to reuse the BLAS memory for these objects
-                                      blasEntry->input.getSkinningState().numBones != 0 || // Skinned meshes are always desirable to give a dynamic BLAS, since we'll want to make use of BVH update for performance reasons
-                                      blasEntry->getLinkedInstances().size() > 1  ||       // Meshes that are used in instances multiple times should benefit from BLAS reuse
-                                      keepDynamicBlas ||                                   // If we already have a dynamic BLAS, keep using it.
-                                      blasPrims > maxPrimsForMergedBLAS ||                 // Avoid large meshes ending up in the merged BLAS which is built every frame.  # prims is proportional to build cost.
-                                      RtxOptions::minimizeBlasMerging();                   // Option to attempt putting as many objects into dynamic BLAS as possible.
-
-      // Instances of a geometry with mixed geometry flags cannot share a BLAS, which bakes in one set of flags.
-      // Merged BLASes copy the geometry for each instance, with that instance's flags.
-      const bool forceMergedBlas = (blasEntry->buildGeometries.size() > 1 ||                                       // Currently we use multiple build geometries for particle billboards, which we prefer to merge into large BLAS
-                                    (!RtxOptions::minimizeBlasMerging() && !movedByBone && blasPrims < minPrimsInDynamicBLAS) ||   // Avoid creating lots of small dynamic BLAS
-                                    blasEntry->hasMixedGeometryFlags ||                                            // Keep the geometry flags of each instance
-                                    RtxOptions::forceMergeAllMeshes()) &&                                          // Setting to force all meshes into the merged BLAS
-                                      instance->surface.instancesToObject == nullptr;                              // Never merge point instancer geometry
-
-      // A large mesh that does not change gets a static BLAS, a single-geometry BLAS of its own.
+      // A mesh that does not change gets a static BLAS, a single-geometry BLAS of its own.
       // decideStaticBlasRouting decides this per geometry, so that all its instances take the same route.
-      if ((requestDynamicBlas && !forceMergedBlas) || isStaticBlas(*blasEntry)) {
+      if (requestsOwnBlas(*instance, *blasEntry) || isStaticBlas(*blasEntry)) {
         // Since this loop is iterating over instances, and instances can share BLAS, we will build these later after identifying unique ones.
-        auto uniqueBlasIter = m_uniqueDynamicBlasIndex.find(blasEntry);
+        const UniqueBlasKey uniqueBlasKey = { blasEntry, instance->getGeometryFlags() };
+        auto uniqueBlasIter = m_uniqueDynamicBlasIndex.find(uniqueBlasKey);
         if (uniqueBlasIter == m_uniqueDynamicBlasIndex.end()) {
           const uint32_t uniqueBlasIdx = m_uniqueDynamicBlasCount++;
-          uniqueBlasIter = m_uniqueDynamicBlasIndex.emplace(blasEntry, uniqueBlasIdx).first;
+          uniqueBlasIter = m_uniqueDynamicBlasIndex.emplace(uniqueBlasKey, uniqueBlasIdx).first;
 
           if (uniqueBlasIdx == m_uniqueDynamicBlas.size()) {
             m_uniqueDynamicBlas.push_back({});
           }
 
           m_uniqueDynamicBlas[uniqueBlasIdx].blasEntry = blasEntry;
+          m_uniqueDynamicBlas[uniqueBlasIdx].geometryFlags = uniqueBlasKey.geometryFlags;
         }
 
         m_uniqueDynamicBlas[uniqueBlasIter->second].instances.push_back(instance);
       } else {
         // Make sure we don't double up on blas entries, this should only happen if theres a bug
         // TODO (REMIX-3996) will break the assumptions we make here about all instances in a BlasEntry having the same instancesToObject array
-        assert(m_uniqueDynamicBlasIndex.find(blasEntry) == m_uniqueDynamicBlasIndex.end());
+        assert(m_uniqueDynamicBlasIndex.find({ blasEntry, instance->getGeometryFlags() }) == m_uniqueDynamicBlasIndex.end());
 
-        if (blasEntry->dynamicBlas != nullptr) {
-          // Move the BLAS used by this geometry to the common pool.
-          // This also ensures the dynamic blas resource that's still being used by previous TLAS is properly tracked for the next frame
-          m_blasPool.push_back(std::move(blasEntry->dynamicBlas));
-          blasEntry->dynamicBlas = nullptr;
-        }
+        // Move the BLASes used by this geometry to the common pool.
+        // This also ensures the dynamic blas resource that's still being used by previous TLAS is properly tracked for the next frame
+        retireDynamicBlas(ctx, *blasEntry);
 
         // Calculate the device address for the current instance's transform and write the transform data
         // TODO: only do this for non-identity transforms
@@ -1140,6 +1154,11 @@ namespace dxvk {
       assert(blasEntry->buildGeometries.size() == 1); // dynamic BLAS should always have this
       assert(blasEntry->buildRanges.size() == 1); // dynamic BLAS should always have this
 
+      // The cached geometry info holds the flags of the instance that filled it last.
+      // These instances share the BLAS of their geometry flags.
+      blasEntry->buildGeometries[0].flags = uniqueBlasEntry.geometryFlags;
+      BlasEntry::DynamicBlas& dynamicBlas = blasEntry->getDynamicBlas(uniqueBlasEntry.geometryFlags);
+
       bool forceRebuild = false;
       XXH64_hash_t boundOpacityMicromapHash = kEmptyHash;
       Rc<DxvkOpacityMicromap> boundOmmBuffer;
@@ -1160,9 +1179,9 @@ namespace dxvk {
           }
         }
 
-        if (blasEntry->dynamicBlas.ptr()) {
+        if (dynamicBlas.blas.ptr()) {
           // A previously built BLAS needs to be rebuild if a corresponding Opacity Micromap availability has changed
-          forceRebuild = boundOpacityMicromapHash != blasEntry->dynamicBlas->opacityMicromapSourceHash;
+          forceRebuild = boundOpacityMicromapHash != dynamicBlas.blas->opacityMicromapSourceHash;
         }
       } else {
         // No OMM manager — clear any stale OMM binding from cached geometry data
@@ -1171,8 +1190,8 @@ namespace dxvk {
 
       // Rebuild when the bound micromap object is not the one pinned on the BLAS.
       // A cache item can be recreated with the same source hash.
-      if (blasEntry->dynamicBlas.ptr()) {
-        const std::vector<Rc<DxvkOpacityMicromap>>& pinnedOmms = blasEntry->dynamicBlas->getBoundOmms();
+      if (dynamicBlas.blas.ptr()) {
+        const std::vector<Rc<DxvkOpacityMicromap>>& pinnedOmms = dynamicBlas.blas->getBoundOmms();
         const DxvkOpacityMicromap* pPinnedOmm = pinnedOmms.empty() ? nullptr : pinnedOmms.front().ptr();
         if (boundOmmBuffer.ptr() != pPinnedOmm) {
           forceRebuild = true;
@@ -1198,12 +1217,10 @@ namespace dxvk {
                                                                &buildInfo, &blasEntry->buildRanges[0].primitiveCount, &sizeInfo);
 
       // Try to reuse our dynamic BLAS if it exists
-      Rc<PooledBlas>& selectedBlas = blasEntry->dynamicBlas;
+      Rc<PooledBlas>& selectedBlas = dynamicBlas.blas;
 
-      // Rebuild a BLAS whose build or geometry flags changed, or whose size matches neither a fresh build nor its compacted copy.
-      // A BLAS is refit only when its geometry changes, so a change of its geometry flags alone must force the rebuild.
+      // Rebuild a BLAS whose flags changed, or whose size matches neither a fresh build nor its compacted copy.
       bool build = forceRebuild || !selectedBlas.ptr() || selectedBlas->buildInfo.flags != buildInfo.flags ||
-                   selectedBlas->buildInfo.pGeometries[0].flags != blasEntry->buildGeometries[0].flags ||
                    (selectedBlas->accelStructure->info().size != sizeInfo.accelerationStructureSize &&
                     selectedBlas->accelStructure->info().size != selectedBlas->compactedSize);
 
@@ -1216,7 +1233,7 @@ namespace dxvk {
       }
 
       // A geometry can change while all its instances are hidden, which leaves its BLAS without that change.
-      if (!update && selectedBlas.ptr() && blasEntry->dynamicBlasGeometryFrame != blasEntry->frameLastUpdated) {
+      if (!update && selectedBlas.ptr() && dynamicBlas.geometryFrame != blasEntry->frameLastUpdated) {
         build = true;
       }
 
@@ -1247,7 +1264,7 @@ namespace dxvk {
         }
         // Use the selected BLAS for the build
         buildInfo.dstAccelerationStructure = selectedBlas->accelStructure->getAccelStructure();
-        blasEntry->dynamicBlasGeometryFrame = blasEntry->frameLastUpdated;
+        dynamicBlas.geometryFrame = blasEntry->frameLastUpdated;
 
         // Allocate a scratch buffer slice, sized for the mode of this build
         const VkDeviceSize scratchSize = buildInfo.mode == VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR ? sizeInfo.updateScratchSize : sizeInfo.buildScratchSize;
@@ -1261,11 +1278,12 @@ namespace dxvk {
         ctx->getCommandList()->trackResource<DxvkAccess::Write>(selectedBlas->accelStructure);
         trackBoundOmms(ctx, *selectedBlas);
 
-        // Put the merged BLAS into the build queue
-        blasToBuild.push_back(buildInfo);
+        // Put the BLAS into the build queue.
+        // The build reads the BLAS's copy of the geometry, since a BLAS of other geometry flags changes the cached one before the builds run.
+        copyAccelerationStructureBuildGeometryInfo(buildInfo, selectedBlas->buildInfo);
+        blasToBuild.push_back(selectedBlas->buildInfo);
         blasRangesToBuild.push_back(&blasEntry->buildRanges[0]);
 
-        copyAccelerationStructureBuildGeometryInfo(buildInfo, selectedBlas->buildInfo);
         selectedBlas->hasOmmAttachments = boundOpacityMicromapHash != kEmptyHash;
         onBlasBuild(*selectedBlas, buildInfo.flags);
       }
@@ -1276,20 +1294,29 @@ namespace dxvk {
       for (RtInstance* rtInstance : uniqueBlasEntry.instances) {
         // Append an instance of this merged BLAS to the merged instance list
         if (rtInstance->surface.instancesToObject == nullptr) {
-          addBlas(rtInstance, blasEntry, nullptr);
+          addBlas(rtInstance, *selectedBlas, nullptr);
         } else {
-          addPointInstancerBlas(rtInstance, blasEntry);
+          addPointInstancerBlas(rtInstance, *selectedBlas);
         }
       }
 
-      ctx->getCommandList()->trackResource<DxvkAccess::Read>(blasEntry->dynamicBlas->accelStructure);
-      trackBoundOmms(ctx, *blasEntry->dynamicBlas);
+      ctx->getCommandList()->trackResource<DxvkAccess::Read>(selectedBlas->accelStructure);
+      trackBoundOmms(ctx, *selectedBlas);
 
       // Record this dynamic BLAS so the full-skip cache path can touch it to prevent GC
-      m_activeDynamicBlases.push_back(blasEntry->dynamicBlas);
+      m_activeDynamicBlases.push_back(selectedBlas);
 
       // Track the lifetime and states of the source geometry buffers
       trackBlasBuildResources(ctx, execBarriers, blasEntry);
+    }
+
+    // A geometry keeps a BLAS for each set of geometry flags of its instances, so one whose instances stopped using some flags
+    // would keep that BLAS, and the micromaps it pins, for as long as the geometry lives. Those go to the pool.
+    for (uint32_t uniqueBlasIdx = 0; uniqueBlasIdx < m_uniqueDynamicBlasCount; ++uniqueBlasIdx) {
+      const UniqueBlasInstances& uniqueBlasEntry = m_uniqueDynamicBlas[uniqueBlasIdx];
+      if (uniqueBlasEntry.instances.size() != 0 && uniqueBlasEntry.blasEntry->dynamicBlases.size() > 1) {
+        retireUnusedDynamicBlases(ctx, *uniqueBlasEntry.blasEntry, currentFrame);
+      }
     }
 
     // Copy the instance transform data to the device (only needed on full rebuild path;
@@ -1491,10 +1518,10 @@ namespace dxvk {
     }
   }
 
-  void AccelManager::addBlas(RtInstance* instance, BlasEntry* blasEntry, const Matrix4* instanceToObject) {
+  void AccelManager::addBlas(RtInstance* instance, const PooledBlas& blas, const Matrix4* instanceToObject) {
     // Create an instance for this BLAS
     VkAccelerationStructureInstanceKHR blasInstance = instance->getVkInstance();
-    blasInstance.accelerationStructureReference = blasEntry->dynamicBlas->accelerationStructureReference;
+    blasInstance.accelerationStructureReference = blas.accelerationStructureReference;
     blasInstance.instanceCustomIndex =
       (blasInstance.instanceCustomIndex & ~uint32_t(CUSTOM_INDEX_SURFACE_MASK)) |
       uint32_t(m_reorderedSurfaces.size()) & uint32_t(CUSTOM_INDEX_SURFACE_MASK);
@@ -2240,14 +2267,37 @@ namespace dxvk {
     }
   }
 
+  void AccelManager::retireBlas(const Rc<DxvkContext>& ctx, Rc<PooledBlas>&& blas) {
+    // The pool's garbage collection can drop it in the same frame, so tracking keeps it alive for the frames in flight.
+    ctx->getCommandList()->trackResource<DxvkAccess::Read>(blas->accelStructure);
+    trackBoundOmms(ctx, *blas);
+    m_blasPool.push_back(std::move(blas));
+  }
+
   void AccelManager::retireDynamicBlas(const Rc<DxvkContext>& ctx, BlasEntry& blasEntry) {
-    if (blasEntry.dynamicBlas != nullptr) {
-      // The pool's garbage collection can drop it in the same frame, so tracking keeps it alive for the frames in flight.
-      ctx->getCommandList()->trackResource<DxvkAccess::Read>(blasEntry.dynamicBlas->accelStructure);
-      trackBoundOmms(ctx, *blasEntry.dynamicBlas);
-      m_blasPool.push_back(std::move(blasEntry.dynamicBlas));
-      blasEntry.dynamicBlas = nullptr;
+    for (BlasEntry::DynamicBlas& dynamicBlas : blasEntry.dynamicBlases) {
+      if (dynamicBlas.blas != nullptr) {
+        retireBlas(ctx, std::move(dynamicBlas.blas));
+      }
     }
+    blasEntry.dynamicBlases.clear();
+  }
+
+  void AccelManager::retireUnusedDynamicBlases(const Rc<DxvkContext>& ctx, BlasEntry& blasEntry, uint32_t currentFrame) {
+    // The dynamic BLAS loop touches the BLAS of every set of geometry flags that an instance uses.
+    size_t keptCount = 0;
+    for (size_t i = 0; i < blasEntry.dynamicBlases.size(); ++i) {
+      BlasEntry::DynamicBlas& dynamicBlas = blasEntry.dynamicBlases[i];
+      if (dynamicBlas.blas != nullptr && dynamicBlas.blas->frameLastTouched == currentFrame) {
+        if (keptCount != i) {
+          blasEntry.dynamicBlases[keptCount] = std::move(dynamicBlas);
+        }
+        ++keptCount;
+      } else if (dynamicBlas.blas != nullptr) {
+        retireBlas(ctx, std::move(dynamicBlas.blas));
+      }
+    }
+    blasEntry.dynamicBlases.resize(keptCount);
   }
 
   void AccelManager::trackBlases(const Rc<DxvkContext>& ctx) {
@@ -2471,7 +2521,7 @@ namespace dxvk {
     return true;
   }
 
-  void AccelManager::addPointInstancerBlas(RtInstance* rtInstance, BlasEntry* blasEntry) {
+  void AccelManager::addPointInstancerBlas(RtInstance* rtInstance, const PooledBlas& blas) {
     // This RtInstance is a PointInstancer — GPU-driven culling path.
     // Reserve N surface slots (one per instance) so each gets its own
     // surface/material ID in customInstanceIndex.  Only the first slot is
@@ -2528,7 +2578,7 @@ namespace dxvk {
     batch.customIndexFlags = upperBits;
     batch.instanceMask = rtInstance->getVkInstance().mask;
     batch.sbtOffsetAndFlags = (rtInstance->getVkInstance().instanceShaderBindingTableRecordOffset & 0x00FFFFFFu) | (static_cast<uint32_t>(flags) << 24);
-    batch.blasReference = blasEntry->dynamicBlas->accelerationStructureReference;
+    batch.blasReference = blas.accelerationStructureReference;
     batch.firstIndexInType = firstIndexInType;
     batch.tlasType = primaryType;
     batch.instanceBufferByteOffset = 0; // resolved before dispatch

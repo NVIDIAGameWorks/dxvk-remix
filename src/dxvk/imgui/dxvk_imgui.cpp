@@ -3582,7 +3582,6 @@ namespace dxvk {
       RemixGui::Checkbox("Force Merge All Meshes", &RtxOptions::forceMergeAllMeshesObject());
       RemixGui::Checkbox("Minimize BLAS Merging", &RtxOptions::minimizeBlasMergingObject());
       RemixGui::Checkbox("Static BLASes", &AccelManager::StaticBlasOptions::enableObject());
-      RemixGui::DragInt("Min Prims in Static BLAS", &AccelManager::StaticBlasOptions::minPrimsObject(), 100.f, 0, 1000000);
       RemixGui::DragInt("Min Static Frames for Static BLAS", &AccelManager::StaticBlasOptions::minStaticFramesObject(), 1.f, 1, 1000);
       RemixGui::DragInt("Static BLAS Compaction Budget (MB)", &AccelManager::StaticBlasOptions::compactionBudgetMBObject(), 1.f, 0, 4096);
       RemixGui::Separator();
