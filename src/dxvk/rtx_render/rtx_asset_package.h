@@ -20,7 +20,7 @@
 * DEALINGS IN THE SOFTWARE.
 */
 #pragma once
-
+#include <mutex>
 #include "../../util/rc/util_rc.h"
 #include "usdg.h"
 
@@ -76,6 +76,7 @@ namespace dxvk {
     }
 
     size_t readDataBlob(uint32_t idx, void* out, size_t outSize) {
+      std::lock_guard<std::mutex> l(m_ioMutex);
       return usdg::ReadDataBlob(m_handle, idx, out, outSize);
     }
 
@@ -93,6 +94,7 @@ namespace dxvk {
   private:
     std::string m_filename;
 
+    mutable std::mutex m_ioMutex;
     usdg::PackageHandle m_handle = nullptr;
   };
 

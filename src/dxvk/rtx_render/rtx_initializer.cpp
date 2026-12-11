@@ -41,6 +41,7 @@
 #include "rtx_tone_mapping.h"
 #include "rtx_neural_radiance_cache.h"
 #include "rtx_ray_reconstruction.h"
+#include "rtx_geometry_initializer.h"
 
 namespace dxvk {
   RtxInitializer::RtxInitializer(DxvkDevice* device)
@@ -77,10 +78,10 @@ namespace dxvk {
     pCommon->getTextureManager().startAsync();
 #endif
 
+    m_device->getCommon()->getGeometryInitializer().start();
+
     const VkPhysicalDeviceProperties& gpuProperties = m_device->adapter()->devicePropertiesExt().core.properties;
     GpuOverrides::setCurrentGpu(gpuProperties.vendorID, gpuProperties.deviceID);
-    GpuProfile::detect(m_device->adapter()->devicePropertiesExt(), m_device->adapter()->memoryProperties(),
-                       m_device->adapter()->getMemoryHeapInfo());
     GpuOverrides::logInvalidEntries();
 
     // Initialize RTX settings presets

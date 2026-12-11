@@ -357,32 +357,32 @@ namespace lss {
 
 
   uint32_t UsdMeshImporter::generateVertexDeclaration(std::unique_ptr<GeomPrimvarSampler>* ppMeshSamplers) {
-    size_t offset = 0;
-    const size_t size = sizeof(float) * 3;
+    uint32_t offset = 0;
+    const uint32_t size = sizeof(float) * 3;
     m_vertexDecl.emplace_back(VertexDeclaration { Attributes::VertexPositions, offset, size });
     offset += size;
     if (ppMeshSamplers[Attributes::Normals]) {
-      const size_t size = sizeof(std::uint32_t);
+      const uint32_t size = sizeof(std::uint32_t);
       m_vertexDecl.emplace_back(VertexDeclaration { Attributes::Normals, offset, size });
       offset += size;
     }
     if (ppMeshSamplers[Attributes::Texcoords]) {
-      const size_t size = sizeof(float) * 2;
+      const uint32_t size = sizeof(float) * 2;
       m_vertexDecl.emplace_back(VertexDeclaration { Attributes::Texcoords, offset, size });
       offset += size;
     }
     if (ppMeshSamplers[Attributes::Colors] || ppMeshSamplers[Attributes::Opacity]) {
-      const size_t size = sizeof(uint32_t);
+      const uint32_t size = sizeof(uint32_t);
       m_vertexDecl.emplace_back(VertexDeclaration { Attributes::Colors, offset, size });
       offset += size;
     }
     if (ppMeshSamplers[Attributes::BlendWeights]) {
-      const size_t size = sizeof(float) * (m_limitedNumBonesPerVertex - 1);
+      const uint32_t size = sizeof(float) * (m_limitedNumBonesPerVertex - 1);
       m_vertexDecl.emplace_back(VertexDeclaration { Attributes::BlendWeights, offset, size });
       offset += size;
     }
     if (ppMeshSamplers[Attributes::BlendIndices]) {
-      const size_t size = dxvk::align(m_limitedNumBonesPerVertex, 4);
+      const uint32_t size = dxvk::align(m_limitedNumBonesPerVertex, 4);
       m_vertexDecl.emplace_back(VertexDeclaration { Attributes::BlendIndices, offset, size });
       offset += size;
     }

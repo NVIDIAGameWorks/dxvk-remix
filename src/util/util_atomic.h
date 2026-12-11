@@ -25,6 +25,31 @@
 
 namespace dxvk {
 
+  /**
+   * \brief Copyable atomic
+   *
+   * Behaves like std::atomic, but can be copied, which lets a struct holding one stay
+   * copyable. Copies are not atomic with respect to each other, so this is only meant for
+   * state that is copied while no other thread is touching the source.
+   */
+  template<typename T>
+  class CopyableAtomic : public std::atomic<T> {
+  public:
+    using std::atomic<T>::atomic;
+    using std::atomic<T>::operator =;
+
+    CopyableAtomic() = default;
+
+    CopyableAtomic(const CopyableAtomic& other)
+    : std::atomic<T>(other.load(std::memory_order_relaxed)) {
+    }
+
+    CopyableAtomic& operator = (const CopyableAtomic& other) {
+      this->store(other.load(std::memory_order_relaxed), std::memory_order_relaxed);
+      return *this;
+    }
+  };
+
   template<typename T>
   void atomic_max(std::atomic<T>& atom, T val) {
     T current = atom.load(std::memory_order_relaxed);

@@ -90,40 +90,11 @@
 #include "graph/rtx_graph_usd_parser.h"
 #include "usdg.h"
 #include "rtx_io.h"
-#include "rtx_geometry_asset.h"
-
-// Force the original path with syncronous geometry data update
-#define FORCE_SYNC_UPDATE (false)
+#include "rtx_geometry_initializer.h"
 
 namespace fs = std::filesystem;
 
 using namespace dxvk;
-
-// Todo: move from here
-static uint64_t ScheduleBufferDataUpdate(const Rc<AssetData>& assetData,
-  const Rc<DxvkBuffer>& buffer, uint32_t offset) {
-#ifdef WITH_RTXIO
-  const auto& info = assetData->info();
-
-  RtxIo::Handle file;
-  if (!RtxIo::get().openFile(info.filename, &file)) {
-    Logger::warn(str::format("Unable to open RTX IO file ", info.filename));
-    return 0;
-  }
-
-  uint64_t assetOffset;
-  size_t assetSize;
-  assetData->placement(0, 0, 0, assetOffset, assetSize);
-
-  RtxIo::FileSource src { file, assetOffset, assetSize, info.compression != AssetCompression::None };
-  RtxIo::BufferDest dst { buffer, offset, info.extent.width };
-
-  return RtxIo::get().enqueueRead(dst, src);
-#else
-  Logger::err("Cannot schedule asset update. RTX IO build must be enabled.");
-  return 0;
-#endif
-}
 
 static inline std::string Canonize(const std::string& path) {
   std::string canonPath;
@@ -580,6 +551,8 @@ private:
   Rc<ManagedTexture> getTexture(const Args& args, const pxr::UsdPrim& shader, const pxr::TfToken& textureToken, bool forcePreload = false) const;
   std::pair<XXH64_hash_t, std::shared_ptr<MaterialData>> processMaterial(Args& args, const pxr::UsdPrim& matPrim);
   std::pair<XXH64_hash_t, std::shared_ptr<MaterialData>> processMaterialUser(Args& args, const pxr::UsdPrim& prim);
+  std::vector<std::shared_ptr<MeshReplacement>> registerReplacement(Args& args, const lss::UsdMeshImporter* processedMesh);
+  Rc<DxvkBuffer> processParts(Args& args, const std::vector<std::shared_ptr<MeshReplacement>>& replacements, const lss::UsdMeshImporter* processedMesh);
   bool processMesh(const pxr::UsdPrim& prim, Args& args);
   void processPrim(Args& args, const pxr::UsdPrim& prim);
   void processPointInstancer(Args& args, const pxr::UsdPrim& prim);
@@ -639,8 +612,6 @@ private:
   }
 
   void publishMeshReplacement(Args& args, XXH64_hash_t hash, std::vector<AssetReplacement>& replacementVec);
-
-  std::atomic_uint64_t m_completionSyncpoint { 0 };
 
   // DxvkBarrierSet is per-context, so nothing else orders this copy against the render
   // thread's later use of the buffer; rebuildWorkerEntry waits on it before publishing.
@@ -2195,6 +2166,9 @@ void UsdMod::Impl::rebuildWorkerEntry(Rc<DxvkDevice> device, bool isInitialLoad,
   // m_rebuildInFlight stuck true, wedging future loads for the session. Catch and
   // let applyPendingRebuild reclaim the worker instead.
   try {
+    // Fully drain the geometry initializer before proceeding
+    device->getCommon()->getGeometryInitializer().drain();
+
     // Its own context and cmdlist, so uploads submit independently of the render
     // thread's stream.
     Rc<DxvkContext> ctx = device->createContext();
@@ -2294,15 +2268,10 @@ void UsdMod::Impl::rebuildWorkerEntry(Rc<DxvkDevice> device, bool isInitialLoad,
       m_lastDeviceLocalUpload = nullptr;
     }
 
-#ifdef WITH_RTXIO
-    auto& rtxio = RtxIo::get();
-    if (rtxio.enabled() && !rtxio.isComplete(m_completionSyncpoint)) {
-      // Flush synchronously to ensure full completion
-      if (!rtxio.flush(false)) {
-        throw "RTX IO flush failed";
-      }
+    if (!UsdMod::deferGeometryInit()) {
+      // Fully drain the geometry initializer to ensure completion
+      device->getCommon()->getGeometryInitializer().drain();
     }
-#endif
 
     m_loadedBakeRigidParts = m_bakeRigidParts;
 
@@ -2912,134 +2881,27 @@ Categorizer UsdMod::Impl::processCategoryFlags(const pxr::UsdPrim& prim) {
   return categoryFlags;
 }
 
-bool UsdMod::Impl::processMesh(const pxr::UsdPrim& prim, Args& args) {
+// Initializes replacement group metadata from mesh importer and registers it in the AssetReplacer
+std::vector<std::shared_ptr<MeshReplacement>> UsdMod::Impl::registerReplacement(Args& args, const lss::UsdMeshImporter* processedMesh) {
   MeshReplacement replacement;
   RasterGeometry& geometryData = replacement.data;
 
-  std::unique_ptr<lss::UsdMeshImporter> processedMesh;
-
-  const bool isBaked = usdg::IsBaked(prim);
-  try {
-    if (isBaked) {
-      processedMesh = std::make_unique<UsdgMeshReader>(prim, args.splitRigidParts);
-    } else {
-      processedMesh = std::make_unique<lss::UsdMeshImporter>(prim, RtxOptions::limitedBonesPerVertex(), args.splitRigidParts);
-    }
-  }
-  catch (DxvkError e) {
-    Logger::err(e.message());
-    return false;
-  }
-
   geometryData.vertexCount = processedMesh->GetNumVertices();
 
-  if (processedMesh->GetNumVertices() == 0) {
-    throw DxvkError(str::format("Warning: No vertices on this mesh after processing, id=.", prim.GetName()));
-  }
-
-  const size_t vertexDataSize = processedMesh->GetNumVertices() * processedMesh->GetVertexStride();
-
-  // Allocate the instance buffer and copy its contents from host to device memory
-  DxvkBufferCreateInfo info;
-  info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
-  info.stages = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR;
-  info.access = VK_ACCESS_TRANSFER_WRITE_BIT;
-  info.size = dxvk::align(vertexDataSize, CACHE_LINE_SIZE);
-
   // Check if the mesh has weights
-  bool isDynamicMesh = false;
+  replacement.isDynamicMesh = false;
   for (const auto& element : processedMesh->GetVertexDecl()) {
-    isDynamicMesh |= element.attribute == lss::UsdMeshImporter::BlendWeights;
-    if (isDynamicMesh)
-      break;
-  }
-
-  // A mesh that is split reads its vertices and indices on the CPU, so it is loaded there instead of through RTX IO, which fills the buffers later.
-  constexpr uint32_t kMinVerticesToSplitSubsets = 10000;
-  const auto& submeshes = processedMesh->GetSubMeshes();
-  const bool splitsSubsets = !isDynamicMesh && processedMesh->GetNumVertices() >= kMinVerticesToSplitSubsets && submeshes.size() > 1;
-  const bool splitsRigidParts = args.splitRigidParts && isDynamicMesh;
-  const bool doAsyncUpdate = RtxIo::enabled() && isBaked && !FORCE_SYNC_UPDATE && !splitsSubsets && !splitsRigidParts;
-
-  // The lookup of the caller is by the mesh, while the geometry of a mesh with several subsets is stored by subset.
-  // When every subset is stored already, the vertices are not read again.
-  // A subset without indices is never stored, so it does not count.
-  // A mesh without subsets is its own only subset, which the caller has just looked up.
-  const bool hasDrawableSubmesh = std::any_of(submeshes.begin(), submeshes.end(), [](const auto& submesh) {
-    return submesh.GetNumIndices() != 0;
-  });
-  const bool isOwnOnlySubmesh = submeshes.size() == 1 && submeshes[0].prim == prim;
-  const bool allSubmeshesLoaded = hasDrawableSubmesh && !isOwnOnlySubmesh && std::all_of(submeshes.begin(), submeshes.end(), [&](const auto& submesh) {
-    std::shared_ptr<MeshReplacement> loaded;
-    return submesh.GetNumIndices() == 0 || findGeometry(*args.target, submesh.prim, args.loadsUnsplitCopy(), loaded);
-  });
-  if (allSubmeshesLoaded) {
-    return true;
-  }
-
-  // Buffer contains:
-  // |---POSITIONS---|---NORMALS---|---UVS---| ... (VERTEX DATA INTERLEAVED)
-  Rc<DxvkBuffer> vertexBuffer_staging = args.context->getDevice()->createBuffer(info, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, DxvkMemoryStats::Category::RTXReplacementGeometry, "Mesh Staging Buffer");
-
-  if (!doAsyncUpdate) {
-    // A baked mesh is read from its package here, and one that cannot be read is skipped without cancelling the load of the others.
-    try {
-      processedMesh->CopyVertexData(vertexBuffer_staging->mapPtr(0), vertexDataSize);
-    } catch (const DxvkError& e) {
-      Logger::err(str::format("Prim: ", prim.GetPath().GetString(), ", has vertex data that cannot be read. ", e.message()));
-      return false;
-    }
-  }
-
-  // Dynamic meshes should have their vertex data in device memory, static meshes should reside in host memory and allow geometry streaming to handle host/device memory management.
-  // rtx.skinnedReplacementsInHostMemory: dynamic meshes stay in host memory too. BLAS builds/refits skin them from a device mem copy (SceneManager::acquireSkinnedVramGeometry).
-  // A mesh split into rigid parts gets the device copy only after the split, for the submeshes that stay whole (see the end of the function).
-  Rc<DxvkBuffer> vertexBuffer;
-  const bool usesDeviceVertices = isDynamicMesh && !RtxOptions::skinnedReplacementsInHostMemory();
-  if (usesDeviceVertices && !splitsRigidParts) {
-    vertexBuffer = args.context->getDevice()->createBuffer(
-        info,
-        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-        DxvkMemoryStats::Category::RTXReplacementGeometry, prim.GetName().GetString().c_str());
-
-    if (!doAsyncUpdate) {
-      args.context->copyBuffer(vertexBuffer, 0, vertexBuffer_staging, 0, vertexDataSize);
-      m_lastDeviceLocalUpload = vertexBuffer;
-    }
-  } else {
-    vertexBuffer = vertexBuffer_staging;
-  }
-
-  const DxvkBufferSlice& vertexSlice = DxvkBufferSlice(vertexBuffer);
-
-  for (const auto& element : processedMesh->GetVertexDecl()) {
-    switch (element.attribute) {
-    case lss::UsdMeshImporter::VertexPositions:
-      geometryData.positionBuffer = RasterBuffer(vertexSlice, element.offset, processedMesh->GetVertexStride(), VK_FORMAT_R32G32B32_SFLOAT);
-      break;
-    case lss::UsdMeshImporter::Normals:
-      geometryData.normalBuffer = RasterBuffer(vertexSlice, element.offset, processedMesh->GetVertexStride(), VK_FORMAT_R32_UINT);
-      break;
-    case lss::UsdMeshImporter::Texcoords:
-      geometryData.texcoordBuffer = RasterBuffer(vertexSlice, element.offset, processedMesh->GetVertexStride(), VK_FORMAT_R32G32_SFLOAT);
+    if (element.attribute == lss::UsdMeshImporter::Texcoords) {
       geometryData.hashes[HashComponents::VertexTexcoord] = getNextGeomHash();
-      break;
-    case lss::UsdMeshImporter::Colors:
-      geometryData.color0Buffer = RasterBuffer(vertexSlice, element.offset, processedMesh->GetVertexStride(), VK_FORMAT_B8G8R8A8_UNORM);
-      break;
-    case lss::UsdMeshImporter::BlendWeights:
-      geometryData.blendWeightBuffer = RasterBuffer(vertexSlice, element.offset, processedMesh->GetVertexStride(), VK_FORMAT_R32_SFLOAT);
+    } else if (element.attribute == lss::UsdMeshImporter::BlendWeights) {
       // Note: only want to set this when there are actually weights, as it triggers the replacement to be skinned.
-      geometryData.numBonesPerVertex = processedMesh->GetNumBonesPerVertex(); // TODO: Implement this in UsdMesh
-      break;
-    case lss::UsdMeshImporter::BlendIndices:
-      geometryData.blendIndicesBuffer = RasterBuffer(vertexSlice, element.offset, processedMesh->GetVertexStride(), VK_FORMAT_R8G8B8A8_USCALED);
-      break;
-    default:
-      assert(false && "Invalid vertex attribute in UsdMod::Impl::processMesh");
-      break;
+      geometryData.numBonesPerVertex = processedMesh->GetNumBonesPerVertex();
+      replacement.isDynamicMesh = true;
     }
   }
+
+  replacement.vertexDeclId = args.context->getDevice()->getCommon()->getGeometryInitializer().registerVertexDecl(
+    processedMesh->GetVertexDecl(), processedMesh->GetVertexStride());
 
   geometryData.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
   if (processedMesh->GetDoubleSidedState() != lss::UsdMeshImporter::Inherit) {
@@ -3056,24 +2918,9 @@ bool UsdMod::Impl::processMesh(const pxr::UsdPrim& prim, Args& args) {
   // Get bounding box from the USD mesh importer
   geometryData.boundingBox = processedMesh->GetBoundingBox();
 
-  // Note: only upload vertices on the first active submesh. There might be geometry
-  // without active submeshes which will never be promoted to replacement geo and which 
-  // vertex buffer will be deleted here on the spot causing rtxio to crash.
-  // Alternative solution woule be to add buffer tracking to rtxio backend but these
-  // buffers are not needed anyway so there's no reason to process them anyway.
-  bool uploadVertices = true;
-
-  // The bounding box of the vertices, for subsets that use all of them
-  std::optional<AxisAlignedBoundingBox> fullCoverageBounds;
-
-  // A mesh whose subsets all fail to load is a failed import, which leaves the game's draw or a lower priority mod in place.
-  // A mesh with some subsets that load keeps them.
-  size_t numLoadedSubmeshes = 0;
-  size_t numFailedSubmeshes = isBaked ? static_cast<UsdgMeshReader*>(processedMesh.get())->GetNumFailedSubmeshes() : 0;
-
-  // The skinned submeshes that the rigid split keeps whole, which need the device copy of the vertices
-  std::vector<std::shared_ptr<MeshReplacement>> wholeSubmeshes;
-
+  const auto& submeshes = processedMesh->GetSubMeshes();
+  std::vector<std::shared_ptr<MeshReplacement>> replacements(submeshes.size());
+  std::shared_ptr<MeshReplacement> root;
   for (size_t n = 0; n < submeshes.size(); ++n) {
     const auto& submesh = submeshes[n];
     if (submesh.GetNumIndices() == 0) {
@@ -3081,211 +2928,167 @@ bool UsdMod::Impl::processMesh(const pxr::UsdPrim& prim, Args& args) {
       continue;
     }
 
-    // A mesh that is never split is stored under the key shared with the replacements that do not keep their meshes skinned
-    XXH64_hash_t usdOriginHash = getGeometryKey(submesh.prim, args.loadsUnsplitCopy() && isDynamicMesh);
-    std::shared_ptr<MeshReplacement> childGeometryData;
-    if (findGeometry(*args.target, submesh.prim, args.loadsUnsplitCopy(), childGeometryData)) {
-      ++numLoadedSubmeshes;
-    } else if (!submesh.parts.empty()) {
-      // rtx.bakeRigidReplacementSkinning: the importer split the skinned submesh into parts (see lss::UsdMeshImporter::splitIntoParts).
-      // A rigid part is moved by its bone's matrix in its instance transform, instead of being skinned and refit every frame.
-      // Only the parts are drawn, so the submesh's entry holds no geometry of its own.
-      // The mesh was loaded on the CPU for this, even when RTX IO is enabled.
-      ++numLoadedSubmeshes;
-      const auto newReplacement = args.target->storeGeometry(usdOriginHash, MeshReplacement());
+    XXH64_hash_t usdOriginHash = getGeometryKey(submesh.prim, args.loadsUnsplitCopy() && replacement.isDynamicMesh);
+    std::shared_ptr<MeshReplacement> existing;
+    if (!args.target->getGeometry(usdOriginHash, existing)) {
+      replacements[n] = args.target->storeGeometry(usdOriginHash, MeshReplacement(replacement));
 
-      // Copies the data into a new buffer in host memory.
-      // With toDevice, it copies the data on into a new buffer in device memory and returns that one.
-      const auto upload = [&](const void* data, size_t size, bool toDevice) {
-        info.size = dxvk::align(size, CACHE_LINE_SIZE);
-        Rc<DxvkBuffer> staging = args.context->getDevice()->createBuffer(info, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, DxvkMemoryStats::Category::RTXReplacementGeometry, "Mesh Staging Buffer");
-        memcpy(staging->mapPtr(0), data, size);
-        if (!toDevice) {
-          return DxvkBufferSlice(staging);
-        }
-        Rc<DxvkBuffer> buffer = args.context->getDevice()->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXReplacementGeometry, submesh.prim.GetName().GetString().c_str());
-        args.context->copyBuffer(buffer, 0, staging, 0, size);
-        m_lastDeviceLocalUpload = buffer;
-        return DxvkBufferSlice(buffer);
-      };
-
-      for (const lss::UsdMeshImporter::SubMesh& part : submesh.parts) {
-        // A rigid part is a static mesh: it stays in host memory, and a drawn one gets its ray tracing copy in VRAM.
-        // The vertices of the skinned part follow rtx.skinnedReplacementsInHostMemory, like the vertices of the whole mesh.
-        // Indices stay in host memory, as they do for the whole mesh.
-        const bool isRigid = part.rigidBone >= 0;
-        const DxvkBufferSlice partVertexSlice = upload(part.vertexData.data(), part.vertexData.size() * sizeof(float), usesDeviceVertices && !isRigid);
-        const DxvkBufferSlice partIndexSlice = upload(part.indexBuffer.data(), part.GetNumIndices() * sizeof(uint32_t), false);
-
-        auto partReplacement = std::make_shared<MeshReplacement>();
-        RasterGeometry& partData = partReplacement->data;
-        partData = geometryData;
-        for (RasterBuffer* attribute : { &partData.positionBuffer, &partData.normalBuffer, &partData.texcoordBuffer, &partData.color0Buffer, &partData.blendWeightBuffer, &partData.blendIndicesBuffer }) {
-          if (attribute->defined()) {
-            *attribute = RasterBuffer(partVertexSlice, attribute->offsetFromSlice(), attribute->stride(), attribute->vertexFormat());
-          }
-        }
-        partData.indexBuffer = RasterBuffer(partIndexSlice, 0, sizeof(uint32_t), VK_INDEX_TYPE_UINT32);
-        partData.vertexCount = part.numVertices;
-        partData.indexCount = uint32_t(part.GetNumIndices());
-        partData.hashes[HashComponents::Indices] = partData.hashes[HashComponents::VertexPosition] = getNextGeomHash();
-        partData.hashes.precombine();
-        partData.boundingBox = part.boundingBox;
-        if (isRigid) {
-          // Static: not skinned, moved by its bone
-          partData.blendWeightBuffer = RasterBuffer();
-          partData.blendIndicesBuffer = RasterBuffer();
-          partData.numBonesPerVertex = 0;
-          partData.rigidBone = part.rigidBone;
-        }
-        newReplacement->parts.push_back(std::move(partReplacement));
-      }
-    } else {
-      const size_t indexDataSize = submesh.GetNumIndices() * sizeof(uint32_t);
-      info.size = dxvk::align(indexDataSize, CACHE_LINE_SIZE);
-
-      // Buffer contains: indices.
-      // They stay in host memory, also for skinned meshes: the GPU reads them only for the ray tracing copy of a new BLAS entry.
-      Rc<DxvkBuffer> indexBuffer = args.context->getDevice()->createBuffer(info, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, DxvkMemoryStats::Category::RTXReplacementGeometry, "Mesh index buffer staging");
-      if (!doAsyncUpdate) {
-        // Read and checked before the geometry is stored, so that a submesh that cannot be used leaves no entry behind.
-        // Baked indices are not validated when they are read, and the geometry and BLAS builds trust them to address the vertex data.
-        try {
-          processedMesh->CopySubmeshIndexData(n, indexBuffer->mapPtr(0), indexDataSize);
-        } catch (const DxvkError& e) {
-          Logger::err(str::format("Prim: ", submesh.prim.GetPath().GetString(), ", has index data that cannot be read. ", e.message()));
-          ++numFailedSubmeshes;
-          continue;
-        }
-
-        const uint32_t* readIndices = static_cast<const uint32_t*>(indexBuffer->mapPtr(0));
-        const uint32_t vertexCount = processedMesh->GetNumVertices();
-        if (std::any_of(readIndices, readIndices + submesh.GetNumIndices(), [&](uint32_t index) { return index >= vertexCount; })) {
-          Logger::err(str::format("Prim: ", submesh.prim.GetPath().GetString(), ", has an index outside of its vertices and is skipped."));
-          ++numFailedSubmeshes;
-          continue;
-        }
-      }
-      ++numLoadedSubmeshes;
-
-      const auto newReplacement = args.target->storeGeometry(usdOriginHash, MeshReplacement(replacement));
-      RasterGeometry& newGeomData = newReplacement->data;
-
-      // Schedule async update
-      if (doAsyncUpdate) {
-        // Grab geometry data asset
-        auto asset = static_cast<UsdgMeshReader*>(processedMesh.get())->GetGeometryAssetFor(n);
-
-        if (uploadVertices) {
-          ScheduleBufferDataUpdate(asset->vertexDataAsset(), vertexBuffer, 0);
-          uploadVertices = false;
-        }
-
-        // Schedule index data update and get the completion syncpoint.
-        // Note: vertex data always precedes index data so the latter syncpoint
-        // also guarantees vertex data completion.
-        newReplacement->completionSyncpoint = ScheduleBufferDataUpdate(asset->indexDataAsset(), indexBuffer, 0);
-        newReplacement->asset = std::move(asset);
-
-        // Update global completion syncpoint
-        dxvk::atomic_max(m_completionSyncpoint, newReplacement->completionSyncpoint);
+      if (!root) {
+        root = replacements[n];
+      } else {
+        replacements[n]->root = root;
       }
 
-      const DxvkBufferSlice& indexSlice = DxvkBufferSlice(indexBuffer);
-      newGeomData.indexBuffer = RasterBuffer(indexSlice, 0, sizeof(uint32_t), VK_INDEX_TYPE_UINT32);
+      RasterGeometry& newGeomData = replacements[n]->data;
+
       newGeomData.indexCount = submesh.GetNumIndices();
       // Set these as hashed so that the geometryData acts like it's static.
       newGeomData.hashes[HashComponents::Indices] = newGeomData.hashes[HashComponents::VertexPosition] = getNextGeomHash();
       newGeomData.hashes.precombine();
-
-      // A large static mesh with several subsets gives each subset its own vertex buffer with only the vertices it uses.
-      // Each subset is drawn on its own and gets a ray tracing copy of its vertex buffer, which otherwise holds the whole mesh.
-      // The mesh was loaded on the CPU for this, even when RTX IO is enabled.
-      if (splitsSubsets) {
-        // Renumber the subset's vertices in order of first use, rewriting its indices in place
-        uint32_t* indices = static_cast<uint32_t*>(indexBuffer->mapPtr(0));
-        std::vector<uint32_t> subsetVertexOf(processedMesh->GetNumVertices(), UINT32_MAX);
-        std::vector<uint32_t> meshVertexOf;
-        for (size_t i = 0; i < submesh.GetNumIndices(); ++i) {
-          uint32_t& subsetVertex = subsetVertexOf[indices[i]];
-          if (subsetVertex == UINT32_MAX) {
-            subsetVertex = uint32_t(meshVertexOf.size());
-            meshVertexOf.push_back(indices[i]);
-          }
-          indices[i] = subsetVertex;
-        }
-
-        // A subset that uses every vertex of the mesh keeps the shared vertex buffer and its original indices.
-        // The bounding box of the mesh comes from all of its authored points, which can include points that no vertex uses, so it is fit to the vertices.
-        if (meshVertexOf.size() == processedMesh->GetNumVertices()) {
-          for (size_t i = 0; i < submesh.GetNumIndices(); ++i) {
-            indices[i] = meshVertexOf[indices[i]];
-          }
-
-          if (!fullCoverageBounds.has_value()) {
-            const size_t stride = processedMesh->GetVertexStride();
-            const uint8_t* meshVertices = static_cast<const uint8_t*>(vertexBuffer->mapPtr(0));
-            fullCoverageBounds = AxisAlignedBoundingBox();
-            fullCoverageBounds->invalidate();
-            for (uint32_t v = 0; v < processedMesh->GetNumVertices(); ++v) {
-              const Vector3 position(reinterpret_cast<const float*>(meshVertices + v * stride + newGeomData.positionBuffer.offsetFromSlice()));
-              fullCoverageBounds->unionWith(AxisAlignedBoundingBox { position, position });
-            }
-          }
-          newGeomData.boundingBox = *fullCoverageBounds;
-          continue;
-        }
-
-        // Copy those vertices into a buffer in host memory, like the mesh's, and fit the bounding box to them
-        const size_t stride = processedMesh->GetVertexStride();
-        info.size = dxvk::align(meshVertexOf.size() * stride, CACHE_LINE_SIZE);
-        Rc<DxvkBuffer> subsetVertexBuffer = args.context->getDevice()->createBuffer(info, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, DxvkMemoryStats::Category::RTXReplacementGeometry, "Mesh Staging Buffer");
-        const uint8_t* meshVertices = static_cast<const uint8_t*>(vertexBuffer->mapPtr(0));
-        uint8_t* subsetVertices = static_cast<uint8_t*>(subsetVertexBuffer->mapPtr(0));
-        newGeomData.boundingBox.invalidate();
-        for (size_t v = 0; v < meshVertexOf.size(); ++v) {
-          const uint8_t* vertex = meshVertices + meshVertexOf[v] * stride;
-          memcpy(subsetVertices + v * stride, vertex, stride);
-          const Vector3 position(reinterpret_cast<const float*>(vertex + newGeomData.positionBuffer.offsetFromSlice()));
-          newGeomData.boundingBox.unionWith(AxisAlignedBoundingBox { position, position });
-        }
-
-        // Point the subset's vertex attributes into its own buffer
-        for (RasterBuffer* attribute : { &newGeomData.positionBuffer, &newGeomData.normalBuffer, &newGeomData.texcoordBuffer, &newGeomData.color0Buffer }) {
-          if (attribute->defined()) {
-            *attribute = RasterBuffer(DxvkBufferSlice(subsetVertexBuffer), attribute->offsetFromSlice(), attribute->stride(), attribute->vertexFormat());
-          }
-        }
-        newGeomData.vertexCount = uint32_t(meshVertexOf.size());
-      }
-
-      if (splitsRigidParts && usesDeviceVertices) {
-        wholeSubmeshes.push_back(newReplacement);
-      }
     }
   }
 
-  // The submeshes that stay whole move their vertices to the device copy, which the mesh's rigid parts do not need
-  if (!wholeSubmeshes.empty()) {
-    info.size = dxvk::align(vertexDataSize, CACHE_LINE_SIZE);
-    Rc<DxvkBuffer> deviceVertexBuffer = args.context->getDevice()->createBuffer(
-        info,
-        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-        DxvkMemoryStats::Category::RTXReplacementGeometry, prim.GetName().GetString().c_str());
-    args.context->copyBuffer(deviceVertexBuffer, 0, vertexBuffer_staging, 0, vertexDataSize);
-    m_lastDeviceLocalUpload = deviceVertexBuffer;
+  return replacements;
+}
 
-    for (const std::shared_ptr<MeshReplacement>& wholeSubmesh : wholeSubmeshes) {
-      RasterGeometry& wholeData = wholeSubmesh->data;
-      for (RasterBuffer* attribute : { &wholeData.positionBuffer, &wholeData.normalBuffer, &wholeData.texcoordBuffer, &wholeData.color0Buffer, &wholeData.blendWeightBuffer, &wholeData.blendIndicesBuffer }) {
+Rc<DxvkBuffer> UsdMod::Impl::processParts(Args& args, const std::vector<std::shared_ptr<MeshReplacement>>& replacements, const lss::UsdMeshImporter* processedMesh) {
+  Rc<DxvkBuffer> lastUploaded;
+  GeometryInitializer& geometryInitializer = args.context->getDevice()->getCommon()->getGeometryInitializer();
+
+  // Copies the data into a new geometry buffer.
+  // A device local buffer is filled by an upload recorded into the context.
+  const auto upload = [&](const void* data, size_t size, bool isDeviceLocal) {
+    Rc<DxvkBuffer> buffer = geometryInitializer.createBuffer(dxvk::align(size, CACHE_LINE_SIZE), isDeviceLocal);
+    if (isDeviceLocal) {
+      args.context->uploadBuffer(buffer, data, size);
+      lastUploaded = buffer;
+    } else {
+      memcpy(buffer->mapPtr(0), data, size);
+    }
+    return DxvkBufferSlice(buffer);
+  };
+
+  const bool usesDeviceVertices = !RtxOptions::skinnedReplacementsInHostMemory() && geometryInitializer.shouldUseDeviceLocal();
+
+  uint32_t submeshIdx = 0;
+  const auto& submeshes = processedMesh->GetSubMeshes();
+  for (auto replacement : replacements) {
+    const auto& submesh = submeshes[submeshIdx++];
+    if (submesh.GetNumIndices() == 0 || replacement == nullptr) {
+      continue;
+    }
+
+    for (const lss::UsdMeshImporter::SubMesh& part : submesh.parts) {
+      // A rigid part is a static mesh: it stays in host memory, and a drawn one gets its ray tracing copy in VRAM.
+      // The vertices of the skinned part follow rtx.skinnedReplacementsInHostMemory, like the vertices of the whole mesh.
+      // Indices stay in host memory, as they do for the whole mesh.
+      const bool isRigid = part.rigidBone >= 0;
+      const DxvkBufferSlice partVertexSlice = upload(part.vertexData.data(), part.vertexData.size() * sizeof(float), usesDeviceVertices && !isRigid);
+      const DxvkBufferSlice partIndexSlice = upload(part.indexBuffer.data(), part.GetNumIndices() * sizeof(uint32_t), false);
+
+      auto partReplacement = std::make_shared<MeshReplacement>();
+      RasterGeometry& partData = partReplacement->data;
+      partData = replacement->data;
+      for (RasterBuffer* attribute : { &partData.positionBuffer, &partData.normalBuffer, &partData.texcoordBuffer, &partData.color0Buffer, &partData.blendWeightBuffer, &partData.blendIndicesBuffer }) {
         if (attribute->defined()) {
-          *attribute = RasterBuffer(DxvkBufferSlice(deviceVertexBuffer), attribute->offsetFromSlice(), attribute->stride(), attribute->vertexFormat());
+          *attribute = RasterBuffer(partVertexSlice, attribute->offsetFromSlice(), attribute->stride(), attribute->vertexFormat());
         }
       }
+      partData.indexBuffer = RasterBuffer(partIndexSlice, 0, sizeof(uint32_t), VK_INDEX_TYPE_UINT32);
+      partData.vertexCount = part.numVertices;
+      partData.indexCount = uint32_t(part.GetNumIndices());
+      partData.hashes[HashComponents::Indices] = partData.hashes[HashComponents::VertexPosition] = getNextGeomHash();
+      partData.hashes.precombine();
+      partData.boundingBox = part.boundingBox;
+      if (isRigid) {
+        // Static: not skinned, moved by its bone
+        partData.blendWeightBuffer = RasterBuffer();
+        partData.blendIndicesBuffer = RasterBuffer();
+        partData.numBonesPerVertex = 0;
+        partData.rigidBone = part.rigidBone;
+        partReplacement->isDynamicMesh = false;
+      } else {
+        partReplacement->isDynamicMesh = true;
+      }
+      partReplacement->state = GeometryState::Uploading;
+      partReplacement->vertexDeclId = replacement->vertexDeclId;
+      replacement->parts.push_back(std::move(partReplacement));
+    }
+
+    // The partitioned submesh is drawn as its parts, so its own buffers are released.
+    if (!submesh.parts.empty()) {
+      GeometryInitializer::releaseData(replacement);
     }
   }
 
-  return numLoadedSubmeshes != 0 || numFailedSubmeshes == 0;
+  return lastUploaded;
+}
+
+bool UsdMod::Impl::processMesh(const pxr::UsdPrim& prim, Args& args) {
+  std::unique_ptr<lss::UsdMeshImporter> processedMesh;
+
+  const bool isBaked = usdg::IsBaked(prim);
+  try {
+    if (isBaked) {
+      processedMesh = std::make_unique<UsdgMeshReader>(prim, args.splitRigidParts);
+    } else {
+      processedMesh = std::make_unique<lss::UsdMeshImporter>(prim, RtxOptions::limitedBonesPerVertex(), args.splitRigidParts);
+    }
+  }
+  catch (DxvkError e) {
+    Logger::err(e.message());
+    return false;
+  }
+
+  if (processedMesh->GetNumVertices() == 0) {
+    Logger::warn(str::format("No vertices on this mesh after processing, id=.",  prim.GetPath().GetString()));
+    return false;
+  }
+
+  auto replacements = registerReplacement(args, processedMesh.get());
+
+  auto& geometryInitializer = args.context->getDevice()->getCommon()->getGeometryInitializer();
+
+  // Note: taking in-place initialization path since we can't load parts assets at the moment.
+  const bool hasParts = std::any_of(processedMesh->GetSubMeshes().begin(),
+    processedMesh->GetSubMeshes().end(), [](const lss::UsdMeshImporter::SubMesh& submesh) {
+    return !submesh.parts.empty();
+  });
+
+  if (isBaked && !hasParts && !UsdMod::forceSyncGeometryInit()) {
+    // Grab the assets for deferred replacement geometry initialize
+    for (uint32_t n = 0; n < replacements.size(); n++) {
+      auto& replacement = replacements[n];
+
+      if (!replacement) {
+        continue;
+      }
+
+      auto asset = static_cast<UsdgMeshReader*>(processedMesh.get())->GetGeometryAssetFor(n);
+      replacement->asset = std::move(asset);
+
+      if (!UsdMod::deferGeometryInit()) {
+        // Kick off init immediately while preventing eviction
+        replacement->lastFrameUsed = std::numeric_limits<uint32_t>::max();
+        geometryInitializer.scheduleInitialize(replacement);
+      }
+    }
+  } else {
+    // Initialize replacement geometry in-place
+    auto lastUploaded = geometryInitializer.initialize(args.context, replacements, processedMesh.get());
+
+    if (lastUploaded != nullptr) {
+      m_lastDeviceLocalUpload = std::move(lastUploaded);
+    }
+
+    auto lastUploadedPart = processParts(args, replacements, processedMesh.get());
+
+    if (lastUploadedPart != nullptr) {
+      m_lastDeviceLocalUpload = std::move(lastUploadedPart);
+    }
+  }
+
+  return true;
 }
 
 UsdMod::UsdMod(const Mod::Path& usdFilePath)

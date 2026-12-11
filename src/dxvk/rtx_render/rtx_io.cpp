@@ -19,6 +19,8 @@
 * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 * DEALINGS IN THE SOFTWARE.
 */
+#include <list>
+#include <utility>
 #include "rtx_io.h"
 #include "../../util/log/log.h"
 
@@ -274,11 +276,20 @@ namespace dxvk {
       return;
     }
 
-    if (auto result = rtxioRelease(m_rtxio)) {
+    flush(false);
+
+    std::lock_guard<dxvk::mutex> _(m_flushMutex);
+
+    m_device->waitForIdle();
+
+    auto rtxio = std::exchange(m_rtxio, nullptr);
+
+    if (auto result = rtxioRelease(rtxio)) {
       Logger::err(str::format("RTX IO release failed with: ", result));
     }
 
-    m_rtxio = nullptr;
+    m_resourceTracking.clear();
+
     updateMemoryStats(-static_cast<int64_t>(memoryBudgetMB()));
 
     m_device = nullptr;
@@ -360,7 +371,9 @@ namespace dxvk {
 
     m_sizeInFlight += sizeWithSlack;
 
-    return queryNextSyncpt();
+    const uint64_t syncpoint = queryNextSyncpt();
+    m_resourceTracking[syncpoint].push_back(dst.image);
+    return syncpoint;
   }
 
   uint64_t RtxIo::enqueueRead(const BufferDest& dst, const FileSource& src) {
@@ -408,7 +421,9 @@ namespace dxvk {
 
     m_sizeInFlight += sizeWithSlack;
 
-    return queryNextSyncpt();
+    const uint64_t syncpoint = queryNextSyncpt();
+    m_resourceTracking[syncpoint].push_back(dst.buffer);
+    return syncpoint;
   }
 
   uint64_t RtxIo::queryNextSyncpt() const {
@@ -419,6 +434,34 @@ namespace dxvk {
     }
 
     return currentTopPt + 1;
+  }
+
+  void RtxIo::sweep() {
+    uint64_t currentBottomPt = 0;
+    if (auto result = rtxioGetTimelineValue(m_rtxio, RTXIO_PIPELINE_STAGE_BOTTOM, &currentBottomPt)) {
+      ONCE(Logger::err(str::format("RTX IO bottom timeline query failed with ", result)));
+      return;
+    }
+
+    std::list<std::vector<Rc<DxvkResource>>> evicted;
+    {
+      std::unique_lock<dxvk::mutex> lock(m_flushMutex, std::defer_lock);
+
+      if (!lock.try_lock()) {
+        return;
+      }
+
+      for (auto it = m_resourceTracking.begin(); it != m_resourceTracking.end();) {
+        if (currentBottomPt >= it->first) {
+          evicted.emplace_back(std::move(it->second));
+          it = m_resourceTracking.erase(it);
+          continue;
+        }
+        break;
+      }
+    }
+
+    evicted.clear();
   }
 
   bool RtxIo::isComplete(uint64_t syncpt) const {
@@ -454,23 +497,35 @@ namespace dxvk {
     }
 
     if (async) {
+      sweep();
+    }
+
+    // RTXIO flush is not thread-safe and may happen from multiple
+    // locations in dxvk environment. Hold a lock.
+    std::unique_lock<dxvk::mutex> lock(m_flushMutex, std::defer_lock);
+
+    // Do not mix the async and sync flushes
+    if (async) {
+      if (!lock.try_lock()) {
+        return false;
+      }
+    } else {
+      lock.lock();
+    }
+
+    if (async && m_sizeInFlight == 0) {
+      return true;
+    }
+
+    if (async) {
       const uint32_t framesSinceFlush = m_device->getCurrentFrameId() -
         m_lastFlushFrame;
 
       // Check if there's too little data and we're
       // dispatching it too fast.
-      if (m_sizeInFlight == 0 || (m_sizeInFlight < kSmallBatchSize &&
-          framesSinceFlush < kSmallBatchPeriod)) {
+      if (m_sizeInFlight < kSmallBatchSize && framesSinceFlush < kSmallBatchPeriod) {
         return false;
       }
-    }
-
-    // RTXIO flush is not thread-safe and may happen from multiple
-    // locations in dxvk environment. Hold a lock.
-    std::lock_guard<dxvk::mutex> _(m_flushMutex);
-
-    if (async && m_sizeInFlight == 0) {
-      return true;
     }
 
     if (auto result = rtxioFlush(m_rtxio, !async)) {
@@ -488,6 +543,11 @@ namespace dxvk {
 #ifdef DEBUG
     dumpStats();
 #endif
+
+    if (!async) {
+      // Sweep all
+      m_resourceTracking.clear();
+    }
 
     return true;
   }

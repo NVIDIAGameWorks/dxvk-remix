@@ -91,8 +91,8 @@ namespace lss {
 
     struct VertexDeclaration {
       Attributes attribute;
-      size_t offset;
-      size_t size;
+      uint32_t offset;
+      uint32_t size;
     };
 
     const std::vector<SubMesh>& GetSubMeshes() const {

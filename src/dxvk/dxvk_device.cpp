@@ -25,6 +25,7 @@
 #include "dxvk_scoped_annotation.h"
 #include "rtx_render/rtx_ray_reconstruction.h"
 #include "rtx_render/rtx_texture_manager.h"
+#include "rtx_render/rtx_geometry_initializer.h"
 #include "rtx_render/rtx_neural_radiance_cache.h"
 #include "rtx_render/rtx_spatially_hashed_radiance_cache.h"
 #include "rtx_render/rtx_rtxdi_rayquery.h"
@@ -542,6 +543,7 @@ namespace dxvk {
     m_rtResources(device),
     m_rtInitializer(device),
     m_textureManager { std::make_unique<RtxTextureManager>(device) },
+    m_geometryInitializer { std::make_unique<GeometryInitializer>(device) },
     m_imgui(device),
     m_dummyResources(device),
     m_globalVolumetrics(device),
@@ -588,6 +590,10 @@ namespace dxvk {
     return *m_textureManager;
   }
 
+  GeometryInitializer& DxvkObjects::getGeometryInitializer() {
+    return *m_geometryInitializer;
+  }
+
   RtxDustParticles& DxvkObjects::metaDustParticles() {
     return m_dustParticles.get(m_device);
   }
@@ -601,6 +607,7 @@ namespace dxvk {
 
     metaGeometryUtils().onDestroy();
     getSceneManager().onDestroy();
+    getGeometryInitializer().onDestroy();
 
     m_primaryDirectLightDenoiser.get().onDestroy();
     m_primaryIndirectLightDenoiser.get().onDestroy();

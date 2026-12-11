@@ -65,6 +65,8 @@ namespace dxvk {
     // Calculated for 64 64KB tiles at ~1.66 ratio.
     static constexpr uint32_t kSmallBatchSize = ((64 * 65536) * 5) / 3;
     static constexpr uint32_t kSmallBatchPeriod = 10;
+
+    using ResourceTrackingMap = std::map<uint64_t, std::vector<Rc<DxvkResource>>>;
   public:
     typedef void* Handle;
 
@@ -124,6 +126,10 @@ namespace dxvk {
 
     // Returns false when the timeline cannot be queried.
     bool isComplete(uint64_t syncpt) const;
+    // Returns true when the timeline value is valid.
+    bool isSyncpointValid(uint64_t syncpt) const {
+      return syncpt != 0 && syncpt != kUnknownSyncpt;
+    }
 
     // Returns a syncpoint at or after the one of every read enqueued so far.
     // Returns kUnknownSyncpt when the timeline cannot be queried.
@@ -144,11 +150,14 @@ namespace dxvk {
 
     void updateMemoryStats(int64_t memAdjustmentMB);
     void dumpStats() const;
+    void sweep();
 
     DxvkDevice* m_device;
     DxvkDeviceQueue m_workQueue;
     DxvkDeviceQueue m_transferQueue;
     dxvk::mutex m_flushMutex;
+
+    ResourceTrackingMap m_resourceTracking;
 
     bool m_isQueueDedicated = false;
 

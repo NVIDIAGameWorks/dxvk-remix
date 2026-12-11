@@ -33,6 +33,8 @@
 #include "rtx_utils.h"
 #include "rtx_lights_data.h"
 #include "rtx_geometry_asset.h"
+#include "rtx_option.h"
+#include "../../util/util_atomic.h"
 
 namespace dxvk {
   class DxvkContext;
@@ -48,13 +50,42 @@ namespace dxvk {
     }
   };
 
+  enum class GeometryState : uint32_t {
+    // Not handed to the geometry initializer yet.
+    Pending,
+    // Waiting in the initializer's queue.
+    Scheduled,
+    // Buffers exist and hold the geometry, their upload may still be in flight.
+    Uploading,
+    // Upload has completed, so the geometry can be rendered.
+    Ready,
+  };
+
   struct MeshReplacement {
     RasterGeometry data;
     // The parts drawn instead of this submesh when it was split (rtx.bakeRigidReplacementSkinning)
     std::vector<std::shared_ptr<MeshReplacement>> parts;
 
+    // Root mesh that shares vertices with the submeshes or a nullptr if there's only one submesh.
+    std::shared_ptr<MeshReplacement> root;
+
     Rc<GeometryDataAsset> asset;
     uint64_t completionSyncpoint = 0;
+    uint32_t lastFrameUsed = 0;
+
+    // Number of submeshes currently reading this mesh's vertex buffer, which blocks releaseData().
+    // Holds a negative sentinel while releaseData() is clearing the buffers.
+    CopyableAtomic<int32_t> pinCount = 0;
+    CopyableAtomic<GeometryState> state = GeometryState::Pending;
+    CopyableAtomic<bool> isDataUpdateFailed = false;
+
+    // Vertex geometry in device local memory. Managed on the render thread.
+    std::shared_ptr<const RasterGeometry> deviceLocalData;
+    uint32_t deviceLocalRetryFrame = 0;
+    uint32_t failedDeviceLocalAllocations = 0;
+
+    uint16_t vertexDeclId = UINT16_MAX;
+    bool isDynamicMesh = false;
   };
 
   constexpr uint32_t kInvalidPointInstanceIndex = std::numeric_limits<uint32_t>::max();
@@ -493,6 +524,16 @@ namespace dxvk {
       return m_secretReplacements;
     }
 
+    void garbageCollect(uint32_t frame);
+
+    RTX_OPTION("rtx.assetReplacement", uint32_t, numFramesToKeepGeometry, 60 * 120,
+               "Number of frames a replacement geometry data is kept in memory after the last frame it was used. "
+               "A geometry released this way is re-initialized the next time it is referenced, so a low value "
+               "trades memory for repeated uploads.");
+    RTX_OPTION("rtx.assetReplacement", uint32_t, numFramesToKeepDeviceLocalGeometry, 300,
+               "Number of frames the device local copy of a host resident replacement geometry is kept after the last frame it was used. "
+               "The geometry is then demoted back to host memory.");
+
   private:
     template<typename Cache, typename Ptr>
     bool getCached(Cache& cache, XXH64_hash_t hash, Ptr& obj) {
@@ -524,6 +565,9 @@ namespace dxvk {
     // Per-prim cached objects: geometry, materials, and graph topologies.
     // Handed out by shared_ptr so consumers keep them alive past a hot-reload swap.
     fast_unordered_cache<std::shared_ptr<MeshReplacement>> m_geometries;
+
+    size_t m_garbageCollectBucket = 0;
+
     fast_unordered_cache<std::shared_ptr<MaterialData>> m_materials;
     fast_unordered_cache<std::shared_ptr<RtGraphTopology>> m_graphTopologies;
 
@@ -559,6 +603,7 @@ namespace dxvk {
       m_modManager.cancelLoading();
     }
 
+    void garbageCollect(uint32_t frame);
 
     // Returns true if at least one mod has been discovered (regardless of load state).
     bool hasAnyMods() const;

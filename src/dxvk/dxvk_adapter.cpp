@@ -43,6 +43,9 @@
 // NV-DXVK start: Provide error code on exception
 #include <remix/remix_c.h>
 // NV-DXVK end
+// NV-DXVK start: GPU profile
+#include "rtx_render/rtx_gpu_profile.h"
+// NV-DXVK end
 
 namespace dxvk {
 
@@ -881,6 +884,12 @@ namespace dxvk {
       // NV-DXVK end
     }
 
+    // NV-DXVK start: GPU profile
+    // The memory allocator reads isUnifiedMemoryArchitecture() while the device is constructed, so the profile comes first.
+    GpuProfile::detect(m_deviceInfo, memoryProperties(), getMemoryHeapInfo());
+    m_isRtxSpark = GpuProfile::isRtxSpark();
+    // NV-DXVK end
+
     Rc<DxvkDevice> result = new DxvkDevice(m_vki, instance, this,
       new vk::DeviceFn(true, m_vki->instance(), device),
       devExtensions, enabledFeatures, queueInfos);
@@ -1014,6 +1023,24 @@ namespace dxvk {
 
     for (uint32_t i = 0; i < memory.memoryHeapCount; i++)
       result &= memory.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT;
+
+    // NV-DXVK start: Treat integrated GPUs with host visible device local memory as UMA
+    if (m_isRtxSpark) {
+      return true;
+    }
+
+    // Integrated GPUs often expose a system heap besides the device local one, which fails the heap test above.
+    if (m_deviceInfo.core.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
+      constexpr VkMemoryPropertyFlags kHostVisibleDeviceLocal = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+
+      for (uint32_t i = 0; i < memory.memoryTypeCount; i++) {
+        if ((memory.memoryTypes[i].propertyFlags & kHostVisibleDeviceLocal) == kHostVisibleDeviceLocal) {
+          result = true;
+          break;
+        }
+      }
+    }
+    // NV-DXVK end
 
     return result;
   }
