@@ -60,6 +60,18 @@ namespace dxvk {
                "Note: changes made during the first few seconds of initial stage load may be missed if the mod directory is not yet registered with the file watcher. "
                "Set to False to suppress automatic reloads; the file watcher still runs so this can be toggled at runtime without restarting.");
 
+    RTX_OPTION("rtx.usdg", bool, forceSyncGeometryInit, false,
+               "Forces baked replacement geometry to be initialized synchronously from the mesh importer while the stage "
+               "is processed, bypassing the asset based path that uploads the geometry data straight from the package. "
+               "Intended for debugging a suspected difference between the two paths, at the cost of stage load time.");
+
+    RTX_OPTION_ENV("rtx.usdg", bool, deferGeometryInit, true, "DXVK_DEFER_GEOMETRY_INIT",
+               "Initialize replacement geometry in the geometry initializer's worker thread when the geometry is first referenced "
+               "instead of initializing it while the stage is processed. Replacements become renderable once their upload "
+               "completes. Set to False to initialize and wait for every replacement during the load, which trades "
+               "a longer load for all geometry being present the first frame it is drawn. "
+               "Has no effect when forceSyncGeometryInit is True.");
+
     RTX_OPTION("rtx.usd", bool, watchDependencies, true,
                "When reloadOnChanged is True, also triggers a reload when a USD file this mod actually depends on changes "
                "(sublayers, references, payloads - anything composed into the mod's stage), not just mod.usda itself. "

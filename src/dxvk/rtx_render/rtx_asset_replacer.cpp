@@ -22,6 +22,8 @@
 
 #include "rtx_asset_replacer.h"
 
+#include <algorithm>
+
 #include "dxvk_device.h"
 #include "dxvk_context.h"
 #include "rtx_context.h"
@@ -29,6 +31,7 @@
 #include "rtx_options.h"
 #include "rtx_utils.h"
 #include "rtx_asset_data_manager.h"
+#include "rtx_geometry_initializer.h"
 
 namespace dxvk {
 
@@ -89,6 +92,12 @@ void AssetReplacer::initialize(const Rc<DxvkContext>& context) {
     mod->load(context);
   }
   updateSecretReplacements();
+}
+
+void AssetReplacer::garbageCollect(uint32_t frame) {
+  for (auto& mod : m_modManager.mods()) {
+    mod->replacements().garbageCollect(frame);
+  }
 }
 
 bool AssetReplacer::checkForChanges(const Rc<DxvkContext>& context) {
@@ -282,6 +291,77 @@ void AssetReplacer::destroyExternalTexture(remixapi_TextureHandle handle) {
   auto found = m_extTextures.find(handle);
   if (found != m_extTextures.end() && --found->second.refCount == 0) {
     m_extTextures.erase(found);
+  }
+}
+
+void AssetReplacements::garbageCollect(uint32_t frame) {
+  ScopedCpuProfileZone();
+
+  // Visiting the whole table every frame might be expensive in large mods.
+  // Instead we visit only a number of buckets per frame.
+  static constexpr size_t kBucketsPerGarbageCollect = 256;
+
+  std::vector<std::shared_ptr<MeshReplacement>> doomed;
+  {
+    std::lock_guard<sync::Spinlock> lock(m_spinlock);
+
+    const size_t bucketCount = m_geometries.bucket_count();
+    if (bucketCount == 0) {
+      return;
+    }
+
+    if (m_garbageCollectBucket >= bucketCount) {
+      m_garbageCollectBucket = 0;
+    }
+
+    const size_t lastBucket = std::min(m_garbageCollectBucket + kBucketsPerGarbageCollect, bucketCount);
+    const uint32_t framesToKeepGeometry = numFramesToKeepGeometry();
+    const uint32_t framesToKeepDeviceLocalGeometry = numFramesToKeepDeviceLocalGeometry();
+
+    const auto collect = [&](const std::shared_ptr<MeshReplacement>& geometry) {
+      if (geometry == nullptr || geometry->lastFrameUsed == std::numeric_limits<uint32_t>::max()) {
+        return;
+      }
+
+      // releaseData() demotes a promoted geometry back to host memory first instead of releasing it.
+      if (GeometryInitializer::isPromoted(geometry)) {
+        if (frame - geometry->lastFrameUsed > framesToKeepDeviceLocalGeometry) {
+          doomed.push_back(geometry);
+        }
+        return;
+      }
+
+      if (frame - geometry->lastFrameUsed <= framesToKeepGeometry) {
+        return;
+      }
+
+      if (geometry->asset == nullptr || !GeometryInitializer::isReady(geometry)) {
+        return;
+      }
+
+      doomed.push_back(geometry);
+    };
+
+    for (size_t bucket = m_garbageCollectBucket; bucket < lastBucket; ++bucket) {
+      for (auto it = m_geometries.begin(bucket); it != m_geometries.end(bucket); ++it) {
+        const auto& geometry = it->second;
+        collect(geometry);
+
+        // Parts are not stored in the replacements table, so they are visited through their submesh.
+        if (geometry != nullptr) {
+          for (const auto& part : geometry->parts) {
+            collect(part);
+          }
+        }
+      }
+    }
+
+    m_garbageCollectBucket = lastBucket;
+  }
+
+  // Wipe stale geometry data
+  for (const auto& geometry : doomed) {
+    GeometryInitializer::releaseData(geometry);
   }
 }
 

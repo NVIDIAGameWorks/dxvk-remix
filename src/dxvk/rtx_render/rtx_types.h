@@ -1022,6 +1022,10 @@ struct DrawCallState {
     overrides.cullMode = overriddenCullMode;
   }
 
+  bool isGeometryOverriden() const {
+    return overrides.geometryData != nullptr;
+  }
+
 private:
   friend struct D3D9Rtx;
   friend struct RemixAPIPrivateAccessor;

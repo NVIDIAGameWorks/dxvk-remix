@@ -300,13 +300,17 @@ namespace dxvk {
      */
     void logAdapterInfo() const;
 
+    // NV-DXVK start: Treat integrated GPUs with host visible device local memory as UMA
     /**
      * \brief Checks whether this is a UMA system
      *
-     * Basically tests whether all heaps are device-local.
+     * Basically tests whether all heaps are device-local,
+     * or whether an integrated GPU has host visible device-local memory.
+     * RTX Spark is always UMA, but is only recognized once a device was created on the adapter.
      * Can be used for various optimizations in client APIs.
      * \returns \c true if the system has unified memory.
      */
+    // NV-DXVK end
     bool isUnifiedMemoryArchitecture() const;
 
     // NV-DXVK start: Device filtering
@@ -351,6 +355,11 @@ namespace dxvk {
 
     bool                m_hasMemoryBudget;
     
+    // NV-DXVK start: Treat RTX Spark as UMA
+    // Cached for this adapter by createDevice() from the GPU profile.
+    bool                m_isRtxSpark = false;
+    // NV-DXVK end
+
     std::vector<VkQueueFamilyProperties> m_queueFamilies;
 
     std::array<std::atomic<VkDeviceSize>, VK_MAX_MEMORY_HEAPS> m_heapAlloc;

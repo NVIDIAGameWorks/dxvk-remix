@@ -21,9 +21,11 @@
 */
 #include "rtx_draw_call_tracker.h"
 #include "rtx_options.h"
+#include "rtx_asset_replacer.h"
 #include "rtx_instance_manager.h"
 #include "rtx_ray_portal_manager.h"
 #include "rtx_intersection_test.h"
+#include "rtx_geometry_initializer.h"
 #include "dxvk_device.h"
 #include "../util/util_struct_hash.h"
 #include "../util/log/log.h"
@@ -620,6 +622,14 @@ namespace dxvk {
           continue;
         }
       }
+
+      // Mark the survived instance replacement geometries to keep AssetReplacements::garbageCollect from releasing them.
+      if (replacementInstance->activeReplacements != nullptr) {
+        for (const auto& replacement : replacementInstance->activeReplacements->replacements) {
+          GeometryInitializer::setLastUsedFrame(replacement.geometry, currentFrame);
+        }
+      }
+
       ++i;
     }
   }

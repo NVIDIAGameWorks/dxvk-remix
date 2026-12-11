@@ -397,6 +397,9 @@ dxvk_src = files([
   'rtx_render/rtx_particle_system.h',
   'shaders/rtx/pass/particles/particle_screen_size.h',
 
+  'rtx_render/rtx_geometry_initializer.cpp',
+  'rtx_render/rtx_geometry_initializer.h',
+
   'rtx_render/rtx_point_instancer_system.cpp',
   'rtx_render/rtx_point_instancer_system.h',
 

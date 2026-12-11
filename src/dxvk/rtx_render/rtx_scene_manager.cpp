@@ -39,6 +39,7 @@
 #include "rtx_texture_manager.h"
 #include "rtx_texture.h"
 #include "rtx_xess.h"
+#include "rtx_geometry_initializer.h"
 
 #include <assert.h>
 
@@ -386,8 +387,7 @@ namespace dxvk {
     // (this function could be debug only, but this isn't a hot path.) 
     verifyAndReleaseBufferCache();
 
-    // rtx.skinnedReplacementsInHostMemory: the VRAM copies of skinned meshes go with the scene
-    m_skinnedVramCopies.clear();
+    m_geo2replacement.clear();
 
     // We still need to clear caches even if the scene wasn't rendered
     m_bindlessResourceManager.releaseBufferDescriptors(ctx, needWfi);
@@ -527,6 +527,8 @@ namespace dxvk {
     m_accelManager.garbageCollection();
     m_lightManager.garbageCollection(getCamera());
     m_rayPortalManager.garbageCollection();
+
+    m_pReplacer->garbageCollect(m_device->getCurrentFrameId());
   }
 
   void SceneManager::onDestroy() {
@@ -624,16 +626,21 @@ namespace dxvk {
       output.smoothNormalsApplied = false;
     }
 
-    // If forceNormals is true, we can't use the fast "already interleaved" path since
-    // we need to change the layout to include normal space.
-    const size_t vertexStride = (input.isVertexDataInterleaved() && input.areFormatsGpuFriendly() && !forceNormals)
-      ? input.positionBuffer.stride()
-      : RtxGeometryUtils::computeOptimalVertexStride(input, forceNormals);
-
-    // Copy VB from device mem copy if it exists
     const bool copiesVertices = result == ObjectCacheState::KBuildBVH || result == ObjectCacheState::kUpdateBVH;
-    const std::shared_ptr<const RasterGeometry> vramGeometry = copiesVertices ? acquireSkinnedVramGeometry(ctx, drawCallState) : nullptr;
+    const std::shared_ptr<const RasterGeometry> vramGeometry = copiesVertices ? promoteReplacement(ctx, drawCallState) : nullptr;
     const RasterGeometry& vertexSource = vramGeometry != nullptr ? *vramGeometry : input;
+    const bool isSkinned = output.lastBoneHash != 0;
+    const bool isVbRaytraceFriendly = vertexSource.isVertexDataInterleaved() && vertexSource.areFormatsGpuFriendly() && !forceNormals;
+    const bool isIbRaytraceFriendly = input.isTopologyRaytraceReady();
+
+    // If vertex data is not raytrace friendly, we can't use the fast "already interleaved" path since
+    const size_t vertexStride = isVbRaytraceFriendly
+      ? vertexSource.positionBuffer.stride()
+      : RtxGeometryUtils::computeOptimalVertexStride(vertexSource, forceNormals);
+
+    auto memoryCategory = drawCallState.isGeometryOverriden()
+      ? DxvkMemoryStats::Category::RTXReplacementGeometry
+      : DxvkMemoryStats::Category::RTXAccelerationStructure;
 
     switch (result) {
       case ObjectCacheState::KBuildBVH: {
@@ -643,34 +650,45 @@ namespace dxvk {
         const size_t vertexBufferSize = output.vertexCount * vertexStride;
 
         // Set up the ideal index params
-        output.indexCount = input.isTopologyRaytraceReady() ? input.indexCount : RtxGeometryUtils::getOptimalTriangleListSize(input);
-        const VkIndexType indexBufferType = input.isTopologyRaytraceReady() ? input.indexBuffer.indexType() : RtxGeometryUtils::getOptimalIndexFormat(output.vertexCount);
+        output.indexCount = isIbRaytraceFriendly ? input.indexCount : RtxGeometryUtils::getOptimalTriangleListSize(input);
+        const VkIndexType indexBufferType = isIbRaytraceFriendly ? input.indexBuffer.indexType() : RtxGeometryUtils::getOptimalIndexFormat(output.vertexCount);
         const size_t indexStride = (indexBufferType == VK_INDEX_TYPE_UINT16) ? 2 : 4;
 
         // Make sure we're not stomping something else...
         assert(output.indexCacheBuffer == nullptr && output.historyBuffer[0] == nullptr);
 
-        // Create a index buffer and vertex buffer we can use for raytracing.
         DxvkBufferCreateInfo info;
         info.usage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
         info.stages = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR;
         info.access = VK_ACCESS_TRANSFER_WRITE_BIT;
 
-        info.size = align(output.indexCount * indexStride, CACHE_LINE_SIZE);
-        output.indexCacheBuffer = m_device->createBuffer(info, memoryProperty, DxvkMemoryStats::Category::RTXAccelerationStructure, "Index Cache Buffer");
+        if (vramGeometry != nullptr && isIbRaytraceFriendly) {
+          // The BLAS reads the promoted indices directly.
+          const RasterBuffer& indices = vramGeometry->indexBuffer;
+          output.indexCacheBuffer = indices.buffer();
+          output.indexBuffer = RaytraceBuffer(DxvkBufferSlice(indices), indices.offsetFromSlice(), indices.stride(), indices.indexType());
+        } else {
+          info.size = align(output.indexCount * indexStride, CACHE_LINE_SIZE);
+          output.indexCacheBuffer = m_device->createBuffer(info, memoryProperty, memoryCategory, "Index Cache Buffer");
 
-        if (!RtxGeometryUtils::cacheIndexDataOnGPU(ctx, input, output)) {
-          ONCE(Logger::err("processGeometryInfo: failed to cache index data on GPU"));
-          return ObjectCacheState::kInvalid;
+          if (!RtxGeometryUtils::cacheIndexDataOnGPU(ctx, input, output)) {
+            ONCE(Logger::err("processGeometryInfo: failed to cache index data on GPU"));
+            return ObjectCacheState::kInvalid;
+          }
+
+          output.indexBuffer = RaytraceBuffer(DxvkBufferSlice(output.indexCacheBuffer), 0, indexStride, indexBufferType);
         }
 
-        output.indexBuffer = RaytraceBuffer(DxvkBufferSlice(output.indexCacheBuffer), 0, indexStride, indexBufferType);
+        if (!isSkinned && isVbRaytraceFriendly && vramGeometry != nullptr) {
+          // The BLAS reads the promoted vertices directly.
+          output.historyBuffer[0] = vramGeometry->positionBuffer.buffer();
+          RtxGeometryUtils::processGeometryBuffers(*vramGeometry, output);
+        } else {
+          info.size = align(vertexBufferSize, CACHE_LINE_SIZE);
+          output.historyBuffer[0] = m_device->createBuffer(info, memoryProperty, memoryCategory, "Geometry Buffer");
 
-        info.size = align(vertexBufferSize, CACHE_LINE_SIZE);
-        output.historyBuffer[0] = m_device->createBuffer(info, memoryProperty, DxvkMemoryStats::Category::RTXAccelerationStructure, "Geometry Buffer");
-
-        RtxGeometryUtils::cacheVertexDataOnGPU(ctx, vertexSource, output, forceNormals);
-
+          RtxGeometryUtils::cacheVertexDataOnGPU(ctx, vertexSource, output, forceNormals);
+        }
         break;
       }
       case ObjectCacheState::kUpdateBVH: {
@@ -680,7 +698,7 @@ namespace dxvk {
         if (output.historyBuffer[0]->info().size != align(vertexStride * input.vertexCount, CACHE_LINE_SIZE)) {
           auto desc = output.historyBuffer[0]->info();
           desc.size = align(vertexStride * input.vertexCount, CACHE_LINE_SIZE);
-          output.historyBuffer[0] = m_device->createBuffer(desc, memoryProperty, DxvkMemoryStats::Category::RTXAccelerationStructure, "Geometry Buffer");
+          output.historyBuffer[0] = m_device->createBuffer(desc, memoryProperty, memoryCategory, "Geometry Buffer");
 
           // Invalidate the current buffer
           output.historyBuffer[1] = nullptr;
@@ -694,7 +712,7 @@ namespace dxvk {
 
         if (output.historyBuffer[0].ptr() == nullptr) {
           // First frame this object has been dynamic need to allocate a 2nd frame of data to preserve history.
-          output.historyBuffer[0] = m_device->createBuffer(output.historyBuffer[1]->info(), memoryProperty, DxvkMemoryStats::Category::RTXAccelerationStructure, "Geometry Buffer");
+          output.historyBuffer[0] = m_device->createBuffer(output.historyBuffer[1]->info(), memoryProperty, memoryCategory, "Geometry Buffer");
         } 
 
         RtxGeometryUtils::cacheVertexDataOnGPU(ctx, vertexSource, output, forceNormals);
@@ -737,6 +755,8 @@ namespace dxvk {
 
     if (m_gpuResidentScene != nullptr) {
       manageTextureVram();
+      m_geo2replacement.clear();
+
       gpuResidentSceneEndFrame(*m_gpuResidentScene, *this);
       m_cameraManager.onFrameEnd();
       if (raytracedThisFrame) {
@@ -753,10 +773,7 @@ namespace dxvk {
 
     manageTextureVram();
 
-    // rtx.skinnedReplacementsInHostMemory: drop the device mem copies that haven't been used by a BLAS build/refit for >= 300 frames
-    for (auto it = m_skinnedVramCopies.begin(); it != m_skinnedVramCopies.end();) {
-      it = m_device->getCurrentFrameId() - it->second.lastUsedFrame > 300 ? m_skinnedVramCopies.erase(it) : std::next(it);
-    }
+    m_geo2replacement.clear();
 
     // Update graphs before applying any hot-reload: invalidateChangedReplacements runs
     // below and marks GraphInstances for GC in the same frame-end, but garbageCollection
@@ -921,6 +938,25 @@ namespace dxvk {
 
     const uint32_t currentFrameId = m_device->getCurrentFrameId();
     const bool secondSubmissionThisFrame = (replacementInstance->frameLastSeen == currentFrameId);
+
+    if (pReplacements && !pReplacements->stale) {
+      auto& geometryInitializer = m_device->getCommon()->getGeometryInitializer();
+
+      // Check if replacement geometries are ready
+      for (auto& replacement : pReplacements->replacements) {
+        if (!replacement.geometry) {
+          continue;
+        }
+
+        GeometryInitializer::setLastUsedFrame(replacement.geometry, currentFrameId);
+
+        if (!geometryInitializer.isReady(replacement.geometry)) {
+          // Not ready yet - schedule replacement geometry initialization
+          geometryInitializer.scheduleInitialize(replacement.geometry);
+          pReplacements = nullptr;
+        }
+      }
+    }
 
     // Preserve path: L1 means this draw still matches the same ReplacementInstance by identity; replacer reload is
     // expected to clear the draw-call tracker (see SceneManager::clear), so we do not re-verify mesh prims or
@@ -1282,90 +1318,21 @@ namespace dxvk {
     return std::nullopt;
   }
 
-  // Returns the VB of a skinned mesh that has vertices in host memory
-  // Returns nullptr for any other draw.
-  static DxvkBuffer* getSkinnedHostVertices(const DrawCallState& state) {
-    const RasterGeometry& source = state.getGeometryData();
-    DxvkBuffer* host = source.positionBuffer.buffer().ptr();
-    if (state.getSkinningState().numBones == 0 || !source.blendWeightBuffer.defined() || host == nullptr || host->mapPtr(0) == nullptr) {
-      return nullptr;
-    }
-    return host;
-  }
-
-  void SceneManager::registerSkinnedHostVertices(const DrawCallState& state) {
-    DxvkBuffer* host = getSkinnedHostVertices(state);
-    if (host == nullptr) {
+  void SceneManager::registerReplacement(const DrawCallState& state, const std::shared_ptr<MeshReplacement>& replacement) {
+    if (replacement == nullptr) {
       return;
     }
 
-    // device local templates don't need a copy
-    if (host->getBufferHandle().memory.propertyFlags() & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) {
-      return;
-    }
-
-    // Mark new entries as used this frame
-    auto [it, inserted] = m_skinnedVramCopies.try_emplace(host);
-    if (inserted) {
-      it->second.host = host;
-      it->second.lastUsedFrame = m_device->getCurrentFrameId();
-    }
+    m_geo2replacement.try_emplace(&state.getGeometryData(), replacement);
   }
 
-  std::shared_ptr<const RasterGeometry> SceneManager::acquireSkinnedVramGeometry(const Rc<DxvkContext>& ctx, const DrawCallState& state) {
-    DxvkBuffer* host = getSkinnedHostVertices(state);
-    if (host == nullptr) {
-      return nullptr;
-    }
-    auto it = m_skinnedVramCopies.find(host);
-    if (it == m_skinnedVramCopies.end()) {
+  std::shared_ptr<const RasterGeometry> SceneManager::promoteReplacement(const Rc<DxvkContext>& ctx, const DrawCallState& state) {
+    auto it = m_geo2replacement.find(&state.getGeometryData());
+    if (it == m_geo2replacement.end()) {
       return nullptr;
     }
 
-    const uint32_t frame = m_device->getCurrentFrameId();
-    SkinnedVramCopy& copy = it->second;
-    copy.lastUsedFrame = frame;
-    if (copy.vram == nullptr) {
-      if (int32_t(copy.retryFrame - frame) > 0) {
-        return nullptr;
-      }
-
-      // try to allocate device memory
-      try {
-        copy.vram = m_device->createBuffer(host->info(), VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXReplacementGeometry, "Skinned Mesh VRAM Copy");
-      } catch (const DxvkError&) {
-        copy.vram = nullptr;
-      }
-
-      // Device memory allocation failure falls back to the allocator placing the copy in host memory
-      if (copy.vram != nullptr && (copy.vram->getBufferHandle().memory.propertyFlags() & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) == 0) {
-        copy.vram = nullptr;
-      }
-
-      // Keep doubling the retry
-      if (copy.vram == nullptr) {
-        copy.retryFrame = frame + (60u << std::min(copy.failedAllocations, 6u));
-        ++copy.failedAllocations;
-        ONCE(Logger::warn("[RTX] A skinned replacement mesh could not allocate a device local copy of its vertices so skinning reads from host memory."));
-        return nullptr;
-      }
-      copy.failedAllocations = 0;
-
-      ctx->copyBuffer(copy.vram, 0, host, 0, host->info().size);
-      // Skinning reads the copy on its own context, which RtxContext::flushCommandList submits after this one
-      ctx->emitMemoryBarrier(0, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
-                             VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_SHADER_READ_BIT);
-    }
-
-    auto geometry = std::make_shared<RasterGeometry>(state.getGeometryData());
-    for (RasterBuffer* attribute : { &geometry->positionBuffer, &geometry->normalBuffer, &geometry->texcoordBuffer,
-                                     &geometry->color0Buffer, &geometry->blendWeightBuffer, &geometry->blendIndicesBuffer }) {
-      if (attribute->buffer().ptr() == host) {
-        *attribute = RasterBuffer(DxvkBufferSlice(copy.vram, attribute->offset(), attribute->length()),
-                                  attribute->offsetFromSlice(), attribute->stride(), attribute->vertexFormat());
-      }
-    }
-    return geometry;
+    return m_device->getCommon()->getGeometryInitializer().promoteToDeviceLocal(ctx, it->second);
   }
 
   void SceneManager::drawReplacements(Rc<DxvkContext> ctx, const DrawCallState* input, const std::shared_ptr<const ReplacementBucket>& pReplacements, MaterialData& renderMaterialData, ReplacementInstance* replacementInstance) {
@@ -1393,7 +1360,7 @@ namespace dxvk {
       std::optional<DrawCallState> newDrawCallState = SceneManager::buildReplacementMeshDrawCallState(*input, replacement);
       if (newDrawCallState.has_value()) {
         if (!replacement.includeOriginal) {
-          registerSkinnedHostVertices(*newDrawCallState);
+          registerReplacement(*newDrawCallState, replacement.geometry);
         }
 
         // Note: Material Data replaced if a replacement is specified in the Mesh Replacement.
@@ -1993,7 +1960,7 @@ namespace dxvk {
         drawCallState.getGeometryData().blendWeightBuffer.defined() &&
         (result == ObjectCacheState::KBuildBVH || result == ObjectCacheState::kUpdateBVH)) {
       // Skinned replacement uses its device memory copy and the cached draw state keeps its host verts
-      const std::shared_ptr<const RasterGeometry> vramGeometry = acquireSkinnedVramGeometry(ctx, drawCallState);
+      const std::shared_ptr<const RasterGeometry> vramGeometry = promoteReplacement(ctx, drawCallState);
       if (vramGeometry != nullptr) {
         DrawCallState skinningState = drawCallState;
         skinningState.overrideGeometryData(vramGeometry);
