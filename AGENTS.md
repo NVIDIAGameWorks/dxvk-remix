@@ -112,9 +112,8 @@ See [the full rule](documentation/CONTRIBUTING-style-guide.md#changes-to-upstrea
 
 ### Adding New Exports
 
-- Always use REMIXAPI macro for Remix exported functions, do NOT use DLLEXPORT macro.
-- Always use REMIXAPI_CALL macro for calling convention for exported function.
-- Always add new export function shims to d3d9_rtx_shim.cpp for correct shimming on WoA.
+- Declare exported Remix functions with the `REMIXAPI` macro, not `DLLEXPORT`, and give them the `REMIXAPI_CALL` calling convention.
+- Add a shim for each new export to `src/d3d9/d3d9_rtx_shim.cpp`, so it is shimmed correctly on WoA.
 
 ### Changing the Remix API
 
@@ -125,7 +124,7 @@ See [the full rule](documentation/CONTRIBUTING-style-guide.md#changes-to-upstrea
 - Add new options in the relevant feature class, not in `rtx_options.h`.
 - Prefer `RTX_OPTION` / `RTX_OPTION_ENV` in the owning feature class or option struct.
 - Use categorized string names: `RTX_OPTION("rtx.category", type, name, default, "Description.")`.
-- Use `RTX_ENV_VAR` (not `DXVK_ENV_VAR`) for RTX-related environment variables.
+- Name RTX-related environment variables with an `RTX_` prefix, not `DXVK_`, as in `RTX_OPTION_ENV("rtx.bloom", bool, enable, true, "RTX_BLOOM_ENABLE", ...)`.
 - Enumerate enum values in descriptions: `0: First, 1: Second, ...`.
 - Write descriptions so that modders and game developers can understand them. Start with what the option does and what it changes for the user, such as quality, performance, memory or stutters. Technical details that engine engineers need may follow, but keep them brief. Internal implementation details belong in code comments.
 - Regenerate `RtxOptions.md` by running with `DXVK_DOCUMENTATION_WRITE_RTX_OPTIONS_MD=1`.
