@@ -52,7 +52,7 @@ namespace dxvk {
       bool resetHistory = false,
       float frameTimeMilliseconds = 16.0f);
 
-    void release();
+    void release() override;
 
     bool useRayReconstruction() const;
 

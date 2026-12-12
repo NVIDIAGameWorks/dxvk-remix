@@ -197,6 +197,28 @@ namespace dxvk {
     height = mDLSSOutputSize[1];
   }
 
+  void DxvkDLSS::handleFeatureFailure(const char* pFeatureName) const {
+    // Ultra Performance needs the least memory, so it is tried before giving up on the upscaler.
+    std::string action;
+
+    if (mActualProfile != DLSSProfile::UltraPerf) {
+      Logger::err(str::format("[RTX] ", pFeatureName, " failed in ", dlssProfileToString(mActualProfile), " mode. Retrying in Ultra Performance mode."));
+      RtxOptions::qualityDLSS.setDeferred(DLSSProfile::UltraPerf);
+      action = str::format("Remix lowered the DLSS mode from ", dlssProfileToString(mActualProfile), " to Ultra Performance.");
+    } else {
+      Logger::err(str::format("[RTX] ", pFeatureName, " failed in Ultra Performance mode. Switching to TAA-U."));
+      RtxOptions::upscalerType.setDeferred(UpscalerType::TAAU);
+      action = "Remix switched the upscaler to TAA-U.";
+    }
+
+    showNGXFeatureFailure(m_device, str::format(pFeatureName, " failed to start"), action);
+  }
+
+  void DxvkDLSS::writeFallbackOutput(Rc<RtxContext>& ctx, const Resources::RaytracingOutput& rtOutput) {
+    RtxContext::blitImageHelper(ctx.ptr(), rtOutput.m_compositeOutput.image(Resources::AccessType::Read),
+      rtOutput.m_finalOutput.resource(Resources::AccessType::Write).image, VK_FILTER_LINEAR);
+  }
+
   bool DxvkDLSS::useDlssAutoExposure() const {
     // Force internal auto-exposure when external exposure is not available
     const DxvkAutoExposure& autoExposure = device()->getCommon()->metaAutoExposure();
@@ -234,10 +256,9 @@ namespace dxvk {
       rtOutput.m_rayReconstructionHitDistance.view(Resources::AccessType::Write);
     }
 
-    // This frame's output stays unwritten, and the switch takes effect on the next frame.
     if (!m_dlssContext) {
-      Logger::err("[RTX] DLSS context creation failed. Switching to TAA-U.");
-      RtxOptions::upscalerType.setDeferred(UpscalerType::TAAU);
+      handleFeatureFailure("DLSS");
+      writeFallbackOutput(ctx, rtOutput);
       return;
     }
 
@@ -324,7 +345,9 @@ namespace dxvk {
       settings.motionVectorScale[0] = motionVectorScale[0];
       settings.motionVectorScale[1] = motionVectorScale[1];
 
-      m_dlssContext->evaluateDLSS(ctx, buffers, settings);
+      if (!m_dlssContext->evaluateDLSS(ctx, buffers, settings)) {
+        handleFeatureFailure("DLSS");
+      }
 
       for (auto output : pOutputs) {
         barriers.accessImage(
@@ -382,6 +405,9 @@ namespace dxvk {
       break;
     }
 
-    m_dlssContext->initialize(renderContext, mInputSize, mDLSSOutputSize, mIsHDR, mInverseDepth, mAutoExposure, false, dlssPreset, perfQuality);
+    // A context without a feature would leave the output unwritten, so it is dropped and dispatch() falls back.
+    if (!m_dlssContext->initialize(renderContext, mInputSize, mDLSSOutputSize, mIsHDR, mInverseDepth, mAutoExposure, false, dlssPreset, perfQuality)) {
+      m_dlssContext = nullptr;
+    }
   }
 }

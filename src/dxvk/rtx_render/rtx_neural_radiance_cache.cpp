@@ -1007,12 +1007,6 @@ namespace dxvk {
     // which runs after Integrate NEE has overwritten any storage shared with the radiance outputs.
     // It therefore needs its own storage.
     m_queryPathData1 = Resources::createImageResource(ctx, "NRC Query Path Data 1", rtOutput.m_primaryIndirectSpecularRadiance.imageInfo().extent, VK_FORMAT_R16G16B16A16_UINT);
-
-    // Explicit constant to make it clear where cross format aliasing occurs
-    const bool allowCompatibleFormatAliasing = true;
-
-    // Note: technically we only need m_nrcCtxSettings->trainingDimensions, which is often smaller than the m_finalOutputExtent, but the resource is available to alias with so might as well
-    m_trainingPathData1 = Resources::AliasedResource(rtOutput.m_finalOutput, ctx, rtOutput.m_finalOutputExtent, VK_FORMAT_R16G16B16A16_UINT, "NRC Training Path Data 1", allowCompatibleFormatAliasing);
   }
 
   void NeuralRadianceCache::releaseDownscaledResource() {
@@ -1023,6 +1017,22 @@ namespace dxvk {
 
     m_queryPathData0.reset();
     m_queryPathData1.reset();
+  }
+
+  void NeuralRadianceCache::createTargetResource(
+    Rc<DxvkContext>& ctx,
+    const VkExtent3D& targetExtent) {
+
+    Resources::RaytracingOutput& rtOutput = ctx->getCommonObjects()->getResources().getRaytracingOutput();
+
+    // Explicit constant to make it clear where cross format aliasing occurs
+    const bool allowCompatibleFormatAliasing = true;
+
+    // Note: technically we only need m_nrcCtxSettings->trainingDimensions, which is often smaller than the m_finalOutputExtent, but the resource is available to alias with so might as well
+    m_trainingPathData1 = Resources::AliasedResource(rtOutput.m_finalOutput, ctx, rtOutput.m_finalOutputExtent, VK_FORMAT_R16G16B16A16_UINT, "NRC Training Path Data 1", allowCompatibleFormatAliasing);
+  }
+
+  void NeuralRadianceCache::releaseTargetResource() {
     m_trainingPathData1.reset();
   }
 

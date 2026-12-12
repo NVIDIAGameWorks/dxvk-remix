@@ -286,5 +286,6 @@ namespace dxvk {
     Logger::err(pReason);
     mRecreate = false;
     DlssNeuralRendering::enable.setDeferred(false);
+    showNGXFeatureFailure(m_device, "DLSS 3D-Guided Neural Rendering failed", "Remix turned DLSS 3D-Guided Neural Rendering off.");
   }
 } // namespace dxvk

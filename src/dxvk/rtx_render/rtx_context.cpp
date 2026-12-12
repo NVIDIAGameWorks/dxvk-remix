@@ -366,7 +366,7 @@ namespace dxvk {
     }
   }
 
-  VkExtent3D RtxContext::onInjectRtxFrameBegin(const VkExtent3D& upscaledExtent) {
+  void RtxContext::onInjectRtxFrameBegin(const VkExtent3D& downscaledExtent, const VkExtent3D& upscaledExtent) {
     auto logRenderPassRaytraceModeRayQuery = [=](const char* renderPassName, auto mode) {
       switch (mode) {
       case decltype(mode)::RayQuery:
@@ -419,15 +419,6 @@ namespace dxvk {
       m_resetHistory = true;
     }
 
-    // Calculate extents based on if DLSS is enabled or not
-    VkExtent3D downscaledExtent = setDownscaleExtent(upscaledExtent);
-
-    if (!getResourceManager().validateRaytracingOutput(downscaledExtent, upscaledExtent)) {
-      Logger::debug("Raytracing output resources were not available to use this frame, so we must re-create inline.");
-
-      resetScreenResolution(upscaledExtent);
-    }
-
     const RtCamera& mainCamera = getSceneManager().getCamera();
     m_resetHistory = m_resetHistory || mainCamera.isViewHistoryInvalidated(m_device->getCurrentFrameId());
 
@@ -448,7 +439,7 @@ namespace dxvk {
 
     // Call onFrameBegin callbacks for RtxPases
     // Note: this needs to be called after resetScreenResolution() call in a frame
-    // since an RtxPass may alias some of its resources with the ones created in createRaytracingOutput()
+    // since an RtxPass may alias some of its resources with the ones created in Resources::onResize()
     getResourceManager().onFrameBegin(this, getCommonObjects()->getTextureManager(), getSceneManager(), downscaledExtent,
                                       upscaledExtent, m_resetHistory, mainCamera.isCameraCut());
 
@@ -472,8 +463,6 @@ namespace dxvk {
         dlss.release();
       }
     }
-
-    return downscaledExtent;
   }
 
   void RtxContext::onInjectRtxFrameEnd(bool rayTracedThisFrame) {
@@ -671,6 +660,16 @@ namespace dxvk {
         takeScreenshot("orgImage", targetImage);
       }
 
+      // A resize flushes the command list.
+      // It runs before the scene's textures are tracked on that list, because the frame's descriptors refer to them.
+      const VkExtent3D downscaledExtent = setDownscaleExtent(targetImage->info().extent);
+
+      if (!getResourceManager().validateRaytracingOutput(downscaledExtent, targetImage->info().extent)) {
+        Logger::debug("Raytracing output resources were not available to use this frame, so we must re-create inline.");
+
+        resetScreenResolution(targetImage->info().extent);
+      }
+
       RtxParticleSystemManager& particles = m_device->getCommon()->metaParticleSystem();
       particles.submitDrawState(this);
 
@@ -701,7 +700,7 @@ namespace dxvk {
       // If we really don't have any RT to do, just bail early (could be UI/menus rendering)
       if (getSceneManager().hasRenderableScene()) {
 
-        VkExtent3D downscaledExtent = onInjectRtxFrameBegin(targetImage->info().extent);
+        onInjectRtxFrameBegin(downscaledExtent, targetImage->info().extent);
         rasterizePendingExternalSkyDraws();
 
         Resources::RaytracingOutput& rtOutput = getResourceManager().getRaytracingOutput();
@@ -2444,8 +2443,7 @@ namespace dxvk {
       if (!enoughTimeHasPassedToDestroy()) {
         // create and schedule picking to the next frame
         auto thisRef = Rc<DxvkContext> { this };
-        rtOutput.m_primaryObjectPicking =
-          Resources::createImageResource(thisRef, "primary object picking", srcExtent, VK_FORMAT_R32_UINT);
+        rtOutput.m_primaryObjectPicking = Resources::createObjectPickingImage(thisRef, srcExtent);
         Logger::debug("Object picking image was created");
       }
       return;

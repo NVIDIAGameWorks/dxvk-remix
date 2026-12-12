@@ -98,6 +98,9 @@ namespace dxvk {
     static void ReleaseTexture(const XXH64_hash_t hash);
     static bool checkHotkeyState(const VirtualKeys& virtKeys, const bool allowContinuousPress = false);
     static void SetFogStates(const fast_unordered_cache<FogState>& fogStates, XXH64_hash_t usedFogHash);
+    // Shows a message in the HUD for a few seconds. A message with the same text replaces the earlier one.
+    // Safe to call from any thread.
+    static void showToast(const std::string& text, const std::string& subText);
 
     void switchMenu(UIType type, bool force = false);
     

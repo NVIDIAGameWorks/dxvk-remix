@@ -308,7 +308,8 @@ namespace dxvk {
 
     bool hasDLFGFailed() const;
     // The swapchain replaces the DLFG presenter on its next present.
-    void markDLFGFailed() { m_hasDLFGFailed = true; }
+    // Tells the user the first time, and again only after a preset change has retried frame generation.
+    void markDLFGFailed();
 
     bool supportsPresentMetering() const;
 

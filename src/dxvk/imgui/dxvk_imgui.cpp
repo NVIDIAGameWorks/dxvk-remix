@@ -20,12 +20,17 @@
 * DEALINGS IN THE SOFTWARE.
 */
 
+#include <algorithm>
 #include <cassert>
+#include <chrono>
+#include <mutex>
 #include <tuple>
 #include <string>
 #include <sstream>
 #include <iomanip>
 #include <optional>
+#include <vector>
+#include <nvapi.h>
 #include <NVIDIASansMd.ttf.h>
 #include <NVIDIASansBd.ttf.h>
 #include <RobotoMonoRg.ttf.h>
@@ -1214,11 +1219,42 @@ namespace dxvk {
   }
 
   struct HudMessage {
-    HudMessage(const std::string& text, const std::optional<std::string>& subText) : text{ text }, subText{ subText } {}
+    HudMessage(const std::string& text, const std::optional<std::string>& subText, bool animated = true)
+      : text{ text }, subText{ subText }, animated{ animated } {}
 
     std::string text;
     std::optional<std::string> subText;
+    // Animated messages end in a dot sequence that shows work in progress.
+    bool animated;
   };
+
+  namespace {
+    struct Toast {
+      std::string text;
+      std::string subText;
+      std::chrono::steady_clock::time_point expiry;
+    };
+
+    constexpr std::chrono::seconds kToastDuration { 10 };
+
+    std::mutex s_toastMutex;
+    std::vector<Toast> s_toasts;
+  }
+
+  void ImGUI::showToast(const std::string& text, const std::string& subText) {
+    const auto expiry = std::chrono::steady_clock::now() + kToastDuration;
+    std::lock_guard<std::mutex> lock(s_toastMutex);
+
+    for (Toast& toast : s_toasts) {
+      if (toast.text == text) {
+        toast.subText = subText;
+        toast.expiry = expiry;
+        return;
+      }
+    }
+
+    s_toasts.push_back(Toast { text, subText, expiry });
+  }
 
   void ImGUI::showHudMessages(const Rc<DxvkContext>& ctx) {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -1292,6 +1328,20 @@ namespace dxvk {
       hudMessages.emplace_back("Loading enhancements", replacementLoadingSubtext);
     }
 
+    // Add toasts that have not expired
+
+    {
+      const auto currentTime = std::chrono::steady_clock::now();
+      std::lock_guard<std::mutex> lock(s_toastMutex);
+
+      s_toasts.erase(std::remove_if(s_toasts.begin(), s_toasts.end(),
+        [&](const Toast& toast) { return toast.expiry <= currentTime; }), s_toasts.end());
+
+      for (const Toast& toast : s_toasts) {
+        hudMessages.emplace_back(toast.text, toast.subText, false);
+      }
+    }
+
     // Draw Hud Messages
 
     if (!hudMessages.empty()) {
@@ -1315,7 +1365,8 @@ namespace dxvk {
         std::chrono::duration_cast<std::chrono::milliseconds>(hudMessageDisplayDuration).count()
       };
       // Note: Generates a looping set of values in the range [1, 3] based on the time and the duration of each dot.
-      const auto dotSequenceLength{ (hudMessageDisplayMilliseconds / hudMessageAnimatedDotDurationMilliseconds()) % 3 + 1 };
+      const auto dotDurationMilliseconds{ std::max(1u, hudMessageAnimatedDotDurationMilliseconds()) };
+      const auto dotSequenceLength{ (hudMessageDisplayMilliseconds / dotDurationMilliseconds) % 3 + 1 };
 
       ImGui::SetNextWindowPos(ImVec2(0, viewport->Size.y), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
       // Note: 368 pixels chosen as a minimum width for the message box width to ensure the current length of text has enough space
@@ -1337,7 +1388,9 @@ namespace dxvk {
           constexpr auto dotSequence{ "..." };
           std::string animatedMessageText{ message.text };
 
-          animatedMessageText.append(dotSequence, dotSequenceLength);
+          if (message.animated) {
+            animatedMessageText.append(dotSequence, dotSequenceLength);
+          }
 
           // Add a large main text and smaller sub text for each message
 

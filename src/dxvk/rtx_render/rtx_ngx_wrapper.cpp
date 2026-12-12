@@ -56,8 +56,10 @@
 
 #include "rtx_resources.h"
 #include "rtx_semaphore.h"
+#include "../imgui/dxvk_imgui.h"
 
 #include <dxvk_device.h>
+#include <dxvk_memory_diagnostics.h>
 
 #define NGX_CALL(...) ngxCall([&] { return (__VA_ARGS__); })
 
@@ -107,6 +109,25 @@ namespace dxvk
       return std::string(buf);
     }
 
+    // Returns true when an allocation recently ran out of video memory, or the driver reports a device-local heap over budget.
+    bool isVideoMemoryShort(const DxvkDevice* pDevice) {
+      if (DxvkMemoryDiagnostics::get().hadVideoMemoryExhaustion(DxvkMemoryDiagnostics::nowMs())) {
+        return true;
+      }
+
+      const DxvkAdapterMemoryInfo memoryInfo = pDevice->adapter()->getMemoryHeapInfo();
+
+      for (uint32_t i = 0; i < memoryInfo.heapCount; i++) {
+        const DxvkAdapterMemoryHeapInfo& heap = memoryInfo.heaps[i];
+
+        if ((heap.heapFlags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && heap.memoryAllocated > heap.memoryBudget) {
+          return true;
+        }
+      }
+
+      return false;
+    }
+
     NVSDK_NGX_Resource_VK ViewToResourceVK(const Rc<DxvkImageView>& view, bool isUAV) {
       VkImageView imageView = view->handle();
       auto info = view->image()->info();
@@ -132,6 +153,14 @@ namespace dxvk
       }
       return pContext;
     }
+  }
+
+  void showNGXFeatureFailure(const DxvkDevice* pDevice, const std::string& title, const std::string& action) {
+    const std::string subText = isVideoMemoryShort(pDevice)
+      ? action + "\nLikely cause: Video memory is full. See the log file."
+      : action + "\nSee the log file for details.";
+
+    ImGUI::showToast(title, subText);
   }
 
   void NVSDK_CONV NVSDK_NGX_AppLogCallback(const char* message, NVSDK_NGX_Logging_Level loggingLevel, NVSDK_NGX_Feature sourceComponent) {
@@ -607,7 +636,7 @@ namespace dxvk
     releaseNGXFeature();
   }
 
-  void NGXDLSSContext::initialize(Rc<DxvkContext> renderContext,
+  bool NGXDLSSContext::initialize(Rc<DxvkContext> renderContext,
                                   uint32_t maxRenderSize[2],
                                   uint32_t displayOutSize[2],
                                   bool isContentHDR,
@@ -657,8 +686,11 @@ namespace dxvk
 
     if (NVSDK_NGX_FAILED(result)) {
       Logger::warn(str::format("Failed to create DLSS feature: ", resultToString(result)));
-      return;
+      releaseNGXFeature();
+      return false;
     }
+
+    return true;
   }
 
   void NGXDLSSContext::releaseNGXFeature() {
@@ -754,7 +786,7 @@ namespace dxvk
     releaseNGXFeature();
   }
 
-  void NGXRayReconstructionContext::initialize(Rc<DxvkContext> renderContext,
+  bool NGXRayReconstructionContext::initialize(Rc<DxvkContext> renderContext,
                                   uint32_t maxRenderSize[2],
                                   uint32_t displayOutSize[2],
                                   bool isContentHDR,
@@ -815,8 +847,11 @@ namespace dxvk
 
     if (NVSDK_NGX_FAILED(result)) {
       Logger::err(str::format("Failed to create DLSS-RR feature: ", resultToString(result)));
-      return;
+      releaseNGXFeature();
+      return false;
     }
+
+    return true;
   }
 
   void NGXRayReconstructionContext::releaseNGXFeature() {
