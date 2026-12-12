@@ -555,7 +555,7 @@ struct NEECell
 
     // Conditionally use uniform sampling to ensure unbiasedness
     float uniformProbability = totalWeight > 0.0 ? cb.neeCacheArgs.uniformSamplingProbability : 1.0;
-    if (uniformRandomNumber.x <= uniformProbability)
+    if (uniformRandomNumber.x < uniformProbability)
     {
       lightIdx = uniformLightIdx;
       chosenWeight = uniformWeight;
@@ -682,7 +682,7 @@ struct NEECell
       candidate = getCandidate(i);
       pdf = candidate.getSampleProbability();
       cdf += pdf;
-      if (sampleThreshold <= cdf)
+      if (sampleThreshold < cdf)
       {
         return candidate;
       }

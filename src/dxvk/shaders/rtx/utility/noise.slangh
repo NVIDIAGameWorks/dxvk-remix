@@ -1,5 +1,5 @@
 /*
-* Copyright (c) 2023-2024, NVIDIA CORPORATION. All rights reserved.
+* Copyright (c) 2023-2026, NVIDIA CORPORATION. All rights reserved.
 *
 * Permission is hereby granted, free of charge, to any person obtaining a
 * copy of this software and associated documentation files (the "Software"),
@@ -214,6 +214,9 @@ RNG createRNGAnywhere(uint temporalIdx, uint offset)
   return createRNG(pixelIdx, temporalIdx, offset);
 }
 
+// The blue noise texture is 8-bit, so it holds 256 distinct values.
+static const float kBlueNoiseValueCount = 256.0f;
+
 // Samples a floating point noise value from the RNG. Returned range is [0, 1)
 // Note: This is a scalar (1D) sample value, ideally it should only be used for uncorrelated 1D scalar samples, not samples
 // within 2 or 3 dimensional space (e.g. direction vectors, BSDF sample inputs, etc). Currently we have no way to actually
@@ -232,8 +235,15 @@ float getNextSampleBlueNoise(inout RNG rng)
                                             (rng.pixelIdx.y + seedOffset.y) & 127, 
                                             (rng.temporalIdx) & (RNG_SEED_FRAME_RANGE - 1)), 
                                             0).r;
-  const float quantum = 1.0f / 255.0f;
   // unorm blue noise texture returns values in the range [0, 1], make sure to never return 1.0 exactly
   // as a number of sampling strategies use a [0, 1) range.
-  return min(value, 1.0f - quantum);
+  // Remapping to n / 256 does that while keeping the 256 values evenly spaced.
+  return value * ((kBlueNoiseValueCount - 1.0f) / kBlueNoiseValueCount);
+}
+
+// Returns the rate at which getNextSampleBlueNoise(rng) < probability passes, a multiple of 1 / 256.
+// Divide by this rather than by probability, so passing samples are weighted by the rate they actually pass.
+float calculateBlueNoisePassProbability(float probability)
+{
+  return ceil(probability * kBlueNoiseValueCount) / kBlueNoiseValueCount;
 }

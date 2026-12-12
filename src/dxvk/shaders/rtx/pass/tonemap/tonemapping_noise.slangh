@@ -1,5 +1,5 @@
 /*
-* Copyright (c) 2024, NVIDIA CORPORATION. All rights reserved.
+* Copyright (c) 2024-2026, NVIDIA CORPORATION. All rights reserved.
 *
 * Permission is hereby granted, free of charge, to any person obtaining a
 * copy of this software and associated documentation files (the "Software"),
@@ -60,7 +60,9 @@ float3 ditherTo8Bit(
   // Dither the color value
 
   // Note: Convert from [0, 1) to [-0.5 / 255, 0.5 / 255)
-  const float adjustment = (getNextSampleBlueNoise(rng) - 0.5f) / 255.0f;
+  // Blue noise takes the 256 values n / 256, so their midpoint is 127.5 / 256 rather than 0.5.
+  const float midpoint = 127.5f / 256.0f;
+  const float adjustment = (getNextSampleBlueNoise(rng) - midpoint) / 255.0f;
 
   return value + float3(adjustment);
 }
