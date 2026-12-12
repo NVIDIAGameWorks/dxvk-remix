@@ -24,6 +24,13 @@
 #include "rtx/pass/sparse_rendering/sparse_rendering.h"
 #include "rtx/pass/sparse_rendering/active_pixel_mask_binding_indices.h"
 
+// Bounds the division by the layer transmittance. Below it the layers dominate the pixel, and the noiseless share
+// keeps the signal small anyway.
+static const float kMinLayerTransmittance = 0.1f;
+
+// Reserve zero in the R8 transmittance texture for an invalid transmission path.
+static const float kMinEncodedPsrTransmittance = 1.0f / 255.0f;
+
 // Expects: input pixelCoordinate is within the ray tracing resolution
 // Expects: this is called when sparse rendering mode is enabled
 bool isActivePixelFromMask(Texture2D<uint> ActivePixelMask, uvec2 pixelCoordinate)
@@ -68,4 +75,145 @@ bool usesPrimaryRayMissFlag(SparseRenderingArgs args)
 {
   return args.mode != SparseRenderingMode::Off &&
          (!bool(args.enableSparsePrimaryRayMissComposition) || !bool(args.enableSparseVolumetricsPrimaryMiss));
+}
+
+// Marks a sky pixel in the importance image. Sky pixels take no samples while the sky is rendered densely.
+static const float kSkyPixelImportance = -1.0f;
+// Marks a pixel whose samples cannot change the image while smoothingSkipsUnsampled is set.
+// It takes the rate of importance 0, and the blurs leave it out of its neighbors' averages.
+static const float kUnsampledPixelImportance = -3.0f;
+// Marks such a pixel in the signal importance, from which the importance pass reprojects kUnsampledPixelImportance.
+static const float kUnsampledSignalImportance = -1.0f;
+// Bounds the depth difference, as a share of the larger depth, within which depth-aware blurs average a tap with the center.
+static const float kSmoothingDepthTolerance = 0.1f;
+// Bounds the depth that the importance pass writes for the blurs, so it stays finite in a 16-bit float.
+static const float kMaxSmoothingDepth = 65000.0f;
+
+bool isSkyPixelImportance(float importance)
+{
+  return importance == kSkyPixelImportance;
+}
+
+bool isUnsampledPixelImportance(float importance)
+{
+  return importance == kUnsampledPixelImportance;
+}
+
+// Returns whether a pixel is left out of the importance blurs, because it is sky or unsampled.
+// Sky pixels are also left out of the importance sums. An unsampled pixel counts there as importance 0.
+bool isExcludedPixelImportance(float importance)
+{
+  return importance < 0.0f;
+}
+
+bool matchesSmoothingDepth(float depth, float centerDepth)
+{
+  return abs(depth - centerDepth) <= kSmoothingDepthTolerance * max(depth, centerDepth);
+}
+
+// Returns the width of the square blocks of pixels that the importance images hold one texel of, 1 or 2.
+// All pixels of a block take the block's importance and therefore its sampling rate.
+uint calculateImportanceBlockWidth(SparseRenderingArgs args)
+{
+  return 1u << args.importanceBlockShift;
+}
+
+// Returns the resolution of the importance images from the pixel resolution. See calculateImportanceBlockWidth.
+uint2 calculateImportanceResolution(uint2 resolution, SparseRenderingArgs args)
+{
+  return (resolution + calculateImportanceBlockWidth(args) - 1u) >> args.importanceBlockShift;
+}
+
+// Returns the texel of the importance images that holds a pixel's block.
+uint2 calculateImportanceTexel(uint2 pixelCoordinate, SparseRenderingArgs args)
+{
+  return pixelCoordinate >> args.importanceBlockShift;
+}
+
+// Returns the number of a block's pixels along each axis that lie on screen.
+uint2 calculateImportanceBlockSize(uint2 blockCoordinate, uint2 resolution, SparseRenderingArgs args)
+{
+  return min(resolution - (blockCoordinate << args.importanceBlockShift), uint2(calculateImportanceBlockWidth(args)));
+}
+
+// Returns the number of a block's pixels that lie on screen, which its importance counts for in the sums.
+uint calculateImportanceBlockPixelCount(uint2 blockCoordinate, uint2 resolution, SparseRenderingArgs args)
+{
+  const uint2 blockSize = calculateImportanceBlockSize(blockCoordinate, resolution, args);
+  return blockSize.x * blockSize.y;
+}
+
+bool usesShadowEdgeImportance(SparseRenderingArgs args)
+{
+  return args.mode == SparseRenderingMode::Importance && args.shadowEdgeWeight > 0.0f &&
+         args.hasValidHistory && !args.resetTemporalVarianceAccumulation;
+}
+
+// Keeps excluded markers while capping the sum exactly as a single importance signal.
+float combineImportance(float importance, float shadowImportance)
+{
+  if (isExcludedPixelImportance(importance)) {
+    return importance;
+  }
+
+  const float combinedImportance = importance + shadowImportance;
+  return clamp(isfinite(combinedImportance) ? combinedImportance : 100.0f, 0.0f, 100.0f);
+}
+
+// Returns the blurred importance unchanged, because the importance blur already added the shadow edge term to it.
+float loadCombinedImportance(
+  Texture2D<float> importanceTexture, Texture2D<float> shadowTexture, uvec2 blockCoordinate, SparseRenderingArgs args)
+{
+  const float importance = importanceTexture[blockCoordinate];
+  if (isExcludedPixelImportance(importance) || !usesShadowEdgeImportance(args) || args.importanceIncludesShadowEdges) {
+    return importance;
+  }
+
+  return combineImportance(importance, shadowTexture[blockCoordinate]);
+}
+
+// Holds the pixel count and the clamped target rate that the importance rescale spreads the sampling budget over.
+struct ImportanceRescaleBudget
+{
+  float numPixels;
+  float clampedTargetRate;
+};
+
+// Sky pixels that take no samples are left out, and their share of the budget goes to the other pixels,
+// so the number of active pixels stays what the target rate asks for.
+ImportanceRescaleBudget calculateImportanceRescaleBudget(SparseRenderingArgs args, ImportanceReduction reduction)
+{
+  const float sampleBudget = args.pixelSamplingRate * args.renderNumPixels;
+
+  ImportanceRescaleBudget budget;
+  budget.numPixels = max(args.renderNumPixels - float(reduction.skyPixelCount), 0.0f);
+
+  float targetRate = args.pixelSamplingRate;
+  if (budget.numPixels > 0.0f)
+  {
+    targetRate = sampleBudget / budget.numPixels;
+  }
+
+  budget.clampedTargetRate = clamp(targetRate, args.minPerPixelSamplingRate, args.maxPerPixelSamplingRate);
+  return budget;
+}
+
+// Standard rescale: rate = importance * factor + minRate, with factor chosen so the
+// mean importance maps to the target average.
+float calculateStandardRescaleFactor(float importanceSum, ImportanceRescaleBudget budget, SparseRenderingArgs args)
+{
+  const float rateBudget = budget.clampedTargetRate - args.minPerPixelSamplingRate;
+  return (importanceSum > 0.0f) ? (rateBudget * budget.numPixels / importanceSum) : 0.0f;
+}
+
+// Importance at or above this produces a standard rate of at least maxPerPixelSamplingRate.
+float calculateStandardClampImportanceLimit(float importanceSum, ImportanceRescaleBudget budget, SparseRenderingArgs args)
+{
+  const float factor = calculateStandardRescaleFactor(importanceSum, budget, args);
+  const float range = args.maxPerPixelSamplingRate - args.minPerPixelSamplingRate;
+  if (factor <= 0.0f || range <= 0.0f)
+  {
+    return 0.0f;
+  }
+  return range / factor;
 }

@@ -55,14 +55,16 @@ Full guide: `documentation/CONTRIBUTING-style-guide.md`
   - Pointers: `p` prefix (e.g. `pInput`, `m_pPointer`)
   - Variables and functions: `camelCase`
   - Functions: Prefer short verb + object names aligned with the subsystem; avoid encoding implementation steps in the identifier (see `documentation/CONTRIBUTING-style-guide.md`, Naming Conventions).
+  - Getters: Prefix a function that only returns a stored value, a constant, or one of several constants chosen by a flag with `get`. Use `calculate` only for functions that compute their result with more than a simple return.
   - Constants: `k` prefix and camelCase, i.e. `kConstantName`
   - Macros and defines: `UPPER_CASE`
   - Classes and structs: `PascalCase`
 - **Struct member ordering**: Place embedded struct members at the top of the containing struct, before scalar and vector fields, to make alignment and padding easier to manage. Follow the pattern in `RaytraceArgs`.
 - **Conditions**: 
   - Prefer direct comparisons and positive predicates when they make a condition easier to read. For example, prefer `any(uv < 0.0f)` over `!all(uv >= 0.0f)` when equivalent. Preserve floating-point edge-case handling, including explicit NaN rejection when needed.
-  - Test an integer flag by referencing the variable on its own, `if (flag)`, not `if (flag != 0)`. Applies to C++ and Slang, including `uint` flags in constant buffers. Bit tests like `(flags & kSomeBit) != 0` are unaffected.
-  - When setting a `uint` flag in a shader constant buffer argument struct from a `bool`, assign it directly, `args.flag = enable;`, not `args.flag = enable ? 1u : 0u;`.
+  - Test an integer flag by referencing the variable on its own, `if (flag)`, not `if (flag != 0)` or `if (bool(flag))`. This applies to every condition, including ternaries, in C++ and Slang, including `uint` flags in constant buffers. Bit tests like `(flags & kSomeBit) != 0` are unaffected.
+  - In C++, convert a `bool` to an integer of 1 or 0 implicitly, in assignments, initializations and return values alike: `args.flag = enable;` and `return a && b;`, not `enable ? 1u : 0u` or `a && b ? 1u : 0u`. This includes `uint` flags in shader constant buffer argument structs.
+  - Represent a setting with several named values as an `enum class`, and compare it against the enumerators, never against integer literals. When shaders read it, declare the enum in the shared C++/Slang header, as `SparseRenderingMode` is.
   - Put subjects first. Good: `if (pData == nullptr)`, Bad: `if (nullptr == pData)`.
   - Break long or complex ternaries after the condition, with `? A` and `: B` on the two following lines, each indented one level. Keep short ones on one line.
 - **Includes**: Place them at the start of the file, after the copyright header, never partway through the code. Standard library first, then third-party, then local. Separate groups with blank lines.

@@ -27,6 +27,7 @@ This document outlines our project's C++ code formatting standards, commenting s
 -  **Macros and defines**: UPPER_CASE
 - **Class and struct names**: PascalCase
 - **Functions**: Prefer a short **verb + object** name that matches vocabulary in the same subsystem (e.g. `registerCamera`, `mergeInstanceHeuristics`). Do not spell out mechanics (which container, per-frame reset); put that in a comment on the definition or call site.
+- **Getters**: Name a function that only returns a value with `get`, as in `getBlockPixelCount`. That includes a stored value, a constant, or one of several constants chosen by a flag or a compile-time switch. Reserve `calculate` for functions that compute their result with more than a simple return.
 
   ```cpp
   class Example {
@@ -66,7 +67,7 @@ This document outlines our project's C++ code formatting standards, commenting s
 
 ### Conditions
 
-- **Truthiness Checks**: Test an integer flag by referencing the variable on its own rather than comparing it against zero. This applies to C++ and to Slang, including `uint` flags in shader constant buffers.
+- **Truthiness Checks**: Test an integer flag by referencing the variable on its own rather than comparing it against zero or casting it to `bool`. This applies to every condition, including ternaries, in C++ and in Slang, including `uint` flags in shader constant buffers.
 
   ```cpp
   // Good
@@ -78,18 +79,35 @@ This document outlines our project's C++ code formatting standards, commenting s
   if (flag != 0) {
     // ...
   }
+  value = bool(flag) ? a : b;
   ```
 
   Comparisons against a value other than zero, and bit tests such as `(flags & kSomeBit) != 0`, are unaffected.
 
-- **Shader Argument Flags**: When setting a `uint` flag in a shader constant buffer argument struct from a `bool`, assign the `bool` directly. The conversion already yields 1 or 0, so a ternary is redundant.
+- **Bool to Integer Conversions**: In C++, when a `bool` becomes an integer of value 1 or 0, convert it implicitly. This covers assignments, such as `uint` flags in shader constant buffer argument structs, initializations and return values. The conversion already yields 1 or 0, so a ternary is redundant.
 
   ```cpp
   // Good
   args.enableFeature = Options::enableFeature();
+  return usesBlocks && halfResolution;
 
   // Bad
   args.enableFeature = Options::enableFeature() ? 1u : 0u;
+  return usesBlocks && halfResolution ? 1u : 0u;
+  ```
+
+- **Modes**: Represent a setting with several named values as an `enum class`, and compare it against the enumerators, never against integer literals. When shaders read it, declare the enum in the shared C++/Slang header, as `SparseRenderingMode` is in `sparse_rendering.h`.
+
+  ```cpp
+  // Good
+  if (args.leanPassMode == LeanPassMode::RotatePerBlock) {
+    // ...
+  }
+
+  // Bad
+  if (args.leanPassMode == 2) {
+    // ...
+  }
   ```
 
 - **Subject First**: Put the subject (the variable being tested) on the left of the operator.

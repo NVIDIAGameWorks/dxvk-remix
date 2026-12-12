@@ -799,6 +799,17 @@ namespace RemixGui {
     ImGui::Dummy(ImVec2(0, 12));
   }
 
+  void LabelText(const char* label, const char* fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    withLabeledRow(label, [&]() {
+      AlignTextToFramePadding();
+      TextV(fmt, args);
+      return false;
+    });
+    va_end(args);
+  }
+
   bool ColorEdit3(const char* label, float col[3], ImGuiColorEditFlags flags) {
     return withLabeledRow(label, [&]() {
       SetNextItemWidth(GetRowFieldWidth());

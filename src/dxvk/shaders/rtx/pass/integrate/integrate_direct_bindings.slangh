@@ -100,11 +100,24 @@ Texture2D<float4> PrimaryWorldPositionWorldTriangleNormal;
 [[vk::binding(INTEGRATE_DIRECT_BINDING_PRIMARY_POSITION_ERROR_INPUT)]]
 Texture2D<float> PrimaryPositionError;
 
+// Holds the attenuation of the path to the primary surface, including a PSR path's. It is read only at PSR pixels while shadowEdgeUsesReflectedLight is set.
+[[vk::binding(INTEGRATE_DIRECT_BINDING_PRIMARY_ATTENUATION_INPUT)]]
+Texture2D<uint> PrimaryAttenuation;
+
+// Holds the transmittance of the layers in front of the primary hit. See storeLayerTransmittance.
+[[vk::binding(INTEGRATE_DIRECT_BINDING_SPARSE_LAYER_TRANSMITTANCE_INPUT)]]
+Texture2D<float> SparseLayerTransmittance;
+
 [[vk::binding(INTEGRATE_DIRECT_BINDING_PRIMARY_RTXDI_RESERVOIR)]]
 RWStructuredBuffer<RTXDI_PackedReservoir> RtxdiReservoirBuffer;
 
 [[vk::binding(INTEGRATE_DIRECT_BINDING_PRIMARY_RTXDI_ILLUMINANCE_OUTPUT)]]
 RWTexture2D<float> PrimaryRtxdiIlluminance;
+
+// Holds the luminance of the direct light the primary surface reflects, for sparse rendering's shadow edge visibility.
+// It is bound only while cb.sparseRenderingArgs.shadowEdgeUsesReflectedLight is set.
+[[vk::binding(INTEGRATE_DIRECT_BINDING_SPARSE_DIRECT_REFLECTED_LUMINANCE_OUTPUT)]]
+RWTexture2D<float> SparseDirectReflectedLuminance;
 
 [[vk::binding(INTEGRATE_DIRECT_BINDING_NEE_CACHE)]]
 ByteAddressBuffer NeeCache;

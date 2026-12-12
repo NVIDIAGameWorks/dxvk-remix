@@ -68,6 +68,8 @@ namespace dxvk {
         TEXTURE2D(INTEGRATE_DIRECT_BINDING_PRIMARY_CONE_RADIUS_INPUT)
         TEXTURE2D(INTEGRATE_DIRECT_BINDING_PRIMARY_WORLD_POSITION_WORLD_TRIANGLE_NORMAL_INPUT)
         TEXTURE2D(INTEGRATE_DIRECT_BINDING_PRIMARY_POSITION_ERROR_INPUT)
+        TEXTURE2D(INTEGRATE_DIRECT_BINDING_PRIMARY_ATTENUATION_INPUT)
+        TEXTURE2D(INTEGRATE_DIRECT_BINDING_SPARSE_LAYER_TRANSMITTANCE_INPUT)
         TEXTURE2D(INTEGRATE_DIRECT_BINDING_SHARED_SHADOW_TERMINATOR_FIX_INPUT)
         RW_STRUCTURED_BUFFER(INTEGRATE_DIRECT_BINDING_PRIMARY_RTXDI_RESERVOIR)
 
@@ -89,6 +91,7 @@ namespace dxvk {
         RW_TEXTURE2D(INTEGRATE_DIRECT_BINDING_SECONDARY_COMBINED_DIFFUSE_LOBE_RADIANCE_OUTPUT)
         RW_TEXTURE2D(INTEGRATE_DIRECT_BINDING_SECONDARY_COMBINED_SPECULAR_LOBE_RADIANCE_OUTPUT)
         RW_TEXTURE2D(INTEGRATE_DIRECT_BINDING_PRIMARY_RTXDI_ILLUMINANCE_OUTPUT)
+        RW_TEXTURE2D(INTEGRATE_DIRECT_BINDING_SPARSE_DIRECT_REFLECTED_LUMINANCE_OUTPUT)
 
         STRUCTURED_BUFFER(INTEGRATE_DIRECT_BINDING_NEE_CACHE)
         STRUCTURED_BUFFER(INTEGRATE_DIRECT_BINDING_NEE_CACHE_SAMPLE)
@@ -177,6 +180,8 @@ namespace dxvk {
     ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_PRIMARY_CONE_RADIUS_INPUT, rtOutput.m_primaryConeRadius.view, nullptr);
     ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_PRIMARY_WORLD_POSITION_WORLD_TRIANGLE_NORMAL_INPUT, rtOutput.getCompactedPrimaryWorldPositionWorldTriangleNormal().view(Resources::AccessType::Read), nullptr);
     ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_PRIMARY_POSITION_ERROR_INPUT, rtOutput.m_primaryPositionError.view, nullptr);
+    ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_PRIMARY_ATTENUATION_INPUT, rtOutput.m_primaryAttenuation.view, nullptr);
+    ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_SPARSE_LAYER_TRANSMITTANCE_INPUT, rtOutput.m_sparseRenderingLayerTransmittance.view, nullptr);
     ctx->bindResourceBuffer(INTEGRATE_DIRECT_BINDING_PRIMARY_RTXDI_RESERVOIR, rtOutput.m_rtxdiReservoirBuffer.slice(Resources::AccessType::ReadWrite, RtxOptions::useRTXDI()));
 
     ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_SECONDARY_WORLD_SHADING_NORMAL_INPUT, rtOutput.m_secondaryWorldShadingNormal.view, nullptr);
@@ -204,6 +209,8 @@ namespace dxvk {
       rtxdiIlluminanceAllocated
       ? rtOutput.getCurrentRtxdiIlluminance().view(Resources::AccessType::Write)
       : nullptr, nullptr);
+    ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_SPARSE_DIRECT_REFLECTED_LUMINANCE_OUTPUT,
+      rtOutput.m_sparseRenderingDirectReflectedLuminance.view, nullptr);
     ctx->bindResourceBuffer(INTEGRATE_DIRECT_BINDING_NEE_CACHE, DxvkBufferSlice(rtOutput.m_neeCache, 0, rtOutput.m_neeCache->info().size));
     ctx->bindResourceBuffer(INTEGRATE_DIRECT_BINDING_NEE_CACHE_SAMPLE, DxvkBufferSlice(rtOutput.m_neeCacheSample, 0, rtOutput.m_neeCacheSample->info().size));
     ctx->bindResourceBuffer(INTEGRATE_DIRECT_BINDING_NEE_CACHE_TASK, DxvkBufferSlice(rtOutput.m_neeCacheTask, 0, rtOutput.m_neeCacheTask->info().size));

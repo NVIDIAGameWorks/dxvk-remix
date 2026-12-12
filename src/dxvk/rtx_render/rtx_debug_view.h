@@ -65,6 +65,7 @@ namespace dxvk {
     uint32_t getDebugViewIndex() const;
     uint32_t getCompositeDebugViewIndex() const;
     void setDebugViewIndex(uint32_t debugViewIndex);
+    bool shouldRunDispatchPostCompositePass() const;
 
     // GPU Print
     static struct GpuPrint {
@@ -96,7 +97,6 @@ namespace dxvk {
     void dispatchDebugViewInternal(Rc<RtxContext> ctx, Rc<DxvkSampler> nearestSampler, Rc<DxvkSampler> linearSampler, DebugViewArgs& debugViewArgs, Rc<DxvkBuffer>& debugViewConstantBuffer, const Resources::RaytracingOutput& rtOutput, DxvkObjects& common);
     void dispatchPostprocess(Rc<RtxContext> ctx, DebugViewArgs& debugViewArgs, Rc<DxvkBuffer>& debugViewConstantBuffer, const Resources::RaytracingOutput& rtOutput);
     void dispatchRenderToOutput(Rc<RtxContext> ctx, DebugViewArgs& debugViewArgs, Rc<DxvkBuffer>& debugViewConstantBuffer, const Resources::RaytracingOutput& rtOutput);
-    bool shouldRunDispatchPostCompositePass() const;
     Rc<DxvkShader> getDebugViewShader() const;
 
     Rc<DxvkBuffer> m_debugViewConstants;
@@ -207,6 +207,7 @@ namespace dxvk {
                "Replaces composite output with debug view output that is generated right after composition pass.\n"
                "Allows for debug view output to get the post composition pipeline applied to it, such as upscaling and postprocessing actions).\n"
                "Note any Debug Views having data set post Composite pass require this setting to be disabled to work.\n"
+               "Sparse rendering's temporal variance map does not update while this replaces the output, so Importance mode runs without it.\n"
                "When disabled Debug View output is generated close to the end of RTX pipeline (after postprocessing and upscaling).");
     RTX_OPTION_ENV("rtx.debugView", bool, overlayOnTopOfRenderOutput, false, "RTX_DEBUG_VIEW_OVERLAY_ON_TOP_OF_RENDER_OUTPUT",
                "Enables the debug view to be overlayed directly on top of the rendered output.\n"

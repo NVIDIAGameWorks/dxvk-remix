@@ -25,7 +25,62 @@
 #include "rtx/pass/sparse_rendering/per_pixel_rate.slangh"
 #include "rtx/pass/sharc/sharc_update_grid.slangh"
 
+// Inputs
+
+layout(binding = ACTIVE_PIXEL_MASK_BINDING_IMPORTANCE_REDUCTION_BUFFER_INPUT)
+StructuredBuffer<ImportanceReduction> ImportanceReductionBuffer;
+
+// Holds the combined importance that clamping_sums.comp.slang writes.
+layout(binding = ACTIVE_PIXEL_MASK_BINDING_COMBINED_IMPORTANCE_INPUT)
+Texture2D<float> CombinedImportance;
+
+// Rescales a per-pixel importance value so the on-screen average sampling probability matches the target rate,
+// subject to per-pixel rate clamps [minPerPixelSamplingRate, maxPerPixelSamplingRate].
+// The standard rescale is rate = importance * factor + minRate.
+// Pixels that would exceed maxRate are clamped, and the leftover budget is added as a constant to the other pixels' importance.
+// clamping_sums.comp.slang fills nonClampedCount and excessImportance.
+// Sky pixels that take no samples are left out of the pixel count and the sums.
+float calculateRescaledRateFromImportance(float importance, SparseRenderingArgs args)
+{
+  const ImportanceRescaleBudget budget = calculateImportanceRescaleBudget(args, ImportanceReductionBuffer[0]);
+  const float importanceSum = ImportanceReductionBuffer[0].sum;
+  const float clampedTarget = budget.clampedTargetRate;
+  const float minRate = args.minPerPixelSamplingRate;
+  const float maxRate = args.maxPerPixelSamplingRate;
+
+  if (importanceSum == 0.0f)
+  {
+    return clampedTarget;
+  }
+  if (clampedTarget <= minRate)
+  {
+    return minRate;
+  }
+  if (clampedTarget >= maxRate)
+  {
+    return maxRate;
+  }
+
+  const float factor = calculateStandardRescaleFactor(importanceSum, budget, args);
+  const float upperLimit = calculateStandardClampImportanceLimit(importanceSum, budget, args);
+  if (importance > upperLimit)
+  {
+    return maxRate;
+  }
+
+  const float numNonClamped = float(ImportanceReductionBuffer[0].nonClampedCount);
+  const float excess = ImportanceReductionBuffer[0].excessImportance;
+  if (numNonClamped <= 0.0f)
+  {
+    return maxRate;
+  }
+
+  const float scaled = (importance + excess / numNonClamped) * factor + minRate;
+  return clamp(scaled, minRate, maxRate);
+}
+
 // Returns the per-pixel sampling rate in [0,1] for the active sparse rendering mode.
+// minPerPixelSamplingRate and maxPerPixelSamplingRate describe the importance falloff, so they only apply to Importance mode.
 float calculatePixelSamplingRate(uvec2 pixelCoordinate, SparseRenderingArgs args)
 {
   switch (args.mode)
@@ -36,6 +91,19 @@ float calculatePixelSamplingRate(uvec2 pixelCoordinate, SparseRenderingArgs args
 
     case SparseRenderingMode::Uniform:
       return args.pixelSamplingRate;
+
+    case SparseRenderingMode::Importance:
+    {
+      // The pixels of each block share its importance. See calculateImportanceBlockWidth.
+      const uvec2 blockCoordinate = calculateImportanceTexel(pixelCoordinate, args);
+      const float importance = CombinedImportance[blockCoordinate];
+      if (isSkyPixelImportance(importance))
+      {
+        return 0.0f;
+      }
+
+      return calculateRescaledRateFromImportance(importance, args);
+    }
   }
 }
 
@@ -46,31 +114,38 @@ RWTexture2D<uint> RadianceCacheUpdateQueryReservoir;
 
 // Outputs
 
+// Holds one bit per pixel of each block, set where the pixel is active.
+layout(binding = ACTIVE_PIXEL_MASK_BINDING_ACTIVE_PIXEL_MASK_OUTPUT)
+RWTexture2D<uint> ActivePixelMask;
+
 layout(r8, binding = ACTIVE_PIXEL_MASK_BINDING_PIXEL_SAMPLING_RATE_OUTPUT)
 RWTexture2D<float> PixelSamplingRate;
 
-[shader("compute")]
-[numthreads(ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_WIDTH, ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_HEIGHT, 1)]
-void main(uint3 dispatchThreadId : SV_DispatchThreadID)
-{
-  const uvec2 pixelCoordinate = dispatchThreadId.xy;
-  if (any(pixelCoordinate >= cb.camera.resolution))
-  {
-    return;
-  }
+// Each threadgroup covers a whole number of mask blocks, so it writes their masks alone.
+#if ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_WIDTH % ACTIVE_PIXEL_MASK_BLOCK_WIDTH != 0 || ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_HEIGHT % ACTIVE_PIXEL_MASK_BLOCK_HEIGHT != 0
+#error "The threadgroup must cover a whole number of active pixel mask blocks."
+#endif
+static const uint kGroupMaskWidth = ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_WIDTH / ACTIVE_PIXEL_MASK_BLOCK_WIDTH;
+static const uint kGroupMaskHeight = ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_HEIGHT / ACTIVE_PIXEL_MASK_BLOCK_HEIGHT;
+static const uint kGroupMaskCount = kGroupMaskWidth * kGroupMaskHeight;
+groupshared uint s_activePixelMasks[kGroupMaskCount];
 
+// Stores a pixel's sampling rate and enters it into the cache update reservoirs.
+// Returns whether the pixel is active.
+bool storePixelSamplingRate(uvec2 pixelCoordinate)
+{
   const float rate = calculatePixelSamplingRate(pixelCoordinate, cb.sparseRenderingArgs);
 
   // The rate is stored in an R8_UNORM texture (8-bit / 256 levels). Hardware UNORM
   // rounding is implementation-defined, so explicitly round-to-nearest here. This ensures the
   // value seen by every consumer is as intended, keeping the per-pixel sampling rate used for sample
   // drawing in sync with the scale used for radiance reconstruction.
-  // Store the dequantized value so the mask pass reads back exactly what the activity test here used.
+  // The activity test below uses the dequantized value, so it matches the rate that every consumer reads back.
   const float quantizedRate = dequantizeSamplingRate(quantizeSamplingRate(rate));
   PixelSamplingRate[pixelCoordinate] = quantizedRate;
 
   // Enter this active candidate into its training cell's reservoir, carrying the pixel that drew the key.
-  // The quantized rate keeps the active test matched to the one the mask pass runs.
+  // The same test sets the pixel's bit in the active pixel mask.
   const bool isCacheUpdateCandidate =
     isActivePixelFromSamplingRate(pixelCoordinate, quantizedRate, cb.sparseRenderingArgs, cb.frameIdx);
   if (cb.sparseRenderingArgs.resampledNrcTrainingPaths && isCacheUpdateCandidate)
@@ -109,6 +184,51 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
         InterlockedMax(RadianceCacheUpdateQueryReservoir[updatePixelCoordinate],
           packCacheUpdateQueryReservoirEntry(key, queryPixelOffsetInCell));
       }
+    }
+  }
+
+  return isCacheUpdateCandidate;
+}
+
+[shader("compute")]
+[numthreads(ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_WIDTH, ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_HEIGHT, 1)]
+void main(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_GroupThreadID, uint groupIndex : SV_GroupIndex)
+{
+  if (groupIndex < kGroupMaskCount)
+  {
+    s_activePixelMasks[groupIndex] = 0u;
+  }
+
+  GroupMemoryBarrierWithGroupSync();
+
+  // Threads past the screen's edge still reach the barriers, and leave their bits clear.
+  const uvec2 pixelCoordinate = dispatchThreadId.xy;
+  bool isActive = false;
+  if (all(pixelCoordinate < cb.camera.resolution))
+  {
+    isActive = storePixelSamplingRate(pixelCoordinate);
+  }
+
+  // Each block's bits are its pixels in reading order.
+  const uvec2 blockSize = uvec2(ACTIVE_PIXEL_MASK_BLOCK_WIDTH, ACTIVE_PIXEL_MASK_BLOCK_HEIGHT);
+  const uvec2 localBlock = groupThreadId.xy / blockSize;
+  const uvec2 blockPixel = groupThreadId.xy % blockSize;
+  const uint localBlockIndex = localBlock.y * kGroupMaskWidth + localBlock.x;
+  const uint bitIndex = blockPixel.y * ACTIVE_PIXEL_MASK_BLOCK_WIDTH + blockPixel.x;
+  if (isActive)
+  {
+    InterlockedOr(s_activePixelMasks[localBlockIndex], 1u << bitIndex);
+  }
+
+  GroupMemoryBarrierWithGroupSync();
+
+  if (groupIndex < kGroupMaskCount)
+  {
+    const uvec2 groupMaskOrigin = groupId.xy * uvec2(kGroupMaskWidth, kGroupMaskHeight);
+    const uvec2 maskCoordinate = groupMaskOrigin + uvec2(groupIndex % kGroupMaskWidth, groupIndex / kGroupMaskWidth);
+    if (all(maskCoordinate < cb.sparseRenderingArgs.activePixelMaskExtent))
+    {
+      ActivePixelMask[maskCoordinate] = s_activePixelMasks[groupIndex];
     }
   }
 }

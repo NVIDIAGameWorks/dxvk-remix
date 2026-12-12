@@ -143,3 +143,6 @@ layout(r16f, binding = COMPOSITE_RAY_RECONSTRUCTION_HIT_DISTANCE_OUTPUT)
 RWTexture2D<float> RayReconstructionHitDistanceOutput;
 [[vk::binding(COMPOSITE_DLSS_NR_CONTROL_MASK_OUTPUT)]]
 RWTexture2D<float4> DlssNrControlMask;
+// Holds the luminance that composite renders whether or not the pixel is active, for sparse rendering's importance.
+layout(r16f, binding = COMPOSITE_NOISELESS_LUMINANCE_OUTPUT)
+RWTexture2D<float> NoiselessLuminanceOutput;

@@ -53,8 +53,8 @@ float calculatePerPixelRateThreshold(uvec2 pixelCoordinate, SparseRenderingArgs 
   }
 }
 
-// The sampling rate lives in an R8_UNORM texture, and the mask pass repeats the activity test on the value it
-// reads back. So the writer has to test what the reader will see: n / 255, the hardware decode, not n * (1/255).
+// The sampling rate lives in an R8_UNORM texture, and its readers scale the radiance by the value they read back.
+// So the activity test has to use what they will see: n / 255, the hardware decode, not n * (1/255).
 uint quantizeSamplingRate(float samplingRate)
 {
   return uint(round(clamp(samplingRate, 0.0f, 1.0f) * 255.0f));

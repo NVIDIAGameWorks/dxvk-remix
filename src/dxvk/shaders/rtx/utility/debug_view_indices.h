@@ -234,6 +234,12 @@
 #define DEBUG_VIEW_RAY_RECONSTRUCTION_PRIMARY_DISOCCLUSION_MASK 307
 #define DEBUG_VIEW_RAY_RECONSTRUCTION_INPUT_COLOR 310
 
+// These views show the outputs that sparse rendering's lean GBuffer pass writes for each pixel it samples.
+#define DEBUG_VIEW_GBUFFER_LEAN_DEPTH 311
+#define DEBUG_VIEW_GBUFFER_LEAN_SCREEN_SPACE_MOTION_VECTOR 312
+#define DEBUG_VIEW_GBUFFER_LEAN_LINEAR_VIEW_Z 313
+#define DEBUG_VIEW_GBUFFER_LEAN_SHARED_FLAGS 314
+
 #define DEBUG_VIEW_SHARED_BIAS_CURRENT_COLOR_MASK 320
 
 #define DEBUG_VIEW_INTEGRATE_INDIRECT_FIRST_RAY_THROUGHPUT 521
@@ -298,6 +304,50 @@
 #define DEBUG_VIEW_SPARSE_RENDERING_PIXEL_SAMPLING_RATE 903
 #define DEBUG_VIEW_SPARSE_RENDERING_ACTIVE_PIXELS_OUTPUT_SCALE 905
 #define DEBUG_VIEW_SPARSE_RENDERING_ACTIVE_THREADS 910
+
+// These views show the temporal variance map, which is updated after DLSS-RR and read by the next frame's importance pass.
+// It exists only in Importance mode, so outside it these views are black.
+#define DEBUG_VIEW_SPARSE_RENDERING_TEMPORAL_VARIANCE 912
+#define DEBUG_VIEW_SPARSE_RENDERING_TEMPORAL_AVERAGE 913
+// Shows the per-pixel importance before the rescale to sampling rates.
+#define DEBUG_VIEW_SPARSE_RENDERING_IMPORTANCE 914
+// These views show the two inputs of Importance mode's importance:
+// the signal importance written after DLSS-RR, and the lean pass's disocclusion mask.
+#define DEBUG_VIEW_SPARSE_RENDERING_SIGNAL_IMPORTANCE 915
+#define DEBUG_VIEW_SPARSE_RENDERING_DISOCCLUSION 916
+// Shows the full GBuffer's disocclusion mask, which the temporal variance map resets its history with.
+#define DEBUG_VIEW_SPARSE_RENDERING_DISOCCLUSION_DENSE 917
+// Shows the temporal variance map's history length, which restarts at disocclusions and drives the age boost.
+#define DEBUG_VIEW_SPARSE_RENDERING_TEMPORAL_HISTORY_AGE 918
+// These views break the signal importance into its parts. The temporal variance map pass writes them while they are selected.
+#define DEBUG_VIEW_SPARSE_RENDERING_SIGNAL_TERMS 919
+#define DEBUG_VIEW_SPARSE_RENDERING_SPECULAR_VARIANCE_SCALE 920
+#define DEBUG_VIEW_SPARSE_RENDERING_VISIBLE_SURFACE_SHARE 921
+#define DEBUG_VIEW_SPARSE_RENDERING_NOISELESS_SHARE 922
+#define DEBUG_VIEW_SPARSE_RENDERING_LAYER_TRANSMITTANCE 923
+#define DEBUG_VIEW_SPARSE_RENDERING_SURFACE_LIGHTNESS 924
+#define DEBUG_VIEW_SPARSE_RENDERING_HISTORY_STATUS 925
+// Shows last frame's signal importance as the importance pass reprojects it, without the disocclusion term. That pass writes it.
+#define DEBUG_VIEW_SPARSE_RENDERING_REPROJECTED_SIGNAL 926
+// Shows each pixel's sampling rate relative to the average of its 5x5 neighborhood. Composite writes it.
+#define DEBUG_VIEW_SPARSE_RENDERING_RATE_CONTRAST 928
+// These show what entered the temporal variance this frame. The temporal variance map pass writes them.
+#define DEBUG_VIEW_SPARSE_RENDERING_FRAME_DIFFERENCE 929
+#define DEBUG_VIEW_SPARSE_RENDERING_VARIANCE_UPDATE 930
+#define DEBUG_VIEW_SPARSE_RENDERING_SETTLE_FACTOR 931
+// These show the shadow edge term and the accumulated direct illuminance it compares. The temporal variance map pass writes them.
+#define DEBUG_VIEW_SPARSE_RENDERING_SHADOW_EDGE 932
+#define DEBUG_VIEW_SPARSE_RENDERING_DIRECT_ILLUMINANCE 933
+// Shows the pixels that Importance mode boosts as unstable thin features. The unstable thin feature pass writes it.
+#define DEBUG_VIEW_SPARSE_RENDERING_UNSTABLE_THIN_FEATURES 934
+// Shows the aliasing term, the held signal and the hold frames left. The temporal variance map pass writes it.
+#define DEBUG_VIEW_SPARSE_RENDERING_THIN_GEOMETRY_TERMS 935
+// Shows the full GBuffer's dense shared flags at every pixel. The temporal variance map pass writes it.
+#define DEBUG_VIEW_SPARSE_RENDERING_SHARED_FLAGS 936
+// Shows the term that adds the most to each pixel's signal importance, by color. The temporal variance map pass writes it.
+#define DEBUG_VIEW_SPARSE_RENDERING_IMPORTANCE_SOURCES 937
+// Shows the fraction of the configured PSR refractor weight assigned at each pixel.
+#define DEBUG_VIEW_SPARSE_RENDERING_PSR_REFRACTOR_FACTOR 938
 
 enum class CompositeDebugView : uint32_t {
   Disabled = 0,

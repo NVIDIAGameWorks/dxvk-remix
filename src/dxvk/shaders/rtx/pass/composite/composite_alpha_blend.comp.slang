@@ -130,7 +130,8 @@ void main(uint2 thread_id : SV_DispatchThreadID, uint2 localIndex : SV_GroupThre
       const bool isMatchAveragingActive = cb.stochasticAlphaBlendAverageSearchMatches;
 
       // Only active pixels have lighting, so the sparse-aware search scales the budget to keep the number of attempts that land on one.
-      // The rate is uniform across the screen, which keeps the count, and the barrier below, the same for every thread.
+      // The budget uses the uniform rate, or the target average rate in Importance mode,
+      // which keeps the count, and the barrier below, the same for every thread.
       int searchIterationCount = cb.stochasticAlphaBlendSearchIteration;
       if (isSparseAwareSearchActive)
       {

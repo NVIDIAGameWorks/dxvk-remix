@@ -1,0 +1,80 @@
+/*
+* Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+*
+* Permission is hereby granted, free of charge, to any person obtaining a
+* copy of this software and associated documentation files (the "Software"),
+* to deal in the Software without restriction, including without limitation
+* the rights to use, copy, modify, merge, publish, distribute, sublicense,
+* and/or sell copies of the Software, and to permit persons to whom the
+* Software is furnished to do so, subject to the following conditions:
+*
+* The above copyright notice and this permission notice shall be included in
+* all copies or substantial portions of the Software.
+*
+* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+* IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+* FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+* THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+* LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+* FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+* DEALINGS IN THE SOFTWARE.
+*/
+#pragma once
+
+#include "rtx/pass/sparse_rendering/importance_blur_binding_indices.h"
+#include "rtx/pass/sparse_rendering/sparse_rendering.slangh"
+#include "rtx/utility/shader_types.slangh"
+
+// Holds the sums that the importance pass reduced, which the rescale reads after the blurs.
+layout(binding = IMPORTANCE_BLUR_BINDING_REDUCTION_BUFFER_INPUT_OUTPUT)
+RWStructuredBuffer<ImportanceReduction> ImportanceReductionBuffer;
+
+groupshared float s_waveSumChanges[IMPORTANCE_BLUR_MAX_WAVES_PER_THREADGROUP];
+
+// Returns the number of a block's pixels on screen, which its importance counts for in the sums. See calculateImportanceBlockPixelCount.
+float calculateBlurBlockPixelCount(uint2 blockCoordinate, uint2 pixelResolution, uint blockShift)
+{
+  const uint2 blockSize = min(pixelResolution - (blockCoordinate << blockShift), uint2(1u << blockShift));
+  return float(blockSize.x * blockSize.y);
+}
+
+// Raises a revealed block's blurred terms toward their unblurred values until their sum reaches the reveal importance.
+// The importance pass gives a revealed block at least the disocclusion weight. See computeAndStoreBlockImportance.
+// A raised term stays at or below both its unblurred value and the reveal importance.
+// Keeping the block's whole importance instead would leave thin geometry next to a reveal unblurred.
+void keepRevealImportance(inout float importance, inout float shadowEdge, float ownImportance, float ownShadowEdge, float revealImportance)
+{
+  importance = max(importance, min(ownImportance, revealImportance - shadowEdge));
+  shadowEdge = max(shadowEdge, min(ownShadowEdge, revealImportance - importance));
+}
+
+// Adds the change that a blur pass made to the group's blocks to the importance sum.
+// The importance pass reduces the importance before the blurs, and the rescale spreads the sampling budget by the sum.
+// A blur that raised the total without this would push active pixels past the compacted storage's capacity.
+// Every thread of the group must call this, with a change of 0 for an out-of-bounds block.
+void accumulateImportanceSumChange(uint groupIndex, float sumChange)
+{
+  const uint laneCount = WaveGetLaneCount();
+  const float waveSumChange = WaveActiveSum(sumChange);
+  if (WaveIsFirstLane())
+  {
+    s_waveSumChanges[groupIndex / laneCount] = waveSumChange;
+  }
+
+  GroupMemoryBarrierWithGroupSync();
+
+  if (groupIndex == 0u)
+  {
+    const uint numWaves = (IMPORTANCE_BLUR_THREADGROUP_SIZE + laneCount - 1u) / laneCount;
+    float groupSumChange = 0.0f;
+    for (uint i = 0u; i < numWaves; ++i)
+    {
+      groupSumChange += s_waveSumChanges[i];
+    }
+
+    if (groupSumChange != 0.0f)
+    {
+      InterlockedAddFloat(ImportanceReductionBuffer[0].sum, groupSumChange);
+    }
+  }
+}

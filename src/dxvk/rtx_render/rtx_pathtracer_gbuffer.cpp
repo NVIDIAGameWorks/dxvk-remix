@@ -34,6 +34,7 @@
 #include <rtx_shaders/gbuffer_rayquery_variants.h>
 #include <rtx_shaders/gbuffer_psr_prepare.h>
 #include <rtx_shaders/gbuffer_decal_prepare_variants.h>
+#include <rtx_shaders/gbuffer_lean_variants.h>
 
 #include <rtx_shaders/gbuffer_miss.h>
 #include <rtx_shaders/gbuffer_nrc_miss.h>
@@ -104,6 +105,7 @@ namespace dxvk {
         TEXTURE2D(GBUFFER_BINDING_COMPACTED_PIXEL_INDICES_INPUT)
         TEXTURE2D(GBUFFER_BINDING_RADIANCE_CACHE_UPDATE_QUERY_RESERVOIR_INPUT)
         TEXTURE2D(GBUFFER_BINDING_TILE_ACTIVE_COUNTS_INPUT)
+        TEXTURE2D(GBUFFER_BINDING_SPARSE_PREVIOUS_LINEAR_VIEW_Z_INPUT)
 
         RW_TEXTURE2D(GBUFFER_BINDING_SHARED_FLAGS_OUTPUT)
         RW_TEXTURE2D(GBUFFER_BINDING_SHARED_RADIANCE_RG_OUTPUT)
@@ -186,6 +188,10 @@ namespace dxvk {
         RW_TEXTURE2D(GBUFFER_BINDING_PRIMARY_SPECULAR_ALBEDO_DLSSRR_OUTPUT)
         RW_TEXTURE2D(GBUFFER_BINDING_PRIMARY_WORLD_POSITION_COMPACTED_OUTPUT)
         RW_TEXTURE2D(GBUFFER_BINDING_PRIMARY_WORLD_SHADING_NORMAL_DENSE_OUTPUT)
+        RW_TEXTURE2D(GBUFFER_BINDING_SPARSE_DISOCCLUSION_OUTPUT)
+        RW_TEXTURE2D(GBUFFER_BINDING_SPARSE_GUIDE_LINEAR_VIEW_Z_OUTPUT)
+        RW_TEXTURE2D(GBUFFER_BINDING_SPARSE_LAYER_TRANSMITTANCE_OUTPUT)
+        RW_TEXTURE2D(GBUFFER_BINDING_SPARSE_PSR_TRANSMITTANCE_OUTPUT)
 
         RW_STRUCTURED_BUFFER(GBUFFER_BINDING_NRC_QUERY_PATH_INFO_OUTPUT)
         RW_STRUCTURED_BUFFER(GBUFFER_BINDING_NRC_TRAINING_PATH_INFO_OUTPUT)
@@ -450,6 +456,30 @@ namespace dxvk {
       return GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, GbufferRayGenShader, gbuffer_psr_prepare);
     }
 
+    // Sparse rendering's lean pass shares the GBuffer parameter list because it runs the same resolver.
+    // Its variants differ only in portal crossing rather than in gbuffer_rayquery's feature axes,
+    // as the comment at the top of gbuffer_lean.comp.slang explains.
+    // Returns 1 for the variant that crosses ray portals.
+    constexpr uint32_t getGbufferLeanMatrixVariantKey(const uint32_t lean) {
+      return lean != RTX_SHADER_VARIANT_MATRIX_GBUFFER_LEAN_LEAN_NOPORTAL;
+    }
+
+    // Returns the variant that crosses ray portals when includePortals is set.
+    // Returns the variant without portal crossing otherwise, which needs fewer registers.
+    Rc<DxvkShader> getGbufferLeanComputeShader(const bool includePortals) {
+      switch (static_cast<uint32_t>(includePortals)) {
+#define GBUFFER_LEAN_CASE(lean, code) \
+        case getGbufferLeanMatrixVariantKey(lean): \
+          return GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, GbufferRayGenShader, code);
+        RTX_SHADER_VARIANT_MATRIX_GBUFFER_LEAN_LEAN_NONE_COMP(GBUFFER_LEAN_CASE)
+        RTX_SHADER_VARIANT_MATRIX_GBUFFER_LEAN_LEAN_NOPORTAL_COMP(GBUFFER_LEAN_CASE)
+#undef GBUFFER_LEAN_CASE
+        default:
+          assert(false && "Invalid GBuffer lean shader variant");
+          return nullptr;
+      }
+    }
+
     Rc<DxvkShader> getGbufferDecalPrepareComputeShader(const uint32_t key) {
       switch (key) {
 #define GBUFFER_DECAL_PREPARE_CASE(debug, code) \
@@ -691,19 +721,22 @@ namespace dxvk {
 
       prewarmGbufferDecalPrepareComputeShaders();
     }
+
+    // Only sparse rendering's Importance mode runs the lean pass, whose shaders lie outside the raytrace mode's own set.
+    if (SparseRendering::isEnabledByOptions() && SparseRendering::Options::mode() == SparseRenderingMode::Importance) {
+      getGbufferLeanComputeShader(portalsEnabled);
+      if (RtxOptions::Shader::prewarmAllVariants() && portalsEnabled) {
+        getGbufferLeanComputeShader(false);
+      }
+    }
   }
 
-  void DxvkPathtracerGbuffer::dispatch(
-    RtxContext* ctx, 
+  void DxvkPathtracerGbuffer::bindResources(
+    RtxContext* ctx,
     const Resources::RaytracingOutput& rtOutput) {
-    ScopedGpuProfileZone(ctx, "Gbuffer Raytracing");
-    ctx->setFramePassStage(RtxFramePassStage::GBufferPrimaryRays);
-
     // With sparse rendering, inactive pixels have no compacted slot,
     // so the PSR payload and the outputs that inactive pixels write in place of a GBuffer are dense.
     const bool compactedGBuffer = rtOutput.m_raytraceArgs.sparseRenderingArgs.mode != SparseRenderingMode::Off;
-
-    // Bind resources
 
     ctx->bindCommonRayTracingResources(rtOutput);
 
@@ -831,6 +864,7 @@ namespace dxvk {
     // Note: RR uses different PSR rules compared to other uses, and its resolves are resolved in an another shader.
     ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_DEPTH_DLSSRR_OUTPUT, rtOutput.m_primaryDepthDLSSRR.view(Resources::AccessType::Write), nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_NORMAL_DLSSRR_OUTPUT, rtOutput.m_primaryWorldShadingNormalDLSSRR.view(Resources::AccessType::Write), nullptr);
+    // The lean pass writes its quarter resolution grid into the top-left quadrant of the motion vectors. See leanOutputCoordinate.
     ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_SCREEN_SPACE_MOTION_DLSSRR_OUTPUT, rtOutput.m_primaryScreenSpaceMotionVectorDLSSRR.view, nullptr);
 
     // With sparse rendering, the GBuffer also writes the flags densely for the passes that read them by pixel.
@@ -853,16 +887,37 @@ namespace dxvk {
         : nullptr, nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_DLSS_NR_CONTROL_MASK_OUTPUT, rtOutput.m_controlMask.view, nullptr);
 
+    // Sparse rendering's disocclusion test reads the farthest depth each pixel saw in recent frames, and the full pass writes this frame's guide linear view Z.
+    // These exist only in Importance mode.
+    // The full pass writes the full resolution mask, and dispatchLean binds the quarter resolution one in its place.
+    ctx->bindResourceView(GBUFFER_BINDING_SPARSE_PREVIOUS_LINEAR_VIEW_Z_INPUT,
+      ctx->getCommonObjects()->metaSparseRendering().getDisocclusionLinearViewZ(rtOutput).view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SPARSE_GUIDE_LINEAR_VIEW_Z_OUTPUT,
+      rtOutput.getCurrentSparseRenderingGuideLinearViewZ().view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SPARSE_DISOCCLUSION_OUTPUT, rtOutput.m_sparseRenderingDisocclusionDense.view, nullptr);
+    // Only the full pass writes it, and only while it exists. See storeLayerTransmittance.
+    ctx->bindResourceView(GBUFFER_BINDING_SPARSE_LAYER_TRANSMITTANCE_OUTPUT, rtOutput.m_sparseRenderingLayerTransmittance.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SPARSE_PSR_TRANSMITTANCE_OUTPUT, rtOutput.m_sparseRenderingPsrTransmittance.view, nullptr);
+
     // Bind necessary resources for Neural Radiance Cache
-    NeuralRadianceCache& nrc = ctx->getCommonObjects()->metaNeuralRadianceCache();
-    nrc.bindGBufferPathTracingResources(*ctx);
+    ctx->getCommonObjects()->metaNeuralRadianceCache().bindGBufferPathTracingResources(*ctx);
 
     // Bind necessary resources for Spatially Hashed Radiance Cache
-    SpatiallyHashedRadianceCache& sharc = ctx->getCommonObjects()->metaSpatiallyHashedRadianceCache();
-    sharc.bindGBufferPathTracingResources(*ctx);
-  
+    ctx->getCommonObjects()->metaSpatiallyHashedRadianceCache().bindGBufferPathTracingResources(*ctx);
+  }
+
+  void DxvkPathtracerGbuffer::dispatch(
+    RtxContext* ctx,
+    const Resources::RaytracingOutput& rtOutput) {
+    ScopedGpuProfileZone(ctx, "Gbuffer Raytracing");
+    ctx->setFramePassStage(RtxFramePassStage::GBufferPrimaryRays);
+
+    bindResources(ctx, rtOutput);
+
     const VkExtent3D& rayDims = rtOutput.m_compositeOutputExtent;
 
+    NeuralRadianceCache& nrc = ctx->getCommonObjects()->metaNeuralRadianceCache();
+    SpatiallyHashedRadianceCache& sharc = ctx->getCommonObjects()->metaSpatiallyHashedRadianceCache();
     const bool nrcEnabled = nrc.isActive();
     const bool sharcEnabled = sharc.isActive();
     const bool serEnabled = RtxOptions::isShaderExecutionReorderingInPathtracerGbufferEnabled();
@@ -992,6 +1047,33 @@ namespace dxvk {
       bindPass(true);
       dispatchPass();
     }
+  }
+
+  void DxvkPathtracerGbuffer::dispatchLean(
+    RtxContext* ctx,
+    const Resources::RaytracingOutput& rtOutput) {
+    ScopedGpuProfileZone(ctx, "Gbuffer Raytracing (lean)");
+
+    bindResources(ctx, rtOutput);
+    ctx->bindResourceView(GBUFFER_BINDING_SPARSE_DISOCCLUSION_OUTPUT, rtOutput.m_sparseRenderingDisocclusion.view, nullptr);
+
+    const VkExtent3D& rayDims = rtOutput.m_compositeOutputExtent;
+    const uint32_t blockShift = rtOutput.m_raytraceArgs.sparseRenderingArgs.leanBlockShift;
+    const uint32_t blockSize = 1u << blockShift;
+    const VkExtent3D launchDims = { (rayDims.width + blockSize - 1) >> blockShift, (rayDims.height + blockSize - 1) >> blockShift, 1 };
+    const VkExtent3D workgroups = util::computeBlockCount(launchDims, VkExtent3D { 16, 8, 1 });
+
+    // One dispatch resolves the primary ray and both PSR continuations, so the PSR payloads stay in registers.
+    GbufferPushConstants pushArgs = {};
+    // The lean pass samples PSR inline, so the prepare pass has nothing to hand it.
+    pushArgs.usePSRPrepare = 0;
+    ctx->setPushConstantBank(DxvkPushConstantBank::RTX);
+    ctx->pushConstants(0, sizeof(pushArgs), &pushArgs);
+
+    // The variant without portal crossing would report a ray portal's plane as the surface, while RR's guide follows the scene behind it.
+    const bool includePortals = RtxOptions::rayPortalModelTextureHashes().size() > 0 || rtOutput.m_raytraceArgs.numActiveRayPortals > 0;
+    ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, getGbufferLeanComputeShader(includePortals));
+    ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
   }
 
   DxvkRaytracingPipelineShaders DxvkPathtracerGbuffer::getPipelineShaders(

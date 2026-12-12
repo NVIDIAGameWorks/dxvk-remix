@@ -259,6 +259,9 @@ namespace RemixGui {
 
   void Separator();
 
+  // Draws read-only text in the value column of a labeled row, aligned with the other labeled widgets.
+  void LabelText(const char* label, const char* fmt, ...) IM_FMTARGS(2);
+
   bool ColorEdit3(const char* label, float col[3], ImGuiColorEditFlags flags = 0);
   bool ColorEdit4(const char* label, float col[4], ImGuiColorEditFlags flags = 0);
   bool ColorPicker3(const char* label, float col[3], ImGuiColorEditFlags flags = 0);

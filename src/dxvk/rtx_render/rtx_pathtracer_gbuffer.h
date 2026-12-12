@@ -1,5 +1,5 @@
 /*
-* Copyright (c) 2023-2025, NVIDIA CORPORATION. All rights reserved.
+* Copyright (c) 2023-2026, NVIDIA CORPORATION. All rights reserved.
 *
 * Permission is hereby granted, free of charge, to any person obtaining a
 * copy of this software and associated documentation files (the "Software"),
@@ -43,9 +43,16 @@ namespace dxvk {
     void prewarmShaders(DxvkPipelineManager& pipelineManager) const;
     void dispatch(class RtxContext* ctx, const Resources::RaytracingOutput& rtOutput);
 
+    // Dispatches sparse rendering's quarter-resolution lean pass,
+    // which writes depth and motion vectors for the importance heuristic ahead of compaction.
+    void dispatchLean(class RtxContext* ctx, const Resources::RaytracingOutput& rtOutput);
+
     static const char* raytraceModeToString(RaytraceMode raytraceMode);
 
   private:
+    // Both dispatches run the same shader compiled two ways, so they take the same descriptor set.
+    void bindResources(class RtxContext* ctx, const Resources::RaytracingOutput& rtOutput);
+
     static DxvkRaytracingPipelineShaders getPipelineShaders(const uint32_t featureVariant, const bool isPSRPass, const bool useRayQuery, const bool serEnabled, const bool ommEnabled, const bool includePortals, const bool nrcEnabled, const bool sharcEnabled, const bool wboitEnabled);
     Rc<DxvkShader> getComputeShader(
       const uint32_t featureVariant,

@@ -26,6 +26,8 @@ struct VirtualHitProjection
   float depth;
   float linearViewZ;
   vec2 screenSpaceMotion;
+  // Holds the distance along the pixel's camera ray that linearViewZ was taken at.
+  float virtualHitDistance;
 };
 
 // Projects the hit along the pixel's unjittered camera ray; depth is -infinity for a hit at the camera position.
@@ -37,6 +39,7 @@ VirtualHitProjection projectVirtualHit(uvec2 pixelCoordinate, float virtualHitDi
   const vec2 ndc = cameraPixelCoordinateToNDC(cb.camera, pixelCoordinate);
 
   VirtualHitProjection projection;
+  projection.virtualHitDistance = virtualHitDistance;
   projection.depth = projectionSpacePosition.z / projectionSpacePosition.w;
   // The primary ray starts at the camera, so direction * distance is the camera-relative hit position.
   const vec3 translatedHitPosition = originalCameraRay.direction * virtualHitDistance;

@@ -28,6 +28,27 @@
 #include "rtx/algorithm/rtxdi/rtxdi_reservoir_pages.slangh"
 #include "rtxdi/RtxdiHelpers.slangh"
 
+// Selects the lean pass. See geometry_resolver.slangh.
+#ifndef GBUFFER_FEATURE_LEAN
+#define GBUFFER_FEATURE_LEAN 0
+#endif
+
+#if GBUFFER_FEATURE_LEAN
+// Holds the pixel this lean thread samples. The lean launch covers a quarter of the screen, so its dispatch index is not a pixel.
+// See leanTracePixelCoordinate.
+static u16vec2 g_leanPixelCoordinate;
+#endif
+
+// Returns the pixel that the resolver states belong to.
+u16vec2 geometryResolverPixelCoordinate()
+{
+#if GBUFFER_FEATURE_LEAN
+  return g_leanPixelCoordinate;
+#else
+  return u16vec2(getDispatchRaysIndex().xy);
+#endif
+}
+
 struct GeometryResolverState : IBasePayloadState
 {
   // Note: These ray properties are passed into the function with the state of the
@@ -62,7 +83,7 @@ struct GeometryResolverState : IBasePayloadState
   {
     get
     {
-      return u16vec2(getDispatchRaysIndex().xy);
+      return geometryResolverPixelCoordinate();
     }
   }
 
@@ -309,7 +330,7 @@ struct GeometryPSRResolverState : IBasePayloadState
   {
     get
     {
-      return u16vec2(getDispatchRaysIndex().xy);
+      return geometryResolverPixelCoordinate();
     }
   }
 
