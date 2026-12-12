@@ -1,0 +1,123 @@
+/*
+* Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+*
+* Permission is hereby granted, free of charge, to any person obtaining a
+* copy of this software and associated documentation files (the "Software"),
+* to deal in the Software without restriction, including without limitation
+* the rights to use, copy, modify, merge, publish, distribute, sublicense,
+* and/or sell copies of the Software, and to permit persons to whom the
+* Software is furnished to do so, subject to the following conditions:
+*
+* The above copyright notice and this permission notice shall be included in
+* all copies or substantial portions of the Software.
+*
+* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+* IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+* FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+* THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+* LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+* FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+* DEALINGS IN THE SOFTWARE.
+*/
+#pragma once
+
+// The temporal variance map packs each pixel into two 32 bit words.
+// x holds the moving average of CIE L* as a 32 bit float. Its low 4 mantissa bits hold the frames left in a rate change hold,
+// and the 8 bits above them hold the sampling rate at the last snapshot as unorm.
+// y holds the moving variance as a 16 bit float in its low half, the history length in the next 7 bits,
+// whether the pixel has been active since the history restarted in the bit above,
+// and the moving noiseless share as 8 bit unorm in the top 8 bits.
+// The average keeps 11 mantissa bits and is rounded to nearest, because truncating it on every write would drag it down and leave a false variance behind.
+
+struct TemporalVarianceMapTexel
+{
+  float average;
+  float variance;
+  // Holds the frames since the history reset, counted coarsely past kTemporalVarianceMapFineHistoryLength. A reset texel holds 1.
+  // See calculateTemporalVarianceMapHistoryFrames.
+  uint historyLength;
+  // Holds the moving share of the post-RR luminance that does not depend on sampling, such as emission and dense sky.
+  float noiselessShare;
+  // Holds whether the pixel has been active since the history restarted, so the average holds a sampled L*.
+  bool hasActiveSample;
+  // Holds the frames left during which successive differences skip the pixel's changes after a nearby sampling rate change.
+  uint rateChangeHoldFrames;
+  // Holds the pixel's sampling rate when the average last took this frame's L*.
+  float snapshotSamplingRate;
+};
+
+static const uint kTemporalVarianceMapMaxRateChangeHoldFrames = 15u;
+// Masks the bits of the average's word that hold the hold frames and the snapshot sampling rate.
+static const uint kTemporalVarianceMapAverageLowBitsMask = 0xFFFu;
+
+static const uint kTemporalVarianceMapMaxHistoryLength = 127u;
+
+// The history length counts every frame up to this length, then every fourth frame, so its 7 bits span about 460 frames.
+static const uint kTemporalVarianceMapFineHistoryLength = 16u;
+static const uint kTemporalVarianceMapCoarseHistoryStep = 4u;
+
+// Returns the frames since the history reset that a history length stands for.
+uint calculateTemporalVarianceMapHistoryFrames(uint historyLength)
+{
+  const uint length = max(historyLength, 1u);
+  if (length <= kTemporalVarianceMapFineHistoryLength)
+  {
+    return length;
+  }
+
+  return kTemporalVarianceMapFineHistoryLength + (length - kTemporalVarianceMapFineHistoryLength) * kTemporalVarianceMapCoarseHistoryStep;
+}
+
+// Returns the history length that stands for at least the given frames since the history reset.
+uint calculateTemporalVarianceMapHistoryLength(uint historyFrames)
+{
+  const uint frames = max(historyFrames, 1u);
+  if (frames <= kTemporalVarianceMapFineHistoryLength)
+  {
+    return frames;
+  }
+
+  const uint coarseLength = (frames - kTemporalVarianceMapFineHistoryLength + kTemporalVarianceMapCoarseHistoryStep - 1u) / kTemporalVarianceMapCoarseHistoryStep;
+  return min(kTemporalVarianceMapFineHistoryLength + coarseLength, kTemporalVarianceMapMaxHistoryLength);
+}
+
+// Returns the history length one frame later. Past the fine range, every pixel steps on the same frames.
+uint advanceTemporalVarianceMapHistoryLength(uint historyLength, uint frameIdx)
+{
+  const uint length = max(historyLength, 1u);
+  if (length < kTemporalVarianceMapFineHistoryLength || frameIdx % kTemporalVarianceMapCoarseHistoryStep == 0u)
+  {
+    return min(length + 1u, kTemporalVarianceMapMaxHistoryLength);
+  }
+
+  return length;
+}
+
+// The largest finite 16 bit float. A larger variance would overflow to infinity.
+static const float kTemporalVarianceMapMaxVariance = 65504.0f;
+
+uint2 packTemporalVarianceMapTexel(TemporalVarianceMapTexel texel)
+{
+  const uint varianceBits = f32tof16(min(texel.variance, kTemporalVarianceMapMaxVariance));
+  const uint historyLength = min(texel.historyLength, kTemporalVarianceMapMaxHistoryLength);
+  const uint noiselessShareBits = uint(round(saturate(texel.noiselessShare) * 255.0f));
+  const uint hasActiveSampleBit = texel.hasActiveSample ? 1u : 0u;
+  const uint rateChangeHoldFrames = min(texel.rateChangeHoldFrames, kTemporalVarianceMapMaxRateChangeHoldFrames);
+  const uint snapshotSamplingRateBits = uint(round(saturate(texel.snapshotSamplingRate) * 255.0f));
+  const uint averageBits = (asuint(texel.average) + (kTemporalVarianceMapAverageLowBitsMask + 1u) / 2u) & ~kTemporalVarianceMapAverageLowBitsMask;
+  return uint2(averageBits | (snapshotSamplingRateBits << 4u) | rateChangeHoldFrames,
+    varianceBits | (historyLength << 16u) | (hasActiveSampleBit << 23u) | (noiselessShareBits << 24u));
+}
+
+TemporalVarianceMapTexel unpackTemporalVarianceMapTexel(uint2 packedTexel)
+{
+  TemporalVarianceMapTexel texel;
+  texel.average = asfloat(packedTexel.x & ~kTemporalVarianceMapAverageLowBitsMask);
+  texel.rateChangeHoldFrames = packedTexel.x & kTemporalVarianceMapMaxRateChangeHoldFrames;
+  texel.snapshotSamplingRate = float((packedTexel.x >> 4u) & 0xFFu) / 255.0f;
+  texel.variance = f16tof32(packedTexel.y & 0xFFFFu);
+  texel.historyLength = (packedTexel.y >> 16u) & 0x7Fu;
+  texel.hasActiveSample = ((packedTexel.y >> 23u) & 1u) != 0u;
+  texel.noiselessShare = float(packedTexel.y >> 24u) / 255.0f;
+  return texel;
+}

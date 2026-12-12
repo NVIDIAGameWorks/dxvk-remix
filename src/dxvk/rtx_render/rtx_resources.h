@@ -275,6 +275,7 @@ namespace dxvk
       Resource m_sharedFlags;
       // Holds every pixel's geometry flags when the GBuffer is compacted, because m_sharedFlags only has slots for active pixels.
       // The PSR and decal passes run at every pixel, and the RTXDI gradients pass reads flags at any pixel.
+      // The temporal variance map pass reads its PSR flags after DLSS-RR, so nothing may alias it later in the frame.
       AliasedResource m_sharedFlagsDense;
 
       // These textures hold reflection PSR data slots 1 and 2 for every pixel when the GBuffer is compacted,
@@ -406,6 +407,37 @@ namespace dxvk
       Rc<DxvkBuffer> m_sparseRenderingTraceRaysIndirectArgs;
       Rc<DxvkBuffer> m_sparseRenderingDispatchIndirectArgs;
 
+      Resource m_sparseRenderingImportance;
+      Resource m_sparseRenderingCombinedImportance;
+      Resource m_sparseRenderingBlurredImportance;
+      Resource m_sparseRenderingImportanceBlurScratch;
+      Resource m_sparseRenderingImportanceDepth;
+      Resource m_sparseRenderingRevealMask;
+      Resource m_sparseRenderingVarianceAndAverage[2];
+      Resource m_sparseRenderingSignalImportance;
+      // Last frame's shadow edge importance, with the depth it was evaluated at for reprojection.
+      Resource m_sparseRenderingShadowEdge;
+      // Shadow edge importance reprojected to the current frame.
+      Resource m_sparseRenderingShadowEdgeImportance;
+      // Depth of RR's guide surface, which can differ from the primary surface.
+      Resource m_sparseRenderingGuideLinearViewZ[2];
+      Resource m_sparseRenderingFarthestLinearViewZ;
+      Resource m_sparseRenderingPreviousPixelSamplingRate;
+      Resource m_sparseRenderingDisocclusion;
+      Resource m_sparseRenderingDisocclusionDense;
+      // Luminance that composite renders whether or not a pixel is active.
+      Resource m_sparseRenderingNoiselessLuminance;
+      Resource m_sparseRenderingLayerTransmittance;
+      Resource m_sparseRenderingPsrTransmittance;
+      Resource m_sparseRenderingDirectIlluminance[2];
+      Resource m_sparseRenderingDirectReflectedLuminance;
+      Resource m_sparseRenderingAccumulatedDirectReflectedLuminance[2];
+      Resource m_sparseRenderingSurprise[2];
+      // Depth of each half resolution history texel's representative pixel.
+      Resource m_sparseRenderingHistoryLinearViewZ[2];
+      Resource m_sparseRenderingThinGeometryHold;
+      Resource m_sparseRenderingUnstableThinFeatures[2];
+
       AliasedResource m_primaryDirectDiffuseRadiance;
       AliasedResource m_primaryDirectSpecularRadiance;
       AliasedResource m_primaryIndirectDiffuseRadiance;
@@ -476,6 +508,26 @@ namespace dxvk
       const AliasedResource& getPreviousRtxdiConfidence() const { return m_rtxdiConfidence[!m_swapTextures]; }
       const AliasedResource& getCurrentPrimaryWorldPositionWorldTriangleNormal() const { return m_primaryWorldPositionWorldTriangleNormal[m_swapTextures]; }
       const AliasedResource& getPreviousPrimaryWorldPositionWorldTriangleNormal() const { return m_primaryWorldPositionWorldTriangleNormal[!m_swapTextures]; }
+      const Resource& getCurrentSparseRenderingVarianceAndAverage() const { return m_sparseRenderingVarianceAndAverage[m_swapTextures]; }
+      const Resource& getPreviousSparseRenderingVarianceAndAverage() const { return m_sparseRenderingVarianceAndAverage[!m_swapTextures]; }
+      const Resource& getCurrentSparseRenderingGuideLinearViewZ() const { return m_sparseRenderingGuideLinearViewZ[m_swapTextures]; }
+      const Resource& getPreviousSparseRenderingGuideLinearViewZ() const { return m_sparseRenderingGuideLinearViewZ[!m_swapTextures]; }
+      const Resource& getCurrentSparseRenderingDirectIlluminance() const { return m_sparseRenderingDirectIlluminance[m_swapTextures]; }
+      const Resource& getPreviousSparseRenderingDirectIlluminance() const { return m_sparseRenderingDirectIlluminance[!m_swapTextures]; }
+      const Resource& getCurrentSparseRenderingAccumulatedDirectReflectedLuminance() const { return m_sparseRenderingAccumulatedDirectReflectedLuminance[m_swapTextures]; }
+      const Resource& getPreviousSparseRenderingAccumulatedDirectReflectedLuminance() const { return m_sparseRenderingAccumulatedDirectReflectedLuminance[!m_swapTextures]; }
+      const Resource& getCurrentSparseRenderingSurprise() const { return m_sparseRenderingSurprise[m_swapTextures]; }
+      const Resource& getPreviousSparseRenderingSurprise() const { return m_sparseRenderingSurprise[!m_swapTextures]; }
+      const Resource& getCurrentSparseRenderingHistoryLinearViewZ() const { return m_sparseRenderingHistoryLinearViewZ[m_swapTextures]; }
+      const Resource& getPreviousSparseRenderingHistoryLinearViewZ() const { return m_sparseRenderingHistoryLinearViewZ[!m_swapTextures]; }
+      const Resource& getCurrentSparseRenderingUnstableThinFeatures() const { return m_sparseRenderingUnstableThinFeatures[m_swapTextures]; }
+      const Resource& getPreviousSparseRenderingUnstableThinFeatures() const { return m_sparseRenderingUnstableThinFeatures[!m_swapTextures]; }
+      // Returns the importance that the clamping sums, the rate pass and the debug views read.
+      // Returns its blurred copy while the importance blur is on.
+      // The thin geometry hold always reads the unblurred importance.
+      const Resource& getSparseRenderingRateImportance() const {
+        return m_sparseRenderingBlurredImportance.isValid() ? m_sparseRenderingBlurredImportance : m_sparseRenderingImportance;
+      }
       // Returns the world position addressed by compacted coordinate.
       // With sparse rendering off, the compacted coordinate is the pixel itself.
       const AliasedResource& getCompactedPrimaryWorldPositionWorldTriangleNormal() const {

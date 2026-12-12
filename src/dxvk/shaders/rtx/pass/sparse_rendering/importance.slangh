@@ -1,0 +1,165 @@
+/*
+* Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+*
+* Permission is hereby granted, free of charge, to any person obtaining a
+* copy of this software and associated documentation files (the "Software"),
+* to deal in the Software without restriction, including without limitation
+* the rights to use, copy, modify, merge, publish, distribute, sublicense,
+* and/or sell copies of the Software, and to permit persons to whom the
+* Software is furnished to do so, subject to the following conditions:
+*
+* The above copyright notice and this permission notice shall be included in
+* all copies or substantial portions of the Software.
+*
+* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+* IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+* FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+* THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+* LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+* FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+* DEALINGS IN THE SOFTWARE.
+*/
+#pragma once
+
+// This file provides the per-pixel importance helpers for the Importance mode of sparse rendering.
+//
+// Importance is a [0, 100] scalar per pixel
+// that captures how much sampling budget a pixel should receive relative to its neighbours.
+// In Importance mode, temporal_variance_map.comp.slang evaluates the signal terms at the end of each frame from that frame's data,
+// and importance_reduction.comp.slang reprojects them at the start of the next frame and adds the lean pass's disocclusion term.
+// The importance reduction pass accumulates sum/min/max stats into ImportanceReduction,
+// and active_pixel_sampling_rate.comp.slang rescales importance into a per-pixel sampling rate
+// so that the on-screen average matches the target rate (pixelSamplingRate).
+
+#include "rtx/pass/sparse_rendering/sparse_rendering.h"
+#include "rtx/concept/camera/camera.slangh"
+#include "rtx/utility/color.slangh"
+#include "rtx/utility/common.slangh"
+
+// Returns the base per-pixel importance for the current sparse rendering mode, without the reprojected terms.
+// Importance starts at 0 before the reprojected terms are added.
+float calculateBasePerPixelImportance(uvec2 pixelCoordinate, SparseRenderingArgs args, Camera camera)
+{
+  if (args.mode == SparseRenderingMode::Importance)
+  {
+    return 0.0f;
+  }
+
+  return 1.0f;
+}
+
+// Bounds the relative difference between a reprojected tap's last frame linear view Z and the one this surface is expected
+// to have had. A surface seen at 85 degrees changes depth by about 1% per pixel, while silhouettes usually differ by far more.
+static const float kReprojectionDepthTolerance = 0.05f;
+
+// Returns the linear view Z magnitude that a surface at this pixel had last frame, assuming the surface itself did not move.
+float calculateExpectedPreviousLinearViewZ(Camera camera, uint2 pixelCoordinate, float linearViewZ)
+{
+  const vec3 viewDirection = cameraPixelCoordinateToDirection(camera, ivec2(pixelCoordinate), false).viewDirection;
+  const vec3 viewPosition = cameraReconstructViewPosition(camera, viewDirection, linearViewZ);
+  const vec3 worldPosition = mul(camera.viewToWorld, vec4(viewPosition, 1.0f)).xyz;
+  return abs(mul(camera.prevWorldToView, vec4(worldPosition, 1.0f)).z);
+}
+
+// Returns whether a reprojected tap's last frame linear view Z matches the one this surface is expected to have had.
+bool matchesExpectedPreviousLinearViewZ(float previousLinearViewZ, float expectedPreviousLinearViewZ)
+{
+  return abs(abs(previousLinearViewZ) - expectedPreviousLinearViewZ) <= kReprojectionDepthTolerance * expectedPreviousLinearViewZ;
+}
+
+// Adds one neighbour to Falcor Classic's mean absolute relative spatial gradient.
+// Neighbours without a positive luminance are skipped.
+void accumulateRelativeGradient(float center, float other, inout float sumGradient, inout int gradientCount)
+{
+  if (other > 0.0f)
+  {
+    sumGradient += abs(center - other) / max(max(center, other), 0.001f);
+    gradientCount++;
+  }
+}
+
+// Reads the luminance whose spatial gradient computeSpatialGradient measures.
+interface ISpatialGradientTaps
+{
+  float loadLuminance(uint2 pixelPos);
+};
+
+// Falcor Classic: mean absolute relative spatial gradient of the luminance over the 3x3 neighbourhood, including the center.
+float computeSpatialGradient<TTaps : ISpatialGradientTaps>(TTaps taps, uint2 pixelPos, uint2 resolution)
+{
+  // The negated test also rejects NaN.
+  const float center = taps.loadLuminance(pixelPos);
+  if (!(center > 0.0f))
+  {
+    return 0.0f;
+  }
+
+  const uint2 pixelOrigin = max(pixelPos, uint2(1, 1)) - uint2(1, 1);
+  const uint2 pixelEnd = min(pixelPos + uint2(2, 2), resolution);
+
+  float sumGradient = 0.0f;
+  int gradientCount = 0;
+  for (uint y = pixelOrigin.y; y < pixelEnd.y; y++)
+  {
+    for (uint x = pixelOrigin.x; x < pixelEnd.x; x++)
+    {
+      accumulateRelativeGradient(center, taps.loadLuminance(uint2(x, y)), sumGradient, gradientCount);
+    }
+  }
+
+  return gradientCount > 0 ? sumGradient / float(gradientCount) : 0.0f;
+}
+
+// Returns the factor that the temporal variance term is scaled by, from Falcor Classic's specRough:
+// max(spec * (1 - roughness), reflectiveMask).
+// As a factor rather than its own term, it raises only glossy pixels that are unstable, so a stable glossy silhouette,
+// where Fresnel raises the reflectance, earns nothing.
+// PSR pixels are Falcor's delta mirrors, whose reflective mask is 1 whatever their reflectance.
+float calculateSpecularVarianceScale(SparseRenderingArgs args, float spec, float perceptualRoughness, bool isMirror)
+{
+  float specRough = 1.0f;
+  if (!isMirror)
+  {
+    const float reflectiveMask = (perceptualRoughness < 0.25f && spec > 0.04f) ? 1.0f : 0.0f;
+    specRough = max(spec * max(1.0f - perceptualRoughness, 0.0f), reflectiveMask);
+  }
+
+  return 1.0f + specRough * args.importanceArgs.specularWeight;
+}
+
+// Falcor Classic temporalDLSSColor: |spatialGrad(albedo) - spatialGrad(post-RR color)|.
+// Both gradients come from the same frame at the same pixel.
+float calculateTemporalResidualImportance(SparseRenderingArgs args, float albedoGradient, float colorGradient)
+{
+  return abs(albedoGradient - colorGradient) * args.importanceArgs.temporalResidualWeight;
+}
+
+// Bounds the history frames past the age boost for which a pixel without a measured variance keeps the boost's last step.
+// A surface whose L* never changes measures a variance of 0 too, so the bound keeps it from holding the step for good.
+static const float kUnmeasuredAgeFloorFrames = 64.0f;
+
+// Returns a boost that fades out over the first frames of a pixel's temporal variance history.
+// RR has little history of its own for a surface that was just revealed, so it needs more samples there even when the surface looks stable.
+// The variance only starts to count when the boost ends, so until it measures something the boost holds its last step.
+// Otherwise a revealed surface would drop to the residual term alone and rarely be sampled again.
+// 1 history frame is the frame the history was reset.
+float calculateHistoryAgeImportance(SparseRenderingArgs args, uint historyFrames, bool hasMeasuredVariance)
+{
+  const SparseRenderingImportanceReprojectionArgs reprojectionArgs = args.importanceArgs.reprojection;
+  const float age = float(max(historyFrames, 1u) - 1u);
+  const float ageFrames = 1.0f / reprojectionArgs.rcpDisocclusionAgeFrames;
+  float fade = saturate(1.0f - age * reprojectionArgs.rcpDisocclusionAgeFrames);
+  if (!hasMeasuredVariance && age < ageFrames + kUnmeasuredAgeFloorFrames)
+  {
+    fade = max(fade, reprojectionArgs.rcpDisocclusionAgeFrames);
+  }
+
+  return reprojectionArgs.disocclusionAgeWeight * fade;
+}
+
+// Keeps the importance finite and within Falcor's cap, so one bad texel cannot poison the reduction.
+// NaN and infinity map to the cap, as Falcor's min(100, importance) does on D3D12.
+float finalizeImportance(float importance)
+{
+  return clamp(sanitize(importance, 100.0f), 0.0f, 100.0f);
+}

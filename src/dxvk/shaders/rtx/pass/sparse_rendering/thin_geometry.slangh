@@ -1,0 +1,173 @@
+/*
+* Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+*
+* Permission is hereby granted, free of charge, to any person obtaining a
+* copy of this software and associated documentation files (the "Software"),
+* to deal in the Software without restriction, including without limitation
+* the rights to use, copy, modify, merge, publish, distribute, sublicense,
+* and/or sell copies of the Software, and to permit persons to whom the
+* Software is furnished to do so, subject to the following conditions:
+*
+* The above copyright notice and this permission notice shall be included in
+* all copies or substantial portions of the Software.
+*
+* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+* IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+* FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+* THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+* LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+* FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+* DEALINGS IN THE SOFTWARE.
+*/
+#pragma once
+
+// Tests on RR's guide depth for geometry thinner than a few pixels, whose primary hits alias as the jitter moves.
+
+#include "rtx/pass/sparse_rendering/sparse_rendering.slangh"
+#include "rtx/pass/sparse_rendering/importance.slangh"
+
+// Returns the ratio of the linear view Z magnitude that the surface at a pixel had last frame to its current one.
+// Returns 1 for a primary miss.
+float calculatePreviousDepthRatio(Camera camera, uint2 pixelCoordinate, float linearViewZ, bool isMiss)
+{
+  if (isMiss)
+  {
+    return 1.0f;
+  }
+
+  return calculateExpectedPreviousLinearViewZ(camera, pixelCoordinate, linearViewZ) / max(abs(linearViewZ), 1.0e-6f);
+}
+
+static const int kSwitchShareRadius = 2;
+
+// Returns the share of the 5x5 pixels around a pixel whose guide hit a surface that last frame's guide did not hold at the same place.
+// All taps move with the pixel's own motion, and their depths are expected to change in the same ratio as the pixel's,
+// which holds within the tolerance for the depth gaps between a fence and what lies behind it.
+// Most of a region of geometry thinner than a pixel switches every frame, while only the border of thicker geometry switches.
+float calculateSwitchShare(
+  Texture2D<float> guideLinearViewZ, Texture2D<float> previousGuideLinearViewZ,
+  uint2 pixelCoordinate, uint2 resolution, float2 previousPosition, float previousDepthRatio)
+{
+  const int kSwitchShareWidth = 2 * kSwitchShareRadius + 1;
+  const int2 maxPixel = int2(resolution) - 1;
+  const int2 previousPixel = int2(floor(previousPosition));
+  uint switchCount = 0u;
+
+  [unroll]
+  for (int y = -kSwitchShareRadius; y <= kSwitchShareRadius; ++y)
+  {
+    [unroll]
+    for (int x = -kSwitchShareRadius; x <= kSwitchShareRadius; ++x)
+    {
+      const float linearViewZ = abs(guideLinearViewZ[clamp(int2(pixelCoordinate) + int2(x, y), int2(0, 0), maxPixel)]);
+      const float previousLinearViewZ = abs(previousGuideLinearViewZ[clamp(previousPixel + int2(x, y), int2(0, 0), maxPixel)]);
+      if (!matchesExpectedPreviousLinearViewZ(previousLinearViewZ, linearViewZ * previousDepthRatio))
+      {
+        switchCount++;
+      }
+    }
+  }
+
+  return float(switchCount) / float(kSwitchShareWidth * kSwitchShareWidth);
+}
+
+// Returns whether two guide depths lie on different surfaces.
+// The tolerance matches the switch test's, since a fence seen at a grazing angle lies close in depth to what is behind it.
+bool isDepthStep(float depth, float centerDepth)
+{
+  return abs(depth - centerDepth) > kReprojectionDepthTolerance * max(depth, centerDepth);
+}
+
+static const int kStepDensityRadius = 2;
+
+// Returns the share of the horizontally and vertically adjacent pixel pairs within the 5x5 pixels around a pixel whose guide depths differ.
+// It approaches 1 where a fence's links lie next to each other on screen, and falls as the background between them widens.
+float calculateStepDensity(Texture2D<float> guideLinearViewZ, int2 pixel, uint2 resolution)
+{
+  const int kStepDensityWidth = 2 * kStepDensityRadius + 1;
+  const int2 maxPixel = int2(resolution) - 1;
+  float depths[kStepDensityWidth][kStepDensityWidth];
+
+  [unroll]
+  for (int y = 0; y < kStepDensityWidth; ++y)
+  {
+    [unroll]
+    for (int x = 0; x < kStepDensityWidth; ++x)
+    {
+      const int2 tapPixel = clamp(pixel + int2(x, y) - kStepDensityRadius, int2(0, 0), maxPixel);
+      depths[y][x] = abs(guideLinearViewZ[tapPixel]);
+    }
+  }
+
+  uint stepCount = 0u;
+
+  [unroll]
+  for (int y = 0; y < kStepDensityWidth; ++y)
+  {
+    [unroll]
+    for (int x = 0; x < kStepDensityWidth - 1; ++x)
+    {
+      if (isDepthStep(depths[y][x + 1], depths[y][x]))
+      {
+        stepCount++;
+      }
+
+      if (isDepthStep(depths[x + 1][y], depths[x][y]))
+      {
+        stepCount++;
+      }
+    }
+  }
+
+  return float(stepCount) / float(2 * kStepDensityWidth * (kStepDensityWidth - 1));
+}
+
+static const int kMaxThinGeometryReach = 2;
+
+// Returns whether a pixel lies on geometry up to 2 * reach - 1 pixels across, such as a fence bar or a gap between bars.
+// Such a pixel has a depth step within reach pixels on both sides along a row or a column, and along a diagonal with testsDiagonals,
+// while a plain silhouette has one on one side only. The reach is at most kMaxThinGeometryReach.
+// Each step of a slanted silhouette's staircase passes a diagonal test, while a diagonal wire passes the row and column tests too.
+// Returns false for a primary miss.
+bool isThinGeometry(Texture2D<float> guideLinearViewZ, int2 pixel, uint2 resolution, int reach, bool testsDiagonals)
+{
+  const float centerLinearViewZ = guideLinearViewZ[pixel];
+  if (centerLinearViewZ == cb.primaryDirectNrd.missLinearViewZ)
+  {
+    return false;
+  }
+
+  const int2 maxPixel = int2(resolution) - 1;
+  const float centerDepth = abs(centerLinearViewZ);
+  const int2 directions[4] = { int2(1, 0), int2(0, 1), int2(1, 1), int2(1, -1) };
+  bool isThin = false;
+
+  uint directionCount = 2u;
+  if (testsDiagonals)
+  {
+    directionCount = 4u;
+  }
+
+  [unroll]
+  for (uint i = 0; i < 4; ++i)
+  {
+    bool hasStepBefore = false;
+    bool hasStepAfter = false;
+
+    [unroll]
+    for (int distance = 1; distance <= kMaxThinGeometryReach; ++distance)
+    {
+      if (i < directionCount && distance <= reach)
+      {
+        const int2 beforePixel = clamp(pixel - distance * directions[i], int2(0, 0), maxPixel);
+        const int2 afterPixel = clamp(pixel + distance * directions[i], int2(0, 0), maxPixel);
+        hasStepBefore = hasStepBefore || isDepthStep(abs(guideLinearViewZ[beforePixel]), centerDepth);
+        hasStepAfter = hasStepAfter || isDepthStep(abs(guideLinearViewZ[afterPixel]), centerDepth);
+      }
+    }
+
+    isThin = isThin || (hasStepBefore && hasStepAfter);
+  }
+
+  return isThin;
+}

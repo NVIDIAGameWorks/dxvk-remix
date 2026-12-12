@@ -65,6 +65,16 @@
 #define DEBUG_VIEW_BINDING_SPARSE_COMPACTED_PIXEL_INDICES_INPUT                            35
 #define DEBUG_VIEW_BINDING_SPARSE_TILE_ACTIVE_COUNTS_INPUT                                 36
 
+// These bindings hold the sparse rendering temporal variance map (variance, average), the per-pixel importance,
+// the signal importance, the quarter and full resolution disocclusion masks, and the shadow edge maps.
+#define DEBUG_VIEW_BINDING_SPARSE_TEMPORAL_VARIANCE_AND_AVERAGE_INPUT                       37
+#define DEBUG_VIEW_BINDING_SPARSE_IMPORTANCE_INPUT                                          38
+#define DEBUG_VIEW_BINDING_SPARSE_SIGNAL_IMPORTANCE_INPUT                                   39
+#define DEBUG_VIEW_BINDING_SPARSE_DISOCCLUSION_INPUT                                        40
+#define DEBUG_VIEW_BINDING_SPARSE_DISOCCLUSION_DENSE_INPUT                                  41
+#define DEBUG_VIEW_BINDING_SPARSE_SHADOW_EDGE_INPUT                                         42
+#define DEBUG_VIEW_BINDING_SPARSE_SHADOW_EDGE_IMPORTANCE_INPUT                              43
+
 // Inputs / Outputs
 
 #define DEBUG_VIEW_BINDING_ACCUMULATED_DEBUG_VIEW_INPUT_OUTPUT                             60 

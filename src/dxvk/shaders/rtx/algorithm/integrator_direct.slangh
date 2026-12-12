@@ -36,6 +36,7 @@
 #include "rtx/algorithm/resolve.slangh"
 #include "rtx/algorithm/visibility.slangh"
 #include "rtx/algorithm/rtxcr/rtxcr_material.slangh"
+#include "rtx/pass/sparse_rendering/sparse_rendering.slangh"
 #include "integrator.slangh"
 
 // From 'Predictable and Targeted Softening of the Shadow Terminator'.
@@ -560,6 +561,27 @@ void integrateDirectPath(
     if (cb.rtxdiIlluminanceAllocated)
     {
       PrimaryRtxdiIlluminance[pixelCoordinate] = illuminance;
+    }
+
+    if (cb.sparseRenderingArgs.shadowEdgeUsesReflectedLight)
+    {
+      // Multiplying by the PDF removes the integration surface selection's 1/pdf, so this matches the post-RR luminance that the shadow edge visibility compares it with.
+      const vec3 reflectedRadiance = (diffuseLobeRadiance + specularLobeRadiance) * integrationSurfacePdf;
+      float reflectedLuminance = calcBt709Luminance(reflectedRadiance);
+
+      // The shadow edge visibility compares this with the post-RR luminance, which a PSR path's attenuation dims.
+      // That luminance has the layers in front of the primary hit divided out, so only the rest of the attenuation applies here.
+      if (geometryFlags.performedAnyPSR())
+      {
+        const vec3 attenuation = unpackAttenuation(PrimaryAttenuation[compactedCoordinate]);
+        reflectedLuminance = calcBt709Luminance(reflectedRadiance * attenuation);
+        if (cb.sparseRenderingArgs.importanceArgs.useNoiselessShare)
+        {
+          reflectedLuminance /= max(SparseLayerTransmittance[pixelCoordinate], kMinLayerTransmittance);
+        }
+      }
+
+      SparseDirectReflectedLuminance[pixelCoordinate] = reflectedLuminance;
     }
   }
   else

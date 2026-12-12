@@ -803,6 +803,12 @@ namespace dxvk {
             { 0, 0, 0 },
             rtOutput.m_compositeOutputExtent);
         }
+
+        // Updates the temporal variance map from the linear HDR output of DLSS-RR, and evaluates the signal importance.
+        // The next frame's importance pass reads the outputs.
+        m_common->metaSparseRendering().dispatchTemporalVarianceMap(
+          *this, rtOutput, rtOutput.m_finalOutput.view(Resources::AccessType::Read));
+
         m_previousUpscaler = m_currentUpscaler;
 
         RtxDustParticles& dust = m_common->metaDustParticles();
@@ -1838,12 +1844,21 @@ namespace dxvk {
 
   void RtxContext::dispatchPathTracing(const Resources::RaytracingOutput& rtOutput) {
 
+    // The lean pass only feeds the importance heuristic, so it runs only in Importance mode, ahead of sparse rendering.
+    // The importance pass then reprojects last frame's signal importance and adds the disocclusion term.
+    if (rtOutput.m_raytraceArgs.sparseRenderingArgs.mode == SparseRenderingMode::Importance) {
+      m_common->metaPathtracerGbuffer().dispatchLean(this, rtOutput);
+    }
+
     // Sparse Rendering: sampling rates + active-pixel mask + compaction.
     // Runs before the Gbuffer, which stores active pixels at their compacted coordinates.
     m_common->metaSparseRendering().dispatch(*this, rtOutput);
 
     // Gbuffer Raytracing
     m_common->metaPathtracerGbuffer().dispatch(this, rtOutput);
+
+    // Reads the full GBuffer's guides, and next frame's importance pass reads its output.
+    m_common->metaSparseRendering().dispatchUnstableThinFeatures(*this, rtOutput);
 
     // Runs after the GBuffer and sparse-pixel compaction, before direct integration consumes the GBuffer aliases.
     m_common->metaNeuralRadianceCache().dispatchPrimaryQueries(*this, rtOutput);

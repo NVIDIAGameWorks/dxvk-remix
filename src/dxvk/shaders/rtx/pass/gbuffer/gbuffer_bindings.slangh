@@ -78,6 +78,10 @@ Texture2D<uint> RadianceCacheUpdateQueryReservoir;
 layout(binding = GBUFFER_BINDING_TILE_ACTIVE_COUNTS_INPUT)
 Texture2D<uint2> TileActiveCounts;
 
+// The disocclusion test reads this in Importance mode. It is bound null outside it.
+layout(binding = GBUFFER_BINDING_SPARSE_PREVIOUS_LINEAR_VIEW_Z_INPUT)
+Texture2D<float> SparsePreviousLinearViewZ;
+
 // Shared Outputs (Combined/Stochastic)
 // Note: Most of these buffers are stochastic, meaning one of the two mutually exclusive
 // paths (PSRR or PSTR when both are in use) will be selected randomly as the output. The
@@ -259,6 +263,21 @@ RWTexture2D<float4> PrimaryWorldPositionWorldTriangleNormalCompacted;
 // Holds the primary shading normal of every pixel under sparse rendering, for the Remix API.
 layout(r32ui, binding = GBUFFER_BINDING_PRIMARY_WORLD_SHADING_NORMAL_DENSE_OUTPUT)
 RWTexture2D<uint> PrimaryWorldShadingNormalDense;
+
+// The lean pass binds its quarter resolution mask here, and the full pass the full resolution one. See writesDisocclusion.
+layout(r8, binding = GBUFFER_BINDING_SPARSE_DISOCCLUSION_OUTPUT)
+RWTexture2D<float> SparseDisocclusion;
+
+// Only the full pass writes this, and only in Importance mode. See writesGuideLinearViewZ.
+layout(r32f, binding = GBUFFER_BINDING_SPARSE_GUIDE_LINEAR_VIEW_Z_OUTPUT)
+RWTexture2D<float> SparseGuideLinearViewZ;
+
+// Only the full pass writes this, and only while useNoiselessShare is set. See storeLayerTransmittance.
+layout(r8, binding = GBUFFER_BINDING_SPARSE_LAYER_TRANSMITTANCE_OUTPUT)
+RWTexture2D<float> SparseLayerTransmittance;
+
+layout(r8, binding = GBUFFER_BINDING_SPARSE_PSR_TRANSMITTANCE_OUTPUT)
+RWTexture2D<float> SparsePsrTransmittance;
 
 layout(rg16ui, binding = GBUFFER_BINDING_SHARED_SUBSURFACE_DATA_OUTPUT)
 RWTexture2D<uint2> SharedSubsurfaceData;

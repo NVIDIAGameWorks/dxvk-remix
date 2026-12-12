@@ -431,6 +431,23 @@ float resolveVertex<T: IBasePayloadState>(
   {
     const OpaqueSurfaceMaterial opaqueSurfaceMaterial = opaqueSurfaceMaterialCreate(memoryPolymorphicSurfaceMaterial);
 
+#ifdef RESOLVE_FULLY_OPAQUE_GEOMETRY_ONLY
+    // A fully opaque hit needs no texture samples. Its zeroed interaction lets the guide project the mesh without displacement.
+    // A raytraced render target still evaluates opacity because a transparent camera surface continues the resolve.
+    if (surface.isFullyOpaque &&
+        !(cb.enableRaytracedRenderTarget && (opaqueSurfaceMaterial.flags & OPAQUE_SURFACE_MATERIAL_FLAG_IS_RAYTRACED_RENDER_TARGET)))
+    {
+      polymorphicSurfaceMaterialInteraction = (PolymorphicSurfaceMaterialInteraction)0;
+      polymorphicSurfaceMaterialInteraction.type = surfaceMaterialTypeOpaque;
+      pomOpaqueSurfaceEncountered = opaqueSurfaceMaterial.hasValidDisplacement();
+      isRaytracedRenderTarget = false;
+
+      resolveVertexFinalHit(resolveVertexState);
+
+      return 1.0f;
+    }
+#endif
+
     OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction =
       opaqueSurfaceMaterialInteractionCreate(opaqueSurfaceMaterial, surface, surfaceInteraction, rayInteraction);
 

@@ -225,6 +225,11 @@ namespace dxvk {
         {DEBUG_VIEW_RAY_RECONSTRUCTION_PRIMARY_DISOCCLUSION_MASK, "DLSS-RR Disocclusion Mask"},
         {DEBUG_VIEW_RAY_RECONSTRUCTION_INPUT_COLOR, "DLSS-RR Input Color"},
 
+        {DEBUG_VIEW_GBUFFER_LEAN_DEPTH, "Sparse: Lean GBuffer Depth"},
+        {DEBUG_VIEW_GBUFFER_LEAN_SCREEN_SPACE_MOTION_VECTOR, "Sparse: Lean GBuffer Motion Vector"},
+        {DEBUG_VIEW_GBUFFER_LEAN_LINEAR_VIEW_Z, "Sparse: Lean GBuffer Linear View Z"},
+        {DEBUG_VIEW_GBUFFER_LEAN_SHARED_FLAGS, "Sparse: Lean GBuffer Shared Flags (R=Primary, G=PSRR, B=PSTR)"},
+
         {DEBUG_VIEW_GEOMETRY_FLAGS_FIRST_SAMPLED_LOBE_IS_SPECULAR, "Geometry Flags: First Sampled Lobe Is Specular"},
         {DEBUG_VIEW_INTEGRATE_INDIRECT_FIRST_RAY_THROUGHPUT, "Indirect First Ray Throughput"},
         {DEBUG_VIEW_INTEGRATE_INDIRECT_FIRST_SAMPLED_LOBE_PDF, "Indirect First Sampled Lobe Pdf"},
@@ -388,6 +393,124 @@ namespace dxvk {
                                                                  "Shows 1 / sampling probability on pixels selected by the active pixel mask." },
         {DEBUG_VIEW_SPARSE_RENDERING_ACTIVE_THREADS,             "Sparse Rendering Active Threads",
                                                                  "Outputs 1 for pixels whose composite thread was active (or a primary miss)." },
+        {DEBUG_VIEW_SPARSE_RENDERING_IMPORTANCE,                 "Sparse Rendering Importance",
+                                                                 "Shows the per-pixel importance before it is rescaled to sampling rates.\n"
+                                                                 "In Importance mode it combines last frame's signal and shadow edges, reprojected and then blurred,\n"
+                                                                 "see importanceBlurRadius and importanceShadowEdgeBlurRadius.\n"
+                                                                 "Compare with Final Sampling Probability, which is this map after the rescale and the min/max clamps." },
+        {DEBUG_VIEW_SPARSE_RENDERING_TEMPORAL_VARIANCE,          "Sparse Rendering Temporal Variance",
+                                                                 "Shows the temporal standard deviation of CIE L* of the post-RR image, scaled by 1/10, so 10 L* of noise is white.\n"
+                                                                 "The map is updated after DLSS-RR and read by the next frame's importance pass.\n"
+                                                                 "It exists only in Importance mode, so it is black in the other modes." },
+        {DEBUG_VIEW_SPARSE_RENDERING_TEMPORAL_AVERAGE,           "Sparse Rendering Temporal Average",
+                                                                 "Shows the temporal average of CIE L* of the post-RR image, scaled by 1/100.\n"
+                                                                 "With rtx.sparseRendering.temporalVarianceMap.useSuccessiveDifferences set, it is the snapshot of an active frame's L* instead.\n"
+                                                                 "It exists only in Importance mode, so it is black in the other modes." },
+        {DEBUG_VIEW_SPARSE_RENDERING_SIGNAL_IMPORTANCE,          "Sparse Rendering Signal Importance",
+                                                                 "Shows the signal importance combined with the shadow edge term, before their blurs.\n"
+                                                                 "They are evaluated after DLSS-RR from that frame's data. The next frame reprojects and then blurs them.\n"
+                                                                 "It exists only in Importance mode, so it is black in the other modes." },
+        {DEBUG_VIEW_SPARSE_RENDERING_DISOCCLUSION,               "Sparse Rendering Disocclusion",
+                                                                 "Shows where the lean pass found the surface hidden or off screen last frame, at quarter resolution.\n"
+                                                                 "It exists only in Importance mode, so it is black in the other modes." },
+        {DEBUG_VIEW_SPARSE_RENDERING_TEMPORAL_HISTORY_AGE,       "Sparse Rendering Temporal History Age",
+                                                                 "Shows the frames since the temporal variance history restarted, scaled by 1/16, so a just-reset pixel is black.\n"
+                                                                 "Importance gets the disocclusion age boost while it is below importanceDisocclusionAgeFrames.\n"
+                                                                 "It exists only in Importance mode, so it is black in the other modes." },
+        {DEBUG_VIEW_SPARSE_RENDERING_DISOCCLUSION_DENSE,         "Sparse Rendering Disocclusion (Full Resolution)",
+                                                                 "Shows where the full GBuffer found the surface hidden or off screen last frame.\n"
+                                                                 "The temporal variance map restarts its history there.\n"
+                                                                 "It exists only in Importance mode with rtx.sparseRendering.temporalVarianceMap.useDisocclusion set, so it is black otherwise." },
+        {DEBUG_VIEW_SPARSE_RENDERING_SIGNAL_TERMS,               "Sparse Rendering Signal Terms (R=Variance, G=Age, B=Residual)",
+                                                                 "Shows the temporal variance, history age and temporal residual terms of the signal importance,\n"
+                                                                 "before the visible surface share scales them. Pixels that cannot gain from samples show black.\n"
+                                                                 "Green shows the reveal estimate where it takes the age term's place, see importanceRevealEstimateWeight.\n"
+                                                                 "Written by the temporal variance map pass, so only in Importance mode." },
+        {DEBUG_VIEW_SPARSE_RENDERING_SPECULAR_VARIANCE_SCALE,    "Sparse Rendering Specular Variance Scale",
+                                                                 "Shows the factor the temporal variance term is scaled by on smooth and reflective surfaces.\n"
+                                                                 "1 means no scaling. Written by the temporal variance map pass, so only in Importance mode." },
+        {DEBUG_VIEW_SPARSE_RENDERING_VISIBLE_SURFACE_SHARE,      "Sparse Rendering Visible Surface Share",
+                                                                 "Shows how visible the primary surface is through what covers it, which scales the signal: layer transmittance^(1/3)\n"
+                                                                 "times the smoothed share of the post-RR luminance that the surface contributes, to the power 2/3,\n"
+                                                                 "at least rtx.sparseRendering.importanceMinSurfaceVisibility.\n"
+                                                                 "1 when rtx.sparseRendering.importanceDiscountNoiseless is off. Written by the temporal variance map pass." },
+        {DEBUG_VIEW_SPARSE_RENDERING_NOISELESS_SHARE,            "Sparse Rendering Noiseless Share (This Frame, R=Share, G=Spill, B=Cap)",
+                                                                 "Red shows this frame's share of the post-RR luminance that does not depend on sampling, before the smoothing.\n"
+                                                                 "Green shows the share that noiseless content within six pixels could spill onto the pixel.\n"
+                                                                 "Both show their threshold for a surface under no layer at half intensity, 5% and 0.5%.\n"
+                                                                 "Blue shows the weight of the variance cap near noiseless content, which fades in around those thresholds.\n"
+                                                                 "Flicker here at emitter and layer edges is misregistration between the render resolution inputs and the post-RR image." },
+        {DEBUG_VIEW_SPARSE_RENDERING_LAYER_TRANSMITTANCE,        "Sparse Rendering Layer Transmittance",
+                                                                 "Shows the transmittance of the layers in front of the primary surface, such as particles and ray portal rings,\n"
+                                                                 "as the temporal variance map reads it at the pixel center. 1 when rtx.sparseRendering.importanceDiscountNoiseless is off." },
+        {DEBUG_VIEW_SPARSE_RENDERING_SURFACE_LIGHTNESS,          "Sparse Rendering Surface Lightness",
+                                                                 "Shows the CIE L* that the temporal variance map tracks this frame, scaled by 1/100.\n"
+                                                                 "With rtx.sparseRendering.importanceDiscountNoiseless on, it is the primary surface's signal with the layers stripped." },
+        {DEBUG_VIEW_SPARSE_RENDERING_HISTORY_STATUS,             "Sparse Rendering History Status",
+                                                                 "Shows how the temporal variance map read its history this frame.\n"
+                                                                 "Green: matching taps blended. Yellow: no tap matched, all blended, as for a surface moving in depth.\n"
+                                                                 "Red: no tap matched across a depth step, so the statistics restarted and the age was kept.\n"
+                                                                 "Blue: the history reset at a disocclusion, off the previous screen or after an option change." },
+        {DEBUG_VIEW_SPARSE_RENDERING_RATE_CONTRAST,              "Sparse Rendering Rate Contrast",
+                                                                 "Shows each pixel's sampling rate relative to the average of its 5x5 neighborhood, halved.\n"
+                                                                 "Mid grey means an even sampling density, white twice the neighborhood's, black none.\n"
+                                                                 "Sharp steps in density are where Ray Reconstruction's output tends to flicker." },
+        {DEBUG_VIEW_SPARSE_RENDERING_FRAME_DIFFERENCE,           "Sparse Rendering Frame Difference",
+                                                                 "Shows the change in L* from the value the temporal variance map stored, scaled by 1/10, so 10 L* is white,\n"
+                                                                 "before any rule decides whether it enters the variance. See Sparse Rendering Variance Update." },
+        {DEBUG_VIEW_SPARSE_RENDERING_VARIANCE_UPDATE,            "Sparse Rendering Variance Update",
+                                                                 "Shows which rule decided each pixel's variance update this frame.\n"
+                                                                 "Red: the change entered the variance. Orange: it did, and the pixel refreshed its snapshot. Grey: inactive, nothing changed.\n"
+                                                                 "Yellow: first active frame since a restart, the value was only stored.\n"
+                                                                 "Blue: next to a depth or sharp noiseless step, the variance blended toward its neighborhood's.\n"
+                                                                 "Cyan: near noiseless content, the cap to the variance of the uncovered surface around it lowered the variance by at least a tenth. Green: converging after a disocclusion, it decayed.\n"
+                                                                 "Magenta: no history tap matched, the statistics restarted. White: the history reset.\n"
+                                                                 "Pink: a change far beyond the measured variance restarted the settle fade. Purple: a smaller rise stepped it back.\n"
+                                                                 "Teal: the sampling rate around the pixel changed by more than a factor of two within the last few frames,\n"
+                                                                 "so the change was skipped and the snapshot refreshed.\n"
+                                                                 "Brown: a strong change that a nearby pixel measured last frame restarted or stepped back the fade, see propagateSurprises." },
+        {DEBUG_VIEW_SPARSE_RENDERING_SETTLE_FACTOR,              "Sparse Rendering Settle Factor",
+                                                                 "Shows the share of the variance and residual terms that each pixel keeps, 1 in white.\n"
+                                                                 "It fades toward rtx.sparseRendering.importanceSettleMinFactor while a region stays quiet. Written by the temporal variance map pass." },
+        {DEBUG_VIEW_SPARSE_RENDERING_SHADOW_EDGE,                "Sparse Rendering Shadow Edge",
+                                                                 "Shows the shadow edge importance as the importance pass reprojected it, after its Gaussian blur,\n"
+                                                                 "on the same scale as Signal Importance.\n"
+                                                                 "Its radius is importanceShadowEdgeBlurRadius. It stays unblurred while importanceBlurRadius is above 0.\n"
+                                                                 "The maximum is importanceShadowEdgeWeight." },
+        {DEBUG_VIEW_SPARSE_RENDERING_DIRECT_ILLUMINANCE,         "Sparse Rendering Direct Illuminance",
+                                                                 "Shows the L* of the direct illuminance accumulated before Ray Reconstruction, scaled by 1/100, which the shadow edge term compares.\n"
+                                                                 "It turns from red to grey as a pixel gathers the 16 active samples after which it is fully trusted.\n"
+                                                                 "Written by the temporal variance map pass while the shadow edge term or the reveal estimate is on." },
+        {DEBUG_VIEW_SPARSE_RENDERING_REPROJECTED_SIGNAL,         "Sparse Rendering Reprojected Signal",
+                                                                 "Shows last frame's signal importance as the importance pass reprojects it, before the reveal rate, the blurs and the rescale.\n"
+                                                                 "Revealed pixels have no history and show black." },
+        {DEBUG_VIEW_SPARSE_RENDERING_THIN_GEOMETRY_TERMS,        "Sparse Rendering Thin Geometry Terms (R=Aliasing, G=Held, B=Hold Frames)",
+                                                                 "Shows the aliasing term and the held signal where it raised the signal, on the scale of Sparse Rendering Signal Importance,\n"
+                                                                 "and the share of importanceThinGeometryHoldFrames that the pixel still holds for.\n"
+                                                                 "Written by the temporal variance map pass while importanceAliasingWeight or importanceThinGeometryWeight is above 0." },
+        {DEBUG_VIEW_SPARSE_RENDERING_UNSTABLE_THIN_FEATURES,     "Sparse Rendering Unstable Thin Features",
+                                                                 "Shows the pixels whose importance rtx.sparseRendering.importanceUnstableThinBoostWeight raises in Importance mode.\n"
+                                                                 "White: found this frame. Green: held from an earlier frame, fading as the hold runs out.\n"
+                                                                 "Written by the unstable thin feature pass while that weight is above 0." },
+        {DEBUG_VIEW_SPARSE_RENDERING_SHARED_FLAGS,               "Sparse Rendering Shared Flags (R=Primary, G=PSRR, B=PSTR)",
+                                                                 "Shows the full GBuffer's flags at every pixel: the primary selected integration surface, reflection PSR and transmission PSR.\n"
+                                                                 "Written by the temporal variance map pass in Importance mode." },
+        {DEBUG_VIEW_SPARSE_RENDERING_PSR_REFRACTOR_FACTOR,       "Sparse Rendering PSR Refractor Factor",
+                                                                 "Shows the fraction of the PSR refractor weight at each pixel before block averaging. White receives the full weight." },
+        {DEBUG_VIEW_SPARSE_RENDERING_IMPORTANCE_SOURCES,         "Sparse Rendering Importance Sources",
+                                                                 "Colors each pixel by the term that adds the most to its importance, and brightens it with their total,\n"
+                                                                 "which is full at 0.25.\n"
+                                                                 "Red: temporal variance, importanceTemporalVarianceWeight.\n"
+                                                                 "Blue: temporal residual, importanceTemporalResidualWeight.\n"
+                                                                 "Green: age boost after a history restart, importanceDisocclusionAgeWeight.\n"
+                                                                 "Cyan: reveal estimate, which replaces the age boost, importanceRevealEstimateWeight.\n"
+                                                                 "Yellow: shadow edge, importanceShadowEdgeWeight.\n"
+                                                                 "Magenta: aliasing on thin geometry, importanceAliasingWeight.\n"
+                                                                 "Orange: thin geometry hold, importanceThinGeometryHoldFrames.\n"
+                                                                 "Purple: PSR refractor, importancePsrRefractorWeight.\n"
+                                                                 "White: disocclusion at this frame's reveals, importanceDisocclusionWeight.\n"
+                                                                 "Pink: unstable thin feature boost, as much as it raises the other terms, importanceUnstableThinBoostWeight.\n"
+                                                                 "Written by the temporal variance map pass, so only in Importance mode." },
 
         {DEBUG_VIEW_SHADOW_TERMINATOR_OFFSET, "Shadow Terminator Offset"},
       };
@@ -627,6 +750,13 @@ namespace dxvk {
         TEXTURE2D(DEBUG_VIEW_BINDING_SHARED_TERMINATOR_FIX_INPUT)
         TEXTURE2D(DEBUG_VIEW_BINDING_SPARSE_COMPACTED_PIXEL_INDICES_INPUT)
         TEXTURE2D(DEBUG_VIEW_BINDING_SPARSE_TILE_ACTIVE_COUNTS_INPUT)
+        TEXTURE2D(DEBUG_VIEW_BINDING_SPARSE_TEMPORAL_VARIANCE_AND_AVERAGE_INPUT)
+        TEXTURE2D(DEBUG_VIEW_BINDING_SPARSE_IMPORTANCE_INPUT)
+        TEXTURE2D(DEBUG_VIEW_BINDING_SPARSE_SIGNAL_IMPORTANCE_INPUT)
+        TEXTURE2D(DEBUG_VIEW_BINDING_SPARSE_DISOCCLUSION_INPUT)
+        TEXTURE2D(DEBUG_VIEW_BINDING_SPARSE_DISOCCLUSION_DENSE_INPUT)
+        TEXTURE2D(DEBUG_VIEW_BINDING_SPARSE_SHADOW_EDGE_INPUT)
+        TEXTURE2D(DEBUG_VIEW_BINDING_SPARSE_SHADOW_EDGE_IMPORTANCE_INPUT)
 
         RW_TEXTURE2D(DEBUG_VIEW_BINDING_ACCUMULATED_DEBUG_VIEW_INPUT_OUTPUT)
 
@@ -1442,6 +1572,14 @@ namespace dxvk {
     ctx->bindResourceView(DEBUG_VIEW_BINDING_SHARED_TERMINATOR_FIX_INPUT, rtOutput.getCurrentSharedTerminatorFix().view, nullptr);
     ctx->bindResourceView(DEBUG_VIEW_BINDING_SPARSE_COMPACTED_PIXEL_INDICES_INPUT, rtOutput.m_sparseRenderingCompactedPixelIndices.view, nullptr);
     ctx->bindResourceView(DEBUG_VIEW_BINDING_SPARSE_TILE_ACTIVE_COUNTS_INPUT, rtOutput.m_sparseRenderingTileActiveCounts.view, nullptr);
+    // The temporal variance map is updated after DLSS-RR and only in Importance mode.
+    ctx->bindResourceView(DEBUG_VIEW_BINDING_SPARSE_TEMPORAL_VARIANCE_AND_AVERAGE_INPUT, rtOutput.getCurrentSparseRenderingVarianceAndAverage().view, nullptr);
+    ctx->bindResourceView(DEBUG_VIEW_BINDING_SPARSE_IMPORTANCE_INPUT, rtOutput.getSparseRenderingRateImportance().view, nullptr);
+    ctx->bindResourceView(DEBUG_VIEW_BINDING_SPARSE_SIGNAL_IMPORTANCE_INPUT, rtOutput.m_sparseRenderingSignalImportance.view, nullptr);
+    ctx->bindResourceView(DEBUG_VIEW_BINDING_SPARSE_DISOCCLUSION_INPUT, rtOutput.m_sparseRenderingDisocclusion.view, nullptr);
+    ctx->bindResourceView(DEBUG_VIEW_BINDING_SPARSE_DISOCCLUSION_DENSE_INPUT, rtOutput.m_sparseRenderingDisocclusionDense.view, nullptr);
+    ctx->bindResourceView(DEBUG_VIEW_BINDING_SPARSE_SHADOW_EDGE_INPUT, rtOutput.m_sparseRenderingShadowEdge.view, nullptr);
+    ctx->bindResourceView(DEBUG_VIEW_BINDING_SPARSE_SHADOW_EDGE_IMPORTANCE_INPUT, rtOutput.m_sparseRenderingShadowEdgeImportance.view, nullptr);
 
     // Inputs / Outputs
 

@@ -39,6 +39,8 @@
 #include "rtx/utility/procedural_noise.slangh"
 #include "rtx/algorithm/volume_composite_helpers.slangh"
 #include "rtx/pass/sparse_rendering/compact_active_pixels.slangh"
+#include "rtx/pass/sparse_rendering/temporal_variance_map.slangh"
+#include "rtx/pass/sparse_rendering/sparse_rendering.slangh"
 
 #include "rtxdi/Reservoir.slangh"
 #include "rtx/pass/nrc/nrc_utilities.slangh"
@@ -126,6 +128,32 @@ Texture2D<uint16_t> CompactedPixelIndices;
 
 [[vk::binding(DEBUG_VIEW_BINDING_SPARSE_TILE_ACTIVE_COUNTS_INPUT)]]
 Texture2D<uint2> TileActiveCounts;
+
+// Holds the sparse rendering temporal variance map. See temporal_variance_map.slangh for the packing.
+[[vk::binding(DEBUG_VIEW_BINDING_SPARSE_TEMPORAL_VARIANCE_AND_AVERAGE_INPUT)]]
+Texture2D<uint2> SparseRenderingTemporalVarianceAndAverage;
+
+// Holds one texel per block of pixels, as do the other importance pass outputs below. See calculateImportanceBlockWidth.
+[[vk::binding(DEBUG_VIEW_BINDING_SPARSE_IMPORTANCE_INPUT)]]
+Texture2D<float> SparseRenderingImportance;
+
+[[vk::binding(DEBUG_VIEW_BINDING_SPARSE_SIGNAL_IMPORTANCE_INPUT)]]
+Texture2D<float> SparseRenderingSignalImportance;
+
+// Holds one texel per block of pixels, whose first channel is this frame's shadow edge importance before its blur.
+[[vk::binding(DEBUG_VIEW_BINDING_SPARSE_SHADOW_EDGE_INPUT)]]
+Texture2D<float2> SparseRenderingShadowEdge;
+
+// Holds the shadow edge importance that the importance pass reprojected and the blur then spread.
+[[vk::binding(DEBUG_VIEW_BINDING_SPARSE_SHADOW_EDGE_IMPORTANCE_INPUT)]]
+Texture2D<float> SparseRenderingShadowEdgeImportance;
+
+// Holds one texel per 2x2 block, as the lean pass writes it.
+[[vk::binding(DEBUG_VIEW_BINDING_SPARSE_DISOCCLUSION_INPUT)]]
+Texture2D<float> SparseRenderingDisocclusion;
+
+[[vk::binding(DEBUG_VIEW_BINDING_SPARSE_DISOCCLUSION_DENSE_INPUT)]]
+Texture2D<float> SparseRenderingDisocclusionDense;
 
 // Inputs / Outputs
 
@@ -306,6 +334,60 @@ vec4 loadInput(inout RNG randomState, ivec2 threadId)
     break;
   case DEBUG_VIEW_SCREEN_SPACE_MOTION_VECTOR:
     value = vec4(abs(PrimaryScreenSpaceMotionVector[threadId].xy), 0, 1);
+    break;
+  case DEBUG_VIEW_SPARSE_RENDERING_TEMPORAL_VARIANCE:
+    // Shows the standard deviation in L*, scaled by 1/10 so that 10 L* of temporal noise maps to 1.
+    {
+      const ivec2 historyTexel = threadId >> cb.sparseRenderingArgs.temporalVarianceMapHistoryShift;
+      value = vec4(vec3(sqrt(abs(unpackTemporalVarianceMapTexel(SparseRenderingTemporalVarianceAndAverage[historyTexel]).variance)) * 0.1f), 1.0f);
+    }
+    break;
+  case DEBUG_VIEW_SPARSE_RENDERING_TEMPORAL_AVERAGE:
+    // Scales L* by 1/100 into the usual debug range. HDR values above 100 saturate.
+    {
+      const ivec2 historyTexel = threadId >> cb.sparseRenderingArgs.temporalVarianceMapHistoryShift;
+      value = vec4(vec3(unpackTemporalVarianceMapTexel(SparseRenderingTemporalVarianceAndAverage[historyTexel]).average * 0.01f), 1.0f);
+    }
+    break;
+  case DEBUG_VIEW_SPARSE_RENDERING_TEMPORAL_HISTORY_AGE:
+    // Shows the frames since the history restarted, scaled by 1/16, so a just-reset pixel is black.
+    {
+      const ivec2 historyTexel = threadId >> cb.sparseRenderingArgs.temporalVarianceMapHistoryShift;
+      const uint historyLength = unpackTemporalVarianceMapTexel(SparseRenderingTemporalVarianceAndAverage[historyTexel]).historyLength;
+      value = vec4(vec3(saturate(float(max(historyLength, 1u) - 1u) / 16.0f)), 1.0f);
+    }
+    break;
+  case DEBUG_VIEW_SPARSE_RENDERING_IMPORTANCE:
+    {
+      const float importance = loadCombinedImportance(
+        SparseRenderingImportance, SparseRenderingShadowEdgeImportance, calculateImportanceTexel(uvec2(threadId), cb.sparseRenderingArgs),
+        cb.sparseRenderingArgs);
+      value = vec4(vec3(max(importance, 0.0f)), 1.0f);
+    }
+    break;
+  case DEBUG_VIEW_SPARSE_RENDERING_SIGNAL_IMPORTANCE:
+    {
+      float importance = SparseRenderingSignalImportance[threadId];
+      if (!isExcludedPixelImportance(importance) && usesShadowEdgeImportance(cb.sparseRenderingArgs)) {
+        importance = combineImportance(importance, SparseRenderingShadowEdge[calculateImportanceTexel(uvec2(threadId), cb.sparseRenderingArgs)].x);
+      }
+      value = vec4(vec3(max(importance, 0.0f)), 1.0f);
+    }
+    break;
+  case DEBUG_VIEW_SPARSE_RENDERING_SHADOW_EDGE:
+    {
+      float shadowImportance = 0.0f;
+      if (usesShadowEdgeImportance(cb.sparseRenderingArgs)) {
+        shadowImportance = SparseRenderingShadowEdgeImportance[calculateImportanceTexel(uvec2(threadId), cb.sparseRenderingArgs)];
+      }
+      value = vec4(vec3(shadowImportance), 1.0f);
+    }
+    break;
+  case DEBUG_VIEW_SPARSE_RENDERING_DISOCCLUSION:
+    value = vec4(vec3(SparseRenderingDisocclusion[threadId >> cb.sparseRenderingArgs.leanBlockShift]), 1.0f);
+    break;
+  case DEBUG_VIEW_SPARSE_RENDERING_DISOCCLUSION_DENSE:
+    value = vec4(vec3(SparseRenderingDisocclusionDense[threadId]), 1.0f);
     break;
   case DEBUG_VIEW_WHITE_NOISE:
     value = vec4(vec3(whiteNoiseValue), 1.0f);
