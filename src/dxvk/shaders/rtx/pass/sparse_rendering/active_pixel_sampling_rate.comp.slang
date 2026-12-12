@@ -161,7 +161,7 @@ bool storePixelSamplingRate(uvec2 pixelCoordinate)
       // path to a different pixel, which may not even be active this frame.
       if (Nrc::isNrcTrainingQueryPixelOffsetRepresentable(queryPixelOffsetInCell))
       {
-        const uint key = calculateNrcTrainingQueryKey(pixelCoordinate, cb.frameIdx, quantizedRate);
+        const uint key = calculateNrcTrainingQueryKey(pixelCoordinate, quantizedRate, cb.sparseRenderingArgs, cb.frameIdx);
 
         InterlockedMax(RadianceCacheUpdateQueryReservoir[trainingPixelCoordinate],
           Nrc::packNrcTrainingQueryReservoirEntry(key, queryPixelOffsetInCell));
@@ -180,7 +180,7 @@ bool storePixelSamplingRate(uvec2 pixelCoordinate)
       // Being unsigned, the offset also fails this when the separately rounded scales put the cell origin past the pixel.
       if (isCacheUpdateQueryPixelOffsetRepresentable(queryPixelOffsetInCell))
       {
-        const uint key = calculateNrcTrainingQueryKey(pixelCoordinate, cb.frameIdx, quantizedRate);
+        const uint key = calculateNrcTrainingQueryKey(pixelCoordinate, quantizedRate, cb.sparseRenderingArgs, cb.frameIdx);
         InterlockedMax(RadianceCacheUpdateQueryReservoir[updatePixelCoordinate],
           packCacheUpdateQueryReservoirEntry(key, queryPixelOffsetInCell));
       }

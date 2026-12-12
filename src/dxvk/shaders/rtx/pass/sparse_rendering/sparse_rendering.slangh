@@ -43,24 +43,30 @@ bool isActivePixelFromMask(Texture2D<uint> ActivePixelMask, uvec2 pixelCoordinat
   return ((maskValue >> bitIndex) & 1) != 0;
 }
 
-// Converts samplingRate to the rate at which the activity test actually passes, which the radiance scale divides by.
-// Returns a small minimum when samplingRate quantizes to 0, so the radiance scale stays finite.
+// Returns the probability that the activity test passes, which is also the threshold it compares against.
 // samplingRate is quantized as the rate texture stores it, an 8-bit level L, 0 to 255, read as L/255.
 // Unlike an RNG value, it can be 1.0.
-float calculateEffectiveSamplingRate(float samplingRate, SparseRenderingArgs args)
+float calculateActivityProbability(float samplingRate, SparseRenderingArgs args)
 {
   // White noise has millions of fine values, so a rate of L/255 lets L/255 of them through.
   if (args.perPixelRateNoiseSource == PerPixelRateNoiseSource::WhiteNoise)
   {
-    return max(samplingRate, 1.f / 255.f);
+    return samplingRate;
   }
 
-  // Blue noise has only 256 values, and a rate of L/255 lets L of them through, so it is active L/256 of the time.
-  // Scaling by 255/L instead of 256/L would leave blue noise 0.39% too dark.
-  // Level 255 lets all of them through, since the blue noise read never returns 1.
-  // That makes the step from 254 to 255 uneven, which is unavoidable, since 256 levels must cover 257 pass counts, 0 to 256.
+  // Blue noise takes only the 256 values n/256, so level L lets L of them through and is active L/256 of the time.
+  // Level 255 must always be active, so it lets all 256 through.
+  // The 255 steps between levels have to cover 256 values, so the last step adds two of them.
+  // As a result, levels below 255 are active 0.39% less often than their stored rate L/255.
+  // The radiance scale divides by this same probability, so the lower rate does not bias the image.
   const uint level = uint(round(samplingRate * 255.f));
-  return level == 255u ? 1.f : float(max(level, 1u)) / 256.f;
+  return level == 255u ? 1.f : float(level) / 256.f;
+}
+
+// Returns the activity probability, clamped to that of level 1 so the radiance scale stays finite.
+float calculateEffectiveSamplingRate(float samplingRate, SparseRenderingArgs args)
+{
+  return max(calculateActivityProbability(samplingRate, args), calculateActivityProbability(1.f / 255.f, args));
 }
 
 // Returns the radiance scale (inverse effective sampling rate) for a per-pixel sampling rate.

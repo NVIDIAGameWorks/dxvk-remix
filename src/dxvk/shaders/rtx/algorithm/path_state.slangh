@@ -570,7 +570,7 @@ struct PathState : IBasePayloadState
     return cb.enableSeparateUnorderedApproximations &&
            cb.enableUnorderedResolveInIndirectRays &&
            bounceIteration <= 1 && 
-           (!cb.enableProbabilisticUnorderedResolveInIndirectRays || getNextSampleBlueNoise(rng) <= getUnorderedApproximationSelectionProbability());
+           (!cb.enableProbabilisticUnorderedResolveInIndirectRays || getNextSampleBlueNoise(rng) < getUnorderedApproximationSelectionProbability());
   }
 
   // Describe the rate at which we should perform unordered resolve for indirect rays.
@@ -583,7 +583,7 @@ struct PathState : IBasePayloadState
              // Note: The use of gbuffer roughness here is just a rough estimator for how important a ray is to the overall path contribution. 
              //       There are better estimators, however this one is basically free, and provides good quality.  Ideally we want high probability
              //       when the ray is from a smooth material, and low probability when it is very rough.
-             ? lerp(kUnorderedResolveSelectionProbabilityMax, kUnorderedResolveSelectionProbabilityMin, gbufferPerceptualRoughness)
+             ? calculateBlueNoisePassProbability(lerp(kUnorderedResolveSelectionProbabilityMax, kUnorderedResolveSelectionProbabilityMin, gbufferPerceptualRoughness))
              : 1.0f;
   }
 

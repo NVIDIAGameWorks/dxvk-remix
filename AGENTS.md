@@ -39,6 +39,7 @@ For exact current build/test command lines and build-dir names, prefer `tools/ci
 
 - Solve a problem the way the codebase already solves similar ones, as closely as is reasonable. Depart from that only for a strong reason, and state it.
 - Derive new values from the existing constants they depend on, so they follow changes.
+- When several places must agree on a rule, prefer implementing it once and having them all call it, rather than duplicating it with a comment saying the copies must match. Keep the duplicate when sharing it would take a disproportionate refactor.
 - Do not replace a simple convention with a search, tuned value or bespoke scheme unless its benefit has been shown to matter.
 
 ## C++ Coding Standards

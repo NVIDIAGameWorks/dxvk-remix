@@ -274,10 +274,10 @@ void calculateRussianRouletteOnFirstBounce(
   // paths which contribute little to the final image to be shorter while paths which are more important
   // are allowed to be longer.
 
-  const float continueProbability =
-    clamp(calcBt709Luminance(throughput), 
+  const float continueProbability = calculateBlueNoisePassProbability(
+    clamp(calcBt709Luminance(throughput),
           cb.russianRoulette1stBounceMinContinueProbability,
-          cb.russianRoulette1stBounceMaxContinueProbability);
+          cb.russianRoulette1stBounceMaxContinueProbability));
   const float continueSample = getNextSampleBlueNoise(randomState);
   
   // Note: <= used to ensure path never continues if the probability is 0 (and to avoid NaNs in the
