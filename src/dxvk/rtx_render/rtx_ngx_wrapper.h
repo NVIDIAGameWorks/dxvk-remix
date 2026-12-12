@@ -81,6 +81,11 @@ namespace dxvk {
   class NGXDLFGContext;
   class NGXNeuralRenderingContext;
 
+  // Tells the user that an NGX feature failed and what Remix did instead.
+  // Adds a note when video memory is full, which is the likely cause.
+  // Safe to call from any thread.
+  void showNGXFeatureFailure(const DxvkDevice* pDevice, const std::string& title, const std::string& action);
+
   class NGXContext final {
   public:
     explicit NGXContext(DxvkDevice* device);
@@ -210,8 +215,9 @@ namespace dxvk {
     // Returns false and leaves outSettings unchanged when the query fails.
     bool queryOptimalSettings(const uint32_t displaySize[2], NVSDK_NGX_PerfQuality_Value perfQuality, OptimalSettings& outSettings) const;
 
-    // initialize DLSS context, throws exception on failure
-    void initialize(
+    // Creates the DLSS feature.
+    // Returns false when NGX cannot create it.
+    bool initialize(
       Rc<DxvkContext> renderContext,
       uint32_t maxRenderSize[2],
       uint32_t displayOutSize[2],
@@ -293,8 +299,9 @@ namespace dxvk {
     // Returns false and leaves outSettings unchanged when the query fails.
     bool queryOptimalSettings(const uint32_t displaySize[2], NVSDK_NGX_PerfQuality_Value perfQuality, QuerySettings& outSettings) const;
 
-    // initialize DLSS context, throws exception on failure
-    void initialize(
+    // Creates the DLSS-RR feature.
+    // Returns false when NGX cannot create it.
+    bool initialize(
       Rc<DxvkContext> renderContext,
       uint32_t maxRenderSize[2],
       uint32_t displayOutSize[2],

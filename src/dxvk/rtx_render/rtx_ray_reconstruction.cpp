@@ -144,10 +144,9 @@ namespace dxvk {
       mRecreate = false;
     }
 
-    // This frame's output stays unwritten, and the switch takes effect on the next frame.
     if (!m_rayReconstructionContext) {
-      Logger::err("[RTX] DLSS-RR context creation failed. Switching to TAA-U.");
-      RtxOptions::upscalerType.setDeferred(UpscalerType::TAAU);
+      handleFeatureFailure("DLSS Ray Reconstruction");
+      writeFallbackOutput(ctx, rtOutput);
       return;
     }
 
@@ -337,7 +336,9 @@ namespace dxvk {
       settings.motionVectorScale[1] = motionVectorScale[1];
       settings.frameTimeMilliseconds = frameTimeMilliseconds;
 
-      m_rayReconstructionContext->evaluateRayReconstruction(ctx, buffers, settings);
+      if (!m_rayReconstructionContext->evaluateRayReconstruction(ctx, buffers, settings)) {
+        handleFeatureFailure("DLSS Ray Reconstruction");
+      }
 
       for (auto output : pOutputs) {
         barriers.accessImage(
@@ -463,7 +464,10 @@ namespace dxvk {
       NGXRayReconstructionContext::QuerySettings optimalSettings;
       m_rayReconstructionContext->queryOptimalSettings(mInputSize, perfQuality, optimalSettings);
 
-      m_rayReconstructionContext->initialize(renderContext, mInputSize, mDLSSOutputSize, mIsHDR, mInverseDepth, mAutoExposure, false, dlssdModel, perfQuality);
+      // A context without a feature would leave the output unwritten, so it is dropped and dispatch() falls back.
+      if (!m_rayReconstructionContext->initialize(renderContext, mInputSize, mDLSSOutputSize, mIsHDR, mInverseDepth, mAutoExposure, false, dlssdModel, perfQuality)) {
+        m_rayReconstructionContext = {};
+      }
     }
   }
 } // namespace dxvk

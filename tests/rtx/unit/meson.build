@@ -312,6 +312,27 @@ foreach scenario : ['fallback', 'fallback-driver']
 endforeach
 tests += exe
 
+exe = executable('test_resize_memory', files('test_resize_memory.cpp'),
+  include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_resize_memory', exe, env: test_env, suite : 'gpu', timeout : 120, is_parallel : false)
+test('test_resize_memory_heap_cap', exe, args : ['--heap-cap'], env: test_env, suite : 'gpu', timeout : 120, is_parallel : false)
+tests += exe
+
+exe = executable('test_ngx_memory', files('test_ngx_memory.cpp'),
+  include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+# After a failed create, NGX leaks about 600 MB for RR and holds 100-640 MB for NR until the next release.
+# Those tests pass unexpectedly once NGX fixes it.
+foreach feature : ['dlss', 'rr', 'nr', 'fg']
+  test('test_ngx_memory_' + feature, exe, args : [feature], env: test_env, suite : 'ngx_memory', timeout : 300, is_parallel : false,
+    should_fail : feature in ['rr', 'nr'])
+endforeach
+tests += exe
+
+# The NGX memory tests fill video memory, which can freeze a workstation, so a plain `meson test` skips them.
+# Run them with `meson test --setup ngx_memory --suite ngx_memory`.
+add_test_setup('default', exclude_suites : ['ngx_memory'], is_default : true)
+add_test_setup('ngx_memory')
+
 exe = executable('test_shader_manager_sharing', files('test_shader_manager_sharing.cpp'),
   include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_shader_manager_sharing', exe, env: test_env, suite : 'gpu')

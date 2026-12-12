@@ -45,16 +45,22 @@ namespace dxvk
 
     // Event get called when target or downscaled resolution is changed
     using ResizeEvent = std::function<void(Rc<DxvkContext>& ctx, const VkExtent3D&)>;
+    // Called while the GPU is idle, before the resources of the changed resolutions are reallocated.
+    using ResizeReleaseEvent = std::function<void(bool releaseDownscaled, bool releaseTarget)>;
     // Event get called at the beginning of a frame, used for allocate or release resources
     using FrameBeginEvent = std::function<void(Rc<DxvkContext>& ctx, const FrameBeginContext&)>;
 
-    EventHandler(ResizeEvent&& onTargetResize, ResizeEvent&& onDownscaleResize, FrameBeginEvent&& onFrameBeginEvent) {
+    EventHandler(ResizeEvent&& onTargetResize, ResizeEvent&& onDownscaleResize, ResizeReleaseEvent&& onResizeReleaseEvent, FrameBeginEvent&& onFrameBeginEvent) {
       if (onTargetResize) {
         onTargetResolutionResize = std::make_shared<ResizeEvent>(onTargetResize);
       }
 
       if (onDownscaleResize) {
         onDownscaledResolutionResize = std::make_shared<ResizeEvent>(onDownscaleResize);
+      }
+
+      if (onResizeReleaseEvent) {
+        onResizeRelease = std::make_shared<ResizeReleaseEvent>(onResizeReleaseEvent);
       }
 
       if (onFrameBeginEvent) {
@@ -65,6 +71,7 @@ namespace dxvk
   private:
     std::shared_ptr<ResizeEvent> onTargetResolutionResize = nullptr;
     std::shared_ptr<ResizeEvent> onDownscaledResolutionResize = nullptr;
+    std::shared_ptr<ResizeReleaseEvent> onResizeRelease = nullptr;
     std::shared_ptr<FrameBeginEvent> onFrameBegin = nullptr;
   };
 
@@ -244,6 +251,8 @@ namespace dxvk
       AliasedBuffer(const AliasedBuffer& other, const char* name);
       AliasedBuffer(AliasedBuffer& other) = delete;   // Prevent shallow copy
       AliasedBuffer& operator=(AliasedBuffer&& other) = default;
+
+      using AliasedResource::reset;
 
       DxvkBufferSlice slice(AccessType accessType, bool isAccessedByGPU = true) const;
     };
@@ -554,6 +563,10 @@ namespace dxvk
         m_onDownscaleResize.push_back(events.onDownscaledResolutionResize);
       }
 
+      if (events.onResizeRelease) {
+        m_onResizeRelease.push_back(events.onResizeRelease);
+      }
+
       if (events.onFrameBegin) {
         m_onFrameBegin.push_back(events.onFrameBegin);
       }
@@ -651,6 +664,8 @@ namespace dxvk
                                         const VkImageCreateFlags imageCreateFlags = 0, const VkImageUsageFlags extraUsageFlags = VK_IMAGE_USAGE_STORAGE_BIT,
                                         const VkClearColorValue clearValue = { 0.0f, 0.0f, 0.0f, 0.0f }, const uint32_t mipLevels = 1);
 
+    static Resource createObjectPickingImage(Rc<DxvkContext>& ctx, const VkExtent3D& extent);
+
 #ifdef REMIX_DEVELOPMENT
     static std::unordered_map<const DxvkImageView*, std::string> s_resourcesViewMap;
     static std::unordered_set<const DxvkImageView*> s_dynamicAliasingResourcesSet;
@@ -665,6 +680,7 @@ namespace dxvk
     Resources& operator=(Resources const&) = delete;
 
     void updateOptionalResources(Rc<DxvkContext>& ctx);
+    void releaseOptionalResources();
 
     uint32_t m_rawAovRequests = 0;
     bool m_coverageAovRequested = false;
@@ -704,23 +720,29 @@ namespace dxvk
     VkExtent3D m_targetExtent = { 0, 0, 0 };
 
     using ResizeEventList = std::vector<std::weak_ptr<EventHandler::ResizeEvent>>;
+    using ResizeReleaseEventList = std::vector<std::weak_ptr<EventHandler::ResizeReleaseEvent>>;
     using FrameBeginEventList = std::vector<std::weak_ptr<EventHandler::FrameBeginEvent>>;
     ResizeEventList m_onTargetResize;
     ResizeEventList m_onDownscaleResize;
+    ResizeReleaseEventList m_onResizeRelease;
     FrameBeginEventList m_onFrameBegin;
 
     static void executeResizeEventList(ResizeEventList& eventList, Rc<DxvkContext>& ctx, const VkExtent3D& extent);
+    static void executeResizeReleaseEventList(ResizeReleaseEventList& eventList, bool releaseDownscaled, bool releaseTarget);
     static void executeFrameBeginEventList(FrameBeginEventList& eventList, Rc<DxvkContext>& ctx, const FrameBeginContext& frameBeginCtx);
 
-    void createRaytracingOutput(Rc<DxvkContext>& ctx, const VkExtent3D& downscaledExtent, const VkExtent3D& targetExtent);
-
     void createTargetResources(Rc<DxvkContext>& ctx);
+    void releaseTargetResources();
 
     void createNeuralRenderingOutput(Rc<DxvkContext>& ctx);
     void updateDlssNeuralRenderingResources(Rc<DxvkContext>& ctx);
 
     void createDownscaledResources(Rc<DxvkContext>& ctx);
+    void releaseDownscaledResources();
     bool areDownscaledResourcesCurrent() const;
+
+    // Returns the running count of frame-buffer allocations placed in system memory.
+    static uint32_t countFrameBufferFallbacks();
   };
 
   // State passed to RtxPass::onFrameBegin() callbacks
@@ -758,6 +780,7 @@ namespace dxvk
     // Event callback functions
     void onTargetResize(Rc<DxvkContext>& ctx, const VkExtent3D& targetExtent);
     void onDownscaledResize(Rc<DxvkContext>& ctx, const VkExtent3D& downscaledExtent);
+    void onResizeRelease(bool releaseDownscaled, bool releaseTarget);
 
     bool m_isActive = false;
     EventHandler m_events;
@@ -780,6 +803,10 @@ namespace dxvk
     virtual void releaseTargetResource() { }
     virtual void createDownscaledResource(Rc<DxvkContext>& ctx, const VkExtent3D& downscaledExtent) { }
     virtual void releaseDownscaledResource() { }
+
+    // Frees state that the GPU may still be using, such as an NGX feature, which is safe only because a resize idles the GPU first.
+    // The deactivation path does not call it, because it runs without waiting for the GPU.
+    virtual void releaseOnResize() { }
   };
 
 } // namespace dxvk

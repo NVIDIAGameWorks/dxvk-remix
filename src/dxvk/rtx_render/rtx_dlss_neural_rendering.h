@@ -43,7 +43,7 @@ namespace dxvk {
       bool resetHistory,
       bool useRayReconstructionGuides);
 
-    void release();
+    void release() override;
 
     bool useDlssNeuralRendering() const;
 

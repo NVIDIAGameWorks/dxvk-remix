@@ -255,6 +255,8 @@ namespace dxvk {
     virtual void onDeactivation() override;
     virtual void releaseDownscaledResource() override;
     virtual void createDownscaledResource(Rc<DxvkContext>& ctx, const VkExtent3D& downscaledExtent) override;
+    virtual void releaseTargetResource() override;
+    virtual void createTargetResource(Rc<DxvkContext>& ctx, const VkExtent3D& targetExtent) override;
 
     bool isEnabled() const override;
     bool initialize(DxvkDevice& device);
