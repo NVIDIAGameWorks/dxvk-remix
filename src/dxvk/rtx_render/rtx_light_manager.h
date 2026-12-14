@@ -131,6 +131,8 @@ private:
   // lights provided from the application.
   std::optional<RtLight> m_fallbackLight{};
   std::unordered_map<remixapi_LightHandle, RtLight> m_externalLights;
+  // Keeps lights removed since the last light buffer update, so a light created again keeps its RTXDI history.
+  std::unordered_map<remixapi_LightHandle, RtLight> m_removedExternalLights;
   std::unordered_map<remixapi_LightHandle, DomeLight> m_externalDomeLights;
   std::unordered_set<remixapi_LightHandle> m_externalActiveLightList;
 
