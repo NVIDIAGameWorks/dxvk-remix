@@ -535,8 +535,18 @@ namespace dxvk {
     if (m_currentActiveLightCount == 0)
       clear();
 
+    // Note: An API light that was not drawn has no slot in this light buffer, which the next frame maps from.
+    for (auto& [handle, light] : m_externalLights) {
+      if (m_externalActiveLightList.count(handle) == 0) {
+        light.setBufferIdx(kNewLightIdx);
+      }
+    }
+
     // Reset external active light list.
     m_externalActiveLightList.clear();
+
+    // Note: A removed light's buffer index only maps to the buffer that was just replaced.
+    m_removedExternalLights.clear();
   }
 
   static const float kNotSimilar = -1.f;
@@ -771,12 +781,16 @@ namespace dxvk {
   }
 
   void LightManager::addExternalLight(remixapi_LightHandle handle, const RtLight& rtlight) {
+    m_externalLights.insert(m_removedExternalLights.extract(handle));
+
     auto found = m_externalLights.find(handle);
     if (found != m_externalLights.end()) {
       // TODO: warn the user about id collision,
       //       or just overwriting existing one is fine?
+      uint32_t bufferIdx = found->second.getBufferIdx();
       uint32_t stableIdentity = found->second.getStableIdentity();
       found->second = rtlight;
+      found->second.setBufferIdx(bufferIdx);
       found->second.setStableIdentity(stableIdentity);
     } else {
       m_externalLights.emplace(handle, rtlight);
@@ -784,7 +798,19 @@ namespace dxvk {
   }
 
   void LightManager::removeExternalLight(remixapi_LightHandle handle) {
-    m_externalLights.erase(handle);
+    if (!m_lightDebugUILock.owns_lock()) {
+      m_lightDebugUILock.lock();
+    }
+
+    auto removed = m_externalLights.extract(handle);
+
+    // A light without a stable identity was never written to a light buffer, so it has no RTXDI history to keep.
+    // It is still retained while the last linearized light list points to it.
+    if (!removed.empty() &&
+        (removed.mapped().getStableIdentity() != kInvalidLightIdentity ||
+         std::find(m_linearizedLights.begin(), m_linearizedLights.end(), &removed.mapped()) != m_linearizedLights.end())) {
+      m_removedExternalLights.insert(std::move(removed));
+    }
     m_externalDomeLights.erase(handle);
   }
 
