@@ -186,6 +186,13 @@ namespace dxvk {
     bool                  m_pendingUIOptionsScroll = false;
 
 
+    static constexpr float kMinUiScale = 0.5f;
+    static constexpr float kMaxUiScale = 4.0f;
+
+    float                 m_uiScale = 1.0f;
+    float                 m_pendingUiScale = 1.0f;
+    bool                  m_editingUiScale = false;
+
     float                 m_windowWidth = m_regularWindowWidth;
     float                 m_userWindowWidth = m_regularUserWindowWidth;
     float                 m_userWindowHeight = m_regularUserWindowHeight;
@@ -253,6 +260,7 @@ namespace dxvk {
     // helper to display a configurable grid of all textures currently hooked to ImGUI
     void showTextureSelectionGrid(const Rc<DxvkContext>& ctx, const char* uniqueId, const uint32_t texturesPerRow, const float thumbnailSize, const float minChildHeight = 600.0f);
 
+    float computeEffectiveUiScale(HWND hwnd) const;
     void createFontsTexture(const Rc<DxvkContext>& ctx);
 
     // Adjust Alpha of currently set background color
@@ -294,6 +302,8 @@ namespace dxvk {
                     args.onChangeCallback = &onThemeChange, args.flags = RtxOptionFlags::UserSetting);
     RTX_OPTION_ARGS("rtx.gui", bool, largeUiMode, false, "Toggles between Large and Regular GUI Scale Modes.",
                     args.onChangeCallback = &onThemeChange, args.flags = RtxOptionFlags::UserSetting);
+    RTX_OPTION_ARGS("rtx.gui", float, uiScale, 0.0f, "Manual UI scale factor. Set to 0.0 to automatically match the Windows DPI scaling of the game window's monitor.",
+                    args.minValue = 0.0f, args.maxValue = kMaxUiScale, args.flags = RtxOptionFlags::UserSetting);
 
     private:
 

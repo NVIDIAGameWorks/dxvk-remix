@@ -20,6 +20,8 @@
 * DEALINGS IN THE SOFTWARE.
 */
 
+#include <algorithm>
+
 #include "dxvk_imgui.h"
 #include "dxvk_imgui_first_use_guide.h"
 #include "imgui.h"
@@ -156,17 +158,21 @@ namespace dxvk {
 
     ImGui::OpenPopup(m_userGraphicsWindowTitle, ImGuiPopupFlags_NoOpenOverExistingPopup);
 
-    ImGui::SetNextWindowPos(ImVec2(viewport->Size.x * 0.5f - m_userWindowWidth * 0.5f, viewport->Size.y * 0.5f - m_userWindowHeight * 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(m_userWindowWidth, 0));
-    ImGui::SetNextWindowSizeConstraints(ImVec2(m_userWindowWidth, 0), ImVec2(m_userWindowWidth, m_userWindowHeight));
+    const float userWindowWidth = std::min(m_userWindowWidth, viewport->Size.x * 0.95f);
+    const float userWindowHeight = std::min(m_userWindowHeight, viewport->Size.y * 0.95f);
+
+    ImGui::SetNextWindowPos(ImVec2(viewport->Size.x * 0.5f - userWindowWidth * 0.5f, viewport->Size.y * 0.5f - userWindowHeight * 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(userWindowWidth, 0));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(userWindowWidth, 0), ImVec2(userWindowWidth, userWindowHeight));
 
     // Note: When changing this padding consider:
     // - Checking to ensure text including less visible instances from hover tooltips and etc do not take up more
     // lines such that empty text lines become ineffective (to prevent jittering when text changes).
     // - Updating Dummy elements as they currently are based on half the y padding for spacing consistency.
-    constexpr float windowPaddingX = 74.0f;
-    constexpr float windowPaddingHalfX = windowPaddingX * 0.5f;
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(windowPaddingX, 10));
+    const float windowPaddingX = 74.0f * m_uiScale;
+    const float windowPaddingY = 10.0f * m_uiScale;
+    const float windowPaddingHalfX = windowPaddingX * 0.5f;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(windowPaddingX, windowPaddingY));
 
     // Use the same background color and alpha as other menus, PopupBg has alpha 1 because it's used for combobox popups etc. 
     ImGui::PushStyleColor(ImGuiCol_PopupBg, ImGui::GetStyleColorVec4(ImGuiCol_WindowBg));
@@ -181,28 +187,28 @@ namespace dxvk {
       // Always display memory stats to user.
       showMemoryStats();
 
-      const int itemWidth = static_cast<int>(largeUiMode() ? m_largeUserWindowWidgeWidth : m_regularUserWindowWidgetWidth);
+      const int itemWidth = static_cast<int>((largeUiMode() ? m_largeUserWindowWidgeWidth : m_regularUserWindowWidgetWidth) * m_uiScale);
       const int subItemWidth = static_cast<int>(ImCeil(itemWidth * 0.86f));
       const int subItemIndent = (itemWidth > subItemWidth) ? (itemWidth - subItemWidth) : 0;
 
-      const ImVec2 childSize = ImVec2(ImGui::GetContentRegionAvail().x + windowPaddingX, m_userWindowHeight * 0.63f);
+      const ImVec2 childSize = ImVec2(ImGui::GetContentRegionAvail().x + windowPaddingX, userWindowHeight * 0.63f);
       const static ImGuiTabBarFlags tab_bar_flags = ImGuiTabBarFlags_NoCloseWithMiddleMouseButton;
       const static ImGuiTabItemFlags tab_item_flags = ImGuiTabItemFlags_NoCloseWithMiddleMouseButton;
 
       {
         ImGui::TextSeparator("Display Settings");
         RemixGui::SliderInt("Brightness##user", &RtxOptions::userBrightnessObject(), 0, 100, "%d", ImGuiSliderFlags_AlwaysClamp);
-        ImGui::Dummy({ 0.f, 4.f });
+        ImGui::Dummy({ 0.f, 4.f * m_uiScale });
       }
 
       ImGui::PopStyleVar();
 
-      auto beginTabChild = [&windowPaddingHalfX, &childSize, &itemWidth](const char* tabID) -> void {
+      auto beginTabChild = [&windowPaddingHalfX, &windowPaddingY, &childSize, &itemWidth](const char* tabID) -> void {
         // Make child window start at the same X offset as the tab bar separator
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() - windowPaddingHalfX);
 
         // Make widgets within the child start at the same X offset as widgets outside of the child
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(windowPaddingHalfX, 10));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(windowPaddingHalfX, windowPaddingY));
         ImGui::BeginChild(tabID, childSize, true);
 
         ImGui::PushItemWidth(static_cast<float>(itemWidth));
@@ -239,7 +245,7 @@ namespace dxvk {
 
         if (ImGui::BeginTabItem("Permissions", nullptr, tab_item_flags)) {
           beginTabChild("##tab_child_permissions");
-          ImGuiFirstUseGuide::showPermissionsUI();
+          ImGuiFirstUseGuide::showPermissionsUI(m_uiScale);
           endTabChild();
           ImGui::EndTabItem();
         }
@@ -247,11 +253,11 @@ namespace dxvk {
         ImGui::EndTabBar();
       }
 
-      ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(windowPaddingHalfX, 10));
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(windowPaddingHalfX, windowPaddingY));
       ImGui::Dummy(ImVec2(0.0f, 0.0f));
 
       // Center align - 3 buttons now
-      const ImVec2 buttonSize = ImVec2((ImGui::GetWindowSize().x - windowPaddingX) / 3 - ImGui::GetStyle().ItemSpacing.x * 2 / 3, 36);
+      const ImVec2 buttonSize = ImVec2((ImGui::GetWindowSize().x - windowPaddingX) / 3 - ImGui::GetStyle().ItemSpacing.x * 2 / 3, 36.0f * m_uiScale);
 
       // Make child window start at X offset of tab bar separator
       ImGui::SetCursorPosX(ImGui::GetCursorPosX() - windowPaddingHalfX);

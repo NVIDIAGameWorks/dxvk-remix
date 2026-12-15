@@ -21,6 +21,7 @@
 */
 #include "dxvk_imgui_splash.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cassert>
 
@@ -41,7 +42,7 @@ namespace dxvk {
     RTX_OPTION("rtx", std::string, welcomeMessage, "", "Display a message to the user on startup, leave empty if no message is to be displayed.");
   };
 
-  void ImGuiSplash::update(ImFont* largeFont) {
+  void ImGuiSplash::update(ImFont* largeFont, float uiScale) {
     using namespace std::chrono;
 
     // Should we show the splash message?  Don't if hidden, or if UI already active
@@ -95,8 +96,10 @@ namespace dxvk {
 
       if (!SplashSettings::welcomeMessage().empty()) {
         const ImGuiViewport* viewport = ImGui::GetMainViewport();
-        ImGui::SetNextWindowSize(ImVec2(340.f, 120.f), ImGuiCond_Always);
-        ImGui::SetNextWindowPos(ImVec2(viewport->Size.x / 2 - 170, viewport->Size.y / 2 - 60), ImGuiCond_Always);
+        const float welcomeWidth = std::min(340.f * uiScale, viewport->Size.x * 0.95f);
+        const float welcomeHeight = std::min(120.f * uiScale, viewport->Size.y * 0.95f);
+        ImGui::SetNextWindowSize(ImVec2(welcomeWidth, welcomeHeight), ImGuiCond_Always);
+        ImGui::SetNextWindowPos(ImVec2((viewport->Size.x - welcomeWidth) * 0.5f, (viewport->Size.y - welcomeHeight) * 0.5f), ImGuiCond_Always);
         if (ImGui::Begin("Welcome Message", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize)) {
           std::string message = str::format(SplashSettings::welcomeMessage(), " -- Closing in ", clampedSecondsRemaining);
           ImGui::TextWrapped(message.c_str());

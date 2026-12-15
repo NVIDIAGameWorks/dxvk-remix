@@ -40,7 +40,7 @@ namespace dxvk {
   }
 
   void ImGuiAbout::show(const Rc<DxvkContext>& ctx) {
-    ImGui::PushItemWidth(250);
+    ImGui::PushItemWidth(250.0f * (ImGui::GetFontSize() / 16.0f));
 
     // Remix Version Information
 
@@ -102,6 +102,7 @@ namespace dxvk {
           "Enock Lubega",
           "Jeffrey 'skurtyyskirts' Munoz",
           "Nico Rodrigues-McKenna",
+          "TheAutomatic",
           "Friedrich 'pixelcluster' Vock",
           "James 'jdswebb' Webb",
           "Jasper Wilson",

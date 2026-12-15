@@ -176,6 +176,16 @@ namespace ImGui_ImplDxvk {
     return id;
   }
 
+  // Unregister a previously added texture (safe to call with nullptr).
+  inline void RemoveTexture(ImTextureID id) {
+    if (g != nullptr && id != nullptr) {
+      g->textures.erase(id);
+      if (g->fontTexID == id) {
+        g->fontTexID = nullptr;
+      }
+    }
+  }
+
   // Optional helper to store the font texture id (if you create one yourself outside this backend)
   inline void SetFontTexture(ImTextureID tex) {
     IM_ASSERT(g); g->fontTexID = tex;

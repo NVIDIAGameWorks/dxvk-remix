@@ -37,7 +37,7 @@ namespace dxvk {
     ImGuiSplash(const ImGuiSplash& other) = delete;
     ImGuiSplash(const ImGuiSplash&& other) = delete;
 
-    void update(ImFont* largeFont);
+    void update(ImFont* largeFont, float uiScale = 1.0f);
 
   private:
     bool m_hasStarted = false;
