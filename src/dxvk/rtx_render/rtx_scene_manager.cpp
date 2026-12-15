@@ -198,6 +198,13 @@ namespace dxvk {
       : m_accelManager.getSurfaceMappingBuffer();
   }
 
+  Rc<DxvkBuffer> SceneManager::getEyeDataBuffer() const {
+    // GPU-resident scene surfaces are never eyes.
+    return m_gpuResidentScene != nullptr
+      ? gpuResidentSceneGetEmptyBuffer(*m_gpuResidentScene)
+      : m_accelManager.getEyeDataBuffer();
+  }
+
   Rc<DxvkBuffer> SceneManager::getCurrentFramePrimitiveIDPrefixSumBuffer() const {
     return m_gpuResidentScene != nullptr
       ? gpuResidentSceneGetCurrentPrimitiveIDPrefixSumBuffer(*m_gpuResidentScene)

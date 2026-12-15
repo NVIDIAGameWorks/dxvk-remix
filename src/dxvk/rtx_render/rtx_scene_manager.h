@@ -186,6 +186,7 @@ public:
   Rc<DxvkBuffer> getVolumeMaterialBuffer() const;
   Rc<DxvkBuffer> getSurfaceBuffer() const;
   Rc<DxvkBuffer> getSurfaceMappingBuffer() const;
+  Rc<DxvkBuffer> getEyeDataBuffer() const;
   Rc<DxvkBuffer> getCurrentFramePrimitiveIDPrefixSumBuffer() const;
   Rc<DxvkBuffer> getLastFramePrimitiveIDPrefixSumBuffer() const;
   Rc<DxvkBuffer> getBillboardsBuffer() const;

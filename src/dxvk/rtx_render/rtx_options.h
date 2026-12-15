@@ -1325,6 +1325,9 @@ namespace dxvk {
                       "Enable shader code for eye drawing (eyeball normals, iris blending).");
       RTX_OPTION("rtx.eye", bool, assumeViewTexgenModeAsEye, true,
                  "Used to detect eyes and its vectors, by assuming that a draw call with D3DTSS_TCI_CAMERASPACEPOSITION and specific texture transform is an eye draw call.");
+      RTX_OPTION("rtx.eye", bool, enableMotionVectors, true,
+                 "Adds the movement of the eye texture to the motion vectors of eye surfaces. "
+                 "Games rotate an eye by moving its texture rather than its geometry, so without this, DLSS and other temporal passes ghost irises when characters move their eyes.");
       RTX_OPTION("rtx.eye", float, eyeballSphereOffset, 0.5F,
                  "Radius of the sphere used to calculate eye normals on the whites, in world units. "
                  "The larger the value, the more pronounced the ambient shadowing is on an eyeball, to better ground the eyes on a face.");

@@ -321,11 +321,6 @@ namespace dxvk {
           requireNear(value, transform[column][row], "Packed CPU texture transform");
         }
       }
-
-      surface.eyeParams = RtEyeParams{};
-      RtSurface identity = makeSurface();
-      identity.eyeParams = surface.eyeParams;
-      require(packSurface(surface, 1.0) == packSurface(identity, 3.0), "Texture transforms must not modify the aliased eye data.");
     }
 
   }

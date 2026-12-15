@@ -37,6 +37,8 @@
 #include "../util/util_matrix.h"
 #include "../util/util_struct_hash.h"
 
+#include "rtx/concept/surface/eye_data.h"
+
 namespace dxvk 
 {
 class DxvkContext;
@@ -170,6 +172,9 @@ public:
 
   const Rc<DxvkBuffer> getSurfaceMappingBuffer() const { return m_surfaceMappingBuffer; }
 
+  // Returns a GPU buffer containing the eye data of eye surfaces, see Surface::eyeDataIndex
+  const Rc<DxvkBuffer> getEyeDataBuffer() const { return m_eyeDataBuffer; }
+
   const Rc<DxvkBuffer> getCurrentFramePrimitiveIDPrefixSumBuffer() const {
     return m_primitiveIDPrefixSumBuffer;
   }
@@ -247,10 +252,22 @@ private:
     uint32_t prevIndex = 1;
   } buildParticleSurfaceMappingFuncState;
 
+  // An eye projection as uploaded, with the transform its instance had in that upload.
+  struct UploadedEye {
+    RtEyeParams params;
+    Matrix4 objectToWorld;
+  };
+
   // Persistent containers to reduce frame to frame reallocations in ::uploadSurfaceData()
   struct {
     std::vector<unsigned char> surfacesGPUData;
     std::vector<uint32_t> surfaceIndexMapping;
+    std::vector<EyeData> eyeData;
+    // The eye projections uploaded this frame and in the previous frame, keyed by RtInstance::getCacheIdentity().
+    // The uploaded projection already carries the view-model correction and portal teleports of its instance.
+    std::unordered_map<uint64_t, UploadedEye> uploadedEyes;
+    std::unordered_map<uint64_t, UploadedEye> previousFrameUploadedEyes;
+    uint32_t uploadedEyesFrame = kInvalidFrameIndex;
     uint32_t previousFrameSurfaceCount = 0; // Tracks last frame's surface count for mapping coverage
   } uploadSurfaceDataFuncState;
 
@@ -377,6 +394,7 @@ private:
   Rc<DxvkBuffer> m_vkInstanceBuffer; // Note: Holds Vulkan AS Instances, not RtInstances
   Rc<DxvkBuffer> m_surfaceBuffer;
   Rc<DxvkBuffer> m_surfaceMappingBuffer;
+  Rc<DxvkBuffer> m_eyeDataBuffer;
   Rc<DxvkBuffer> m_transformBuffer;
   Rc<DxvkBuffer> m_primitiveIDPrefixSumBuffer;
   Rc<DxvkBuffer> m_primitiveIDPrefixSumBufferLastFrame;

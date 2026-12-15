@@ -657,7 +657,8 @@ SurfaceInteraction surfaceInteractionCreateImpl<let GenerateTangents : bool, let
         }
         if (cb.eyeArgs.enableEyes && surface.isEye)
         {
-          previousTexcoords[i] = eyeCalcUvWhites(previousWorldPositions[i], surface.eyeBasisU, surface.eyeBasisV, surface.eyeOrigin);
+          const EyeData eye = eyes[surface.eyeDataIndex];
+          previousTexcoords[i] = eyeCalcUvWhites(previousWorldPositions[i], eye.basisU, eye.basisV, eye.origin);
         }
         previousTexcoords[i] = sanitize(previousTexcoords[i], vec2(0.0f));
         if (!surface.skipSurfaceInteractionSpritesheetAdjustment)
@@ -786,19 +787,20 @@ SurfaceInteraction surfaceInteractionCreateImpl<let GenerateTangents : bool, let
   // Calculate normals for an eye, with a slight bump on a cornea
   if (cb.eyeArgs.enableEyes && surface.isEye)
   {
-    vec2 uvWhites = eyeCalcUvWhites(hitPosition, surface.eyeBasisU, surface.eyeBasisV, surface.eyeOrigin);
+    const EyeData eye = eyes[surface.eyeDataIndex];
+    vec2 uvWhites = eyeCalcUvWhites(hitPosition, eye.basisU, eye.basisV, eye.origin);
 
     vec3 enormal, etangent, ebitangent;
     eyeCalcNormalFrame(
       hitPosition,
       flippedTriangleNormal,
       rayInteraction.viewDirection,
-      surface.eyeBasisU,
-      surface.eyeBasisV,
-      surface.eyeOrigin,
+      eye.basisU,
+      eye.basisV,
+      eye.origin,
       cb.eyeArgs.irisRadius + 0.04, // cornea (lens) is slightly larger than the iris itself
       uvWhites,
-      surface.eyeCorrectionIndex,
+      eye.correctionIndex,
       enormal,
       etangent,
       ebitangent

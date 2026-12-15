@@ -2384,6 +2384,7 @@ namespace dxvk {
         RemixGui::Checkbox("Enable eye shading", &RtxOptions::Eye::enableObject());
         ImGui::BeginDisabled(!RtxOptions::Eye::enable());
         RemixGui::Checkbox("Detect texture-generation draw call as Eye", &RtxOptions::Eye::assumeViewTexgenModeAsEyeObject());
+        RemixGui::Checkbox("Eye Motion Vectors", &RtxOptions::Eye::enableMotionVectorsObject());
         RemixGui::DragFloat("Eye Whites Albedo Scale", &RtxOptions::Eye::eyeWhitesAlbedoScaleObject(), 0.01F);
         RemixGui::DragFloat("Roughness", &RtxOptions::Eye::roughnessObject(), 0.01F, 0.F, 1.F);
         RemixGui::DragFloat("Base Reflectivity", &RtxOptions::Eye::baseReflectivityObject(), 0.001F, 0.04F, 0.2F);

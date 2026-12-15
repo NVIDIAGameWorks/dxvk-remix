@@ -122,7 +122,8 @@ struct EyeArgs {
   float roughness;
 
   float baseReflectivity;
-  uint3 pad0;
+  uint  enableMotionVectors;
+  uint2 pad0;
 
   // One real viewmodel space and the single supported virtual portal space.
   EyeCorrectionArgs corrections[2];

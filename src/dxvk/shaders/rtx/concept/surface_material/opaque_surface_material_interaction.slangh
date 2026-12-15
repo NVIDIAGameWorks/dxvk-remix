@@ -1112,17 +1112,18 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreateImpl<let 
   // For an eye, load a secondary texture (iris) and blend on top of primary texture (whites)
   if (cb.eyeArgs.enableEyes && surface.isEye)
   {
+    const EyeData eye = eyes[surface.eyeDataIndex];
     vec2 irisParallaxOffset;
     const bool irisVisible = eyeCalcParallaxOffset(
-      surface.eyeBasisU, surface.eyeBasisV, surface.eyeOrigin, surfaceInteraction.position,
-      minimalRayInteraction.viewDirection, cb.eyeArgs.irisRadius + 0.04, surface.eyeCorrectionIndex, irisParallaxOffset);
-    float viewCosine = abs(dot(minimalRayInteraction.viewDirection, normalize(cross(surface.eyeBasisU, surface.eyeBasisV))));
-    if (surface.eyeCorrectionIndex != 0)
+      eye.basisU, eye.basisV, eye.origin, surfaceInteraction.position,
+      minimalRayInteraction.viewDirection, cb.eyeArgs.irisRadius + 0.04, eye.correctionIndex, irisParallaxOffset);
+    float viewCosine = abs(dot(minimalRayInteraction.viewDirection, normalize(cross(eye.basisU, eye.basisV))));
+    if (eye.correctionIndex != 0)
     {
       // Without the view model correction, as in eyeCalcParallaxOffset.
-      const float3x3 toShading = cb.eyeArgs.corrections[surface.eyeCorrectionIndex - 1].worldToShading;
+      const float3x3 toShading = cb.eyeArgs.corrections[eye.correctionIndex - 1].worldToShading;
       viewCosine = abs(dot(normalize(mul(toShading, minimalRayInteraction.viewDirection)),
-        normalize(mul(toShading, cross(surface.eyeBasisU, surface.eyeBasisV)))));
+        normalize(mul(toShading, cross(eye.basisU, eye.basisV)))));
     }
     overrideMaterialInteractionForEye(
       opaqueSurfaceMaterialInteraction,
