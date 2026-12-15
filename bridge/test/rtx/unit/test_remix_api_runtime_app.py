@@ -41,21 +41,22 @@ PANEL_SPACING_X = 5.0
 PANEL_SPACING_Y = 3.5
 PANEL_HALF_SIZE = 1.2
 
-# Each probe is (name, column, row, horizontal offset within the panel in panel half sizes, expectation).
+# Each probe is (name, column, row, horizontal and vertical offset within the panel in panel half sizes, expectation).
 PROBES = [
-    ("retained instance", 0, 0, 0.0, "green"),
-    ("instance moved by SceneInstanceUpdate", 1, 0, 0.0, "blue"),
-    ("removed instance", 2, 0, 0.0, "dark"),
-    ("material changed by UpdateMaterial", 0, 1, 0.0, "green"),
-    ("frame-local instance, left half wrapped to the blue half by UV bounds, which a config layer enables", 1, 1, -0.5, "blue"),
-    ("emissive texture, left half", 2, 1, -0.5, "red"),
-    ("emissive texture, right half", 2, 1, 0.5, "blue"),
-    ("re-created mesh and material, with a second handle of a texture after DestroyTexture of the first", 2, 2, -0.5, "red"),
+    ("retained instance", 0, 0, 0.0, 0.0, "green"),
+    ("instance moved by SceneInstanceUpdate", 1, 0, 0.0, 0.0, "blue"),
+    ("removed instance", 2, 0, 0.0, 0.0, "dark"),
+    ("material changed by UpdateMaterial", 0, 1, 0.0, 0.0, "green"),
+    ("frame-local instance, left half wrapped to the blue half by UV bounds, which a config layer enables", 1, 1, -0.5, 0.0, "blue"),
+    ("emissive texture from memory, first upload part, left half", 2, 1, -0.5, 0.5, "green"),
+    ("emissive texture from memory, first upload part, right half", 2, 1, 0.5, 0.5, "red"),
+    ("emissive texture from memory, second upload part", 2, 1, 0.0, -0.5, "blue"),
+    ("re-created mesh and material, with a second handle of a texture after DestroyTexture of the first", 2, 2, -0.5, 0.0, "red"),
 ]
 # The retained-light panels, which are the only ones the app draws with --defaultScene.
 LIGHT_PROBES = [
-    ("retained light updated by SceneLightUpdate", 0, 2, 0.0, "green"),
-    ("panel of a light removed by SceneLightRemove", 1, 2, 0.0, "dark"),
+    ("retained light updated by SceneLightUpdate", 0, 2, 0.0, 0.0, "green"),
+    ("panel of a light removed by SceneLightRemove", 1, 2, 0.0, 0.0, "dark"),
 ]
 
 parser = argparse.ArgumentParser(allow_abbrev=False)
@@ -147,11 +148,11 @@ def read_dds(path):
     return width, height, lambda x, y: unpack(offset + (y * width + x) * stride)
 
 
-def probe_color(width, height, pixel, column, row, offset):
+def probe_color(width, height, pixel, column, row, offset_x, offset_y):
     tan_half_fov = math.tan(math.radians(FOV_Y_DEGREES) * 0.5)
     aspect = width / height
-    center_x = (column - 1.0) * PANEL_SPACING_X + offset * PANEL_HALF_SIZE
-    center_y = (1.0 - row) * PANEL_SPACING_Y
+    center_x = (column - 1.0) * PANEL_SPACING_X + offset_x * PANEL_HALF_SIZE
+    center_y = (1.0 - row) * PANEL_SPACING_Y + offset_y * PANEL_HALF_SIZE
     half_size = PANEL_HALF_SIZE * 0.3
     x0 = int(((center_x - half_size) / (PANEL_DISTANCE * tan_half_fov * aspect) * 0.5 + 0.5) * width)
     x1 = int(((center_x + half_size) / (PANEL_DISTANCE * tan_half_fov * aspect) * 0.5 + 0.5) * width)
@@ -182,8 +183,8 @@ def check_screenshot(run_dir):
         return False
     width, height, pixel = read_dds(max(screenshots, key=os.path.getmtime))
     passed = True
-    for name, column, row, offset, expectation in (LIGHT_PROBES if args.defaultScene else PROBES + LIGHT_PROBES):
-        color = probe_color(width, height, pixel, column, row, offset)
+    for name, column, row, offset_x, offset_y, expectation in (LIGHT_PROBES if args.defaultScene else PROBES + LIGHT_PROBES):
+        color = probe_color(width, height, pixel, column, row, offset_x, offset_y)
         ok = matches(color, expectation)
         passed = passed and ok
         print("{}: {} expected {}, got ({:.3f}, {:.3f}, {:.3f})".format(

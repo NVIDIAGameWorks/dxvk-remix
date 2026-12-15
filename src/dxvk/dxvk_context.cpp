@@ -1883,9 +1883,12 @@ namespace dxvk {
   }
 
 
+  // NV-DXVK start: sampler reduction mode support for mip generation
   void DxvkContext::generateMipmaps(
     const Rc<DxvkImageView>& imageView,
-    VkFilter                  filter) {
+    VkFilter                  filter,
+    VkSamplerReductionMode    reductionMode) {
+  // NV-DXVK end
     ScopedCpuProfileZone();
     if (imageView->info().numLevels <= 1)
       return;
@@ -1901,7 +1904,9 @@ namespace dxvk {
     // Common descriptor set properties that we use to
     // bind the source image view to the fragment shader
     VkDescriptorImageInfo descriptorImage;
-    descriptorImage.sampler = m_common->metaBlit().getSampler(filter);
+    // NV-DXVK start: pass reduction mode to sampler selection
+    descriptorImage.sampler = m_common->metaBlit().getSampler(filter, reductionMode);
+    // NV-DXVK end
     descriptorImage.imageView = VK_NULL_HANDLE;
     descriptorImage.imageLayout = imageView->imageInfo().layout;
 

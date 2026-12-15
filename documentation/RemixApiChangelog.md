@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - remixapi_Interface.SetConfigLayerBlending (0.7.1)
 - remixapi_Interface.ReleaseConfigLayer (0.7.1)
 - The 32-bit bridge forwards the three functions above. `AcquireConfigLayer` waits for the runtime's result, and each successful call returns its own handle.
+- remixapi_Interface.CreateTextureFromMemory, remixapi_TextureFromMemoryInfo, REMIXAPI_STRUCT_TYPE_TEXTURE_FROM_MEMORY_INFO, remixapi_ImageFormat, whose values match VkFormat, and remixapi_TexturePurpose: a texture from pixels in memory, whose rows may be padded, and whose handle is the caller's hash. Remix generates mips by default. Set `REMIXAPI_TEXTURE_FROM_MEMORY_BIT_NO_MIPMAPS` in `flags` to upload only the base level. Remix converts DirectX and OpenGL normal maps to the octahedral encoding and keeps the highest value of each 2x2 block in heightmap mips. Each successful call needs one `DestroyTexture` call. (0.7.2)
+- The 32-bit bridge forwards CreateTextureFromMemory and sends the pixels in parts. It rejects the arguments that the runtime rejects, except for GPU size limits and format support. Only the bridge server logs those failures. (0.7.2)
 
 ### Changed
 - Dome lights and instances with the `Sky` category are drawn into the sky each frame as layers, in the order they were submitted. In a frame with any of them, they replace the sky that a Direct3D 9 game draws. With `rtx.gpuResidentScene`, the `Sky` instances are drawn together right after the first dome. See [RemixSDK.md](RemixSDK.md#resources).
