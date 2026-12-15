@@ -190,8 +190,9 @@ struct RtSurface {
     return transform;
   }
 
+  // eyeDataIndex is the surface's entry in the eye data buffer. The surface counts as an eye only with a valid index.
   void writeGPUData(unsigned char* data, std::size_t& offset, size_t surfaceIndex, uint64_t timeUs,
-      uint32_t gpuMaterialIndex = MATERIAL_INDEX_INVALID) const {
+      uint32_t gpuMaterialIndex = MATERIAL_INDEX_INVALID, uint32_t eyeDataIndex = eyeDataIndexInvalid) const {
     [[maybe_unused]] const std::size_t oldOffset = offset;
 
     // Note: Position buffer and surface material index are required for proper
@@ -322,28 +323,16 @@ struct RtSurface {
     writeGPUHelper(data, offset, instanceToWorld.data[3].y);
     writeGPUHelper(data, offset, instanceToWorld.data[3].z);
 
-    if (eyeParams) {
-      // eye vectors are aliased with texture transform
-      writeGPUHelper(data, offset, eyeParams->eyeRightU[0]);
-      writeGPUHelper(data, offset, eyeParams->eyeRightU[1]);
-      writeGPUHelper(data, offset, eyeParams->eyeRightU[2]);
-      writeGPUHelper(data, offset, eyeParams->eyeViewModelMode);
-      writeGPUHelper(data, offset, eyeParams->eyeUpV[0]);
-      writeGPUHelper(data, offset, eyeParams->eyeUpV[1]);
-      writeGPUHelper(data, offset, eyeParams->eyeUpV[2]);
-      writeGPUHelper(data, offset, uint32_t{});
-    } else {
-      const Matrix4 composedTextureTransform = getTextureTransform(timeUs);
-      // Note: Only 2 rows of texture transform written for now due to limit of 2 element restriction.
-      writeGPUHelper(data, offset, composedTextureTransform.data[0].x);
-      writeGPUHelper(data, offset, composedTextureTransform.data[1].x);
-      writeGPUHelper(data, offset, composedTextureTransform.data[2].x);
-      writeGPUHelper(data, offset, composedTextureTransform.data[3].x);
-      writeGPUHelper(data, offset, composedTextureTransform.data[0].y);
-      writeGPUHelper(data, offset, composedTextureTransform.data[1].y);
-      writeGPUHelper(data, offset, composedTextureTransform.data[2].y);
-      writeGPUHelper(data, offset, composedTextureTransform.data[3].y);
-    }
+    const Matrix4 composedTextureTransform = getTextureTransform(timeUs);
+    // Note: Only 2 rows of texture transform written for now due to limit of 2 element restriction.
+    writeGPUHelper(data, offset, composedTextureTransform.data[0].x);
+    writeGPUHelper(data, offset, composedTextureTransform.data[1].x);
+    writeGPUHelper(data, offset, composedTextureTransform.data[2].x);
+    writeGPUHelper(data, offset, composedTextureTransform.data[3].x);
+    writeGPUHelper(data, offset, composedTextureTransform.data[0].y);
+    writeGPUHelper(data, offset, composedTextureTransform.data[1].y);
+    writeGPUHelper(data, offset, composedTextureTransform.data[2].y);
+    writeGPUHelper(data, offset, composedTextureTransform.data[3].y);
 
     std::uint32_t textureSpritesheetData = 0;
 
@@ -371,7 +360,9 @@ struct RtSurface {
     textureFlags |= ((static_cast<uint32_t>(textureAlphaArg2Source) & 0x3) << 9);
     textureFlags |= ((static_cast<uint32_t>(textureAlphaOperation)  & 0x7) << 11);
 
-    textureFlags |= eyeParams ? (1 << 14) : 0;
+    assert(eyeDataIndex <= eyeDataIndexInvalid);
+    const bool isEye = eyeParams && eyeDataIndex != eyeDataIndexInvalid;
+    textureFlags |= isEye ? (1 << 14) : 0;
     textureFlags |= isRaytracedRenderTargetScreenSpace ? (1 << 15) : 0;
     // textureFlags bit 16 unused
 
@@ -389,17 +380,11 @@ struct RtSurface {
 
     writeGPUHelper(data, offset, clipPlane);
 
-    // eye origin
-    if (eyeParams) {
-      writeGPUHelper(data, offset, eyeParams->eyeballOrigin.x);
-      writeGPUHelper(data, offset, eyeParams->eyeballOrigin.y);
-      writeGPUHelper(data, offset, eyeParams->eyeballOrigin.z);
-    } else {
-      // These fields alias eyeOrigin, which is only meaningful for eye surfaces.
-      writeGPUHelper(data, offset, texcoordBoundsOffset);
-      writeGPUHelper(data, offset, texcoordBoundsBufferIndex);
-      writeGPUHelper(data, offset, texcoordBoundsStride);
-    }
+    writeGPUHelper(data, offset, texcoordBoundsOffset);
+    writeGPUHelper(data, offset, texcoordBoundsBufferIndex);
+    // The stride takes the low 8 bits, so the eye data index fits in the same word.
+    assert(texcoordBoundsStride <= 0xFF);
+    writeGPUHelper(data, offset, (texcoordBoundsStride & 0xFF) | ((isEye ? eyeDataIndex : eyeDataIndexInvalid) << eyeDataIndexShift));
     assert(gpuMaterialIndex == MATERIAL_INDEX_INVALID || gpuMaterialIndex < MATERIAL_INDEX_MAX_VALUE);
     writeGPUHelper(data, offset, gpuMaterialIndex < MATERIAL_INDEX_MAX_VALUE ? gpuMaterialIndex : MATERIAL_INDEX_INVALID);
 

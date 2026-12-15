@@ -75,6 +75,7 @@
 #include "rtx/concept/camera/camera.slangh"
 #include "rtx/concept/ray/ray.slangh"
 #include "rtx/concept/surface/surface.slangh"
+#include "rtx/concept/surface/eye.slangh"
 #include "rtx/concept/surface_material/surface_material.slangh"
 #include "rtx/concept/surface_material/opaque_surface_material_interaction.slangh"
 #include "rtx/concept/surface/alpha_blend_surface.slangh"
@@ -694,7 +695,8 @@ void geometryResolverOutputSurface<
     // Write out screen-space static bit in surface flags
     MotionBlurSurfaceFlags motionBlurSurfaceFlags;
     motionBlurSurfaceFlags.isViewModel = isViewModel;
-    motionBlurSurfaceFlags.isStatic = surface.isStatic;
+    // A static eye still moves when its texture turns, see geometryResolverAddEyeTextureMotion.
+    motionBlurSurfaceFlags.isStatic = surface.isStatic && (!surface.isEye || all(surfaceInteraction.motion == 0.0f));
     motionBlurSurfaceFlags.isEmissive = isRadianceOutput;
     motionBlurSurfaceFlagsWriteToGBuffer(motionBlurSurfaceFlags, ivec2(pixelCoordinate), PrimarySurfaceFlags);
   }
@@ -2265,6 +2267,36 @@ void updateSharcOnGBufferHit(
 #endif
 }
 
+// Adds the movement of an eye's texture to an eye hit's motion; see eyeCalcTextureMotionOffset.
+void geometryResolverAddEyeTextureMotion(RayInteraction rayInteraction, Surface surface, inout SurfaceInteraction surfaceInteraction)
+{
+  if (!rayInteractionHasHit(rayInteraction))
+  {
+    return;
+  }
+  if (!cb.eyeArgs.enableEyes || !cb.eyeArgs.enableMotionVectors || !surface.isEye)
+  {
+    return;
+  }
+
+  const EyeData eye = eyes[surface.eyeDataIndex];
+  if (!eye.hasPreviousProjection)
+  {
+    return;
+  }
+
+  const float2 currentUv = eyeCalcUvWhites(surfaceInteraction.position, eye.basisU, eye.basisV, eye.origin);
+
+  // The sum stays relative to the eye, so a small motion is not rounded away at large world coordinates.
+  const float3 previousOffsetFromOrigin = cameraSumCancellingTerms(surfaceInteraction.position, surfaceInteraction.motion, -eye.previousOrigin);
+  float3 textureMotion;
+  if (eyeCalcTextureMotionOffset(currentUv, previousOffsetFromOrigin, surfaceInteraction.triangleNormal,
+                                 eye.previousBasisU, eye.previousBasisV, textureMotion))
+  {
+    surfaceInteraction.motion += textureMotion;
+  }
+}
+
 void geometryResolverVertex(
   EmptyExtraArgs extraArgs, RayHitInfo rayHitInfo,
   inout GeometryResolverState geometryResolverState)
@@ -2387,6 +2419,7 @@ void geometryResolverVertex(
     geometryResolverState.pomOpaqueSurfaceEncountered,
     isRaytracedRenderTarget,
     false, true, false, radianceAttenuation);
+  geometryResolverAddEyeTextureMotion(rayInteraction, surface, surfaceInteraction);
   opacityTransmittance *= approximationTransmittance;
   emissiveRadiance += vertexEmissiveRadiance * radianceAttenuation;
   radianceAttenuation *= vertexAttenuation;
@@ -3206,6 +3239,7 @@ void geometryPSRResolverVertex(
     isStochasticAlphaBlend, firstRayPortal,
     geometryPSRResolverState.pomOpaqueSurfaceEncountered,
     isRaytracedRenderTarget, false, false, GBUFFER_FEATURE_RAYTRACED_RENDER_TARGET);
+  geometryResolverAddEyeTextureMotion(rayInteraction, surface, surfaceInteraction);
 
   // POM silhouettes behind translucency: a short ray from the low poly hit to the POM hit finds where the view leaves the
   // solid through its side (a back face), or what stands in its carved out part (a front face). Resolving continues there.

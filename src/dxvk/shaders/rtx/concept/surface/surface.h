@@ -252,19 +252,6 @@ struct Surface
       data12 = asuint(newValue[1]);
     }
   }
-  // NOTE: eyeball right/up vectors are aliased with a texture transform
-  property vec3 eyeBasisU
-  {
-    get { return asfloat(data11.xyz); }
-  }
-  property vec3 eyeBasisV
-  {
-    get { return asfloat(data12.xyz); }
-  }
-  property uint eyeCorrectionIndex
-  {
-    get { return data11.w; }
-  }
 
   // Buffers
 
@@ -377,7 +364,6 @@ struct Surface
     set { data2.y = (data2.y & 0x00FFFFFF) | (uint32_t(newValue & 0xFF) << 24); }
   }
 
-  // Aliased with eyeOrigin, which is only meaningful for eye surfaces.
   property uint texcoordBoundsOffset
   {
     get { return data15.x; }
@@ -393,7 +379,13 @@ struct Surface
   property uint8_t texcoordBoundsStride
   {
     get { return uint8_t(data15.z & 0xFF); }
-    set { data15.z = uint32_t(newValue); }
+    set { data15.z = (data15.z & ~0xFFu) | uint32_t(newValue); }
+  }
+
+  // Index into the eyes buffer. Only meaningful when isEye.
+  property uint eyeDataIndex
+  {
+    get { return data15.z >> eyeDataIndexShift; }
   }
 
   property uint firstIndex
@@ -564,12 +556,6 @@ struct Surface
   property uint16_t particlePickingPrimitivesPerParticle
   {
     get { return uint16_t(data2.x >> 16); }
-  }
-
-  // See RtEyeParams::eyeballOrigin (rtx_materials.h) for what this is decoded from.
-  property vec3 eyeOrigin
-  {
-    get { return asfloat(data15.xyz); }
   }
 
   // Index into the surfaceMaterials table.

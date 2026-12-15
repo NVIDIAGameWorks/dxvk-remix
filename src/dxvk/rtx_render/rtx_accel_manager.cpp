@@ -2017,8 +2017,39 @@ namespace dxvk {
     std::swap(currIndex, prevIndex);
   }
 
+  // Returns whether an instance's previous transform is the one uploaded with it in the previous frame.
+  // A view-model correction is recomputed from camera matrices, so a few ULPs of difference are allowed.
+  static bool continuesUploadedTransform(const Matrix4& previousObjectToWorld, const Matrix4& uploadedObjectToWorld) {
+    constexpr float kRelativeTolerance = 1e-6f;
+    for (uint32_t column = 0; column < 4; ++column) {
+      for (uint32_t row = 0; row < 4; ++row) {
+        const float previous = previousObjectToWorld[column][row];
+        const float uploaded = uploadedObjectToWorld[column][row];
+        if (!(std::abs(previous - uploaded) <= kRelativeTolerance * std::max({ 1.f, std::abs(previous), std::abs(uploaded) }))) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
   void AccelManager::uploadSurfaceData(Rc<DxvkContext> ctx) {
     ScopedCpuProfileZone();
+
+    // Rotate the eye projections at the first upload of a frame. Only those of the frame just before are a previous frame.
+    auto& uploadedEyes = uploadSurfaceDataFuncState.uploadedEyes;
+    auto& previousFrameUploadedEyes = uploadSurfaceDataFuncState.previousFrameUploadedEyes;
+    const uint32_t currentFrame = m_device->getCurrentFrameId();
+    if (uploadSurfaceDataFuncState.uploadedEyesFrame != currentFrame) {
+      if (uploadSurfaceDataFuncState.uploadedEyesFrame + 1 == currentFrame) {
+        std::swap(uploadedEyes, previousFrameUploadedEyes);
+      } else {
+        previousFrameUploadedEyes.clear();
+      }
+      uploadSurfaceDataFuncState.uploadedEyesFrame = currentFrame;
+    }
+    uploadedEyes.clear();
+
     if (m_reorderedSurfaces.empty()) {
       return;
     }
@@ -2026,6 +2057,11 @@ namespace dxvk {
     // Simplify syntax for accessing the persistent containers
     auto& surfacesGPUData = uploadSurfaceDataFuncState.surfacesGPUData;
     auto& surfaceIndexMapping = uploadSurfaceDataFuncState.surfaceIndexMapping;
+    auto& eyeData = uploadSurfaceDataFuncState.eyeData;
+    eyeData.clear();
+
+    // Eye history is only collected while the shaders use it, so turning it on again starts without history.
+    const bool collectEyeHistory = RtxOptions::Eye::enable() && RtxOptions::Eye::enableMotionVectors();
 
     // Surface buffer
     const auto surfacesGPUSize = m_reorderedSurfaces.size() * kSurfaceGPUSize;
@@ -2061,8 +2097,38 @@ namespace dxvk {
       } else {
         // Split instance geometry need to have their first index offset set in their corresponding surface instances
         currentSurface.firstIndex += m_reorderedSurfacesFirstIndexOffset[i];
+        uint32_t eyeDataIndex = eyeDataIndexInvalid;
+        if (currentSurface.eyeParams) {
+          eyeDataIndex = static_cast<uint32_t>(eyeData.size());
+          assert(eyeDataIndex < eyeDataIndexInvalid);
+          const RtEyeParams& eyeParams = *currentSurface.eyeParams;
+          // The entry starts zeroed, without a previous projection.
+          EyeData& eye = eyeData.emplace_back();
+          eye.origin = eyeParams.eyeballOrigin;
+          eye.correctionIndex = eyeParams.eyeViewModelMode;
+          eye.basisU = eyeParams.eyeRightU;
+          eye.basisV = eyeParams.eyeUpV;
+
+          if (collectEyeHistory) {
+            // An instance keeps its cache identity for its lifetime. Without an eye in the previous frame there is no eye motion.
+            const uint64_t cacheIdentity = currentInstance.getCacheIdentity();
+            uploadedEyes[cacheIdentity] = UploadedEye { eyeParams, currentSurface.objectToWorld };
+            const auto previous = previousFrameUploadedEyes.find(cacheIdentity);
+
+            // A teleport or a repaired instance history moves the previous transform away from the uploaded one.
+            // The saved projection is then in another space, so the eye gets no eye motion.
+            if (previous != previousFrameUploadedEyes.end() &&
+                continuesUploadedTransform(currentSurface.prevObjectToWorld, previous->second.objectToWorld)) {
+              const RtEyeParams& prevEyeParams = previous->second.params;
+              eye.hasPreviousProjection = true;
+              eye.previousOrigin = prevEyeParams.eyeballOrigin;
+              eye.previousBasisU = prevEyeParams.eyeRightU;
+              eye.previousBasisV = prevEyeParams.eyeUpV;
+            }
+          }
+        }
         // The material table is laid out per surface, so the material index equals the surface index
-        currentSurface.writeGPUData(surfacesGPUData.data(), dataOffset, i, timeUs, i);
+        currentSurface.writeGPUData(surfacesGPUData.data(), dataOffset, i, timeUs, i, eyeDataIndex);
         currentSurface.firstIndex -= m_reorderedSurfacesFirstIndexOffset[i];
       }
 
@@ -2094,6 +2160,15 @@ namespace dxvk {
         writer.writeThenSkipGap((batch.baseSurfaceIndex + 1) * kSurfaceGPUSize, (batch.baseSurfaceIndex + batch.instanceCount) * kSurfaceGPUSize);
       }
       writer.writeUntil(surfacesGPUData.size());
+    }
+
+    // Eye data, indexed by Surface::eyeDataIndex. The buffer is created with the first eye.
+    if (!eyeData.empty()) {
+      info.size = align(eyeData.size() * sizeof(EyeData), kBufferAlignment);
+      if (m_eyeDataBuffer == nullptr || info.size > m_eyeDataBuffer->info().size) {
+        m_eyeDataBuffer = m_device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXAccelerationStructure, "Eye Data Buffer");
+      }
+      ctx->writeToBuffer(m_eyeDataBuffer, 0, eyeData.size() * sizeof(EyeData), eyeData.data());
     }
 
     // Allocate and initialize the surface mapping buffer

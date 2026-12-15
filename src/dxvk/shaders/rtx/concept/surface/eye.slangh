@@ -56,6 +56,68 @@ float2 eyeCalcUvWhites(
   return uvWhites;
 }
 
+// Largest eye-texture movement in one frame treated as motion. Larger jumps are a new pose, such as a cut or a different eye.
+static const float kEyeTextureMotionMaxUvDelta = 0.5f;
+// Smallest squared sine of the angle between the previous U and V for which the eye plane is solved.
+static const float kEyeTextureMotionMinBasisSine2 = 1e-6f;
+// Smallest cosine between the eye axis and the surface normal for which a texel is moved along the axis onto the surface.
+static const float kEyeTextureMotionMinAxisCosine = 0.25f;
+
+// Returns in offset where the eye texel currentUv was in the previous frame, relative to the mesh point's previous position.
+// previousOffsetFromOrigin is that previous position minus the previous eyeball origin.
+// Games turn an eye by moving its planar texture projection over still geometry.
+// Adding offset to the geometric motion makes the motion follow the texture.
+// The offset lies on the plane through the previous position with the normal surfaceNormal, the hit triangle's normal.
+// Returns false with offset = 0 when the previous basis is degenerate or the eye axis is nearly parallel to the surface.
+// Returns false with offset = 0 when the texel moved more than kEyeTextureMotionMaxUvDelta or the result is not finite.
+bool eyeCalcTextureMotionOffset(
+  const float2 currentUv, const float3 previousOffsetFromOrigin, const float3 surfaceNormal,
+  const float3 previousEyeBasisU, const float3 previousEyeBasisV,
+  out float3 offset)
+{
+  offset = 0.f;
+
+  const float2 previousUv = eyeCalcUvWhites(previousOffsetFromOrigin, previousEyeBasisU, previousEyeBasisV, float3(0.f));
+  const float2 delta = currentUv - previousUv;
+  if (any(abs(delta) > kEyeTextureMotionMaxUvDelta))
+  {
+    return false;
+  }
+
+  // Solve dot(offset, U) = projected.x and dot(offset, V) = projected.y for an offset in span(U, V),
+  // undoing the [-1,1] -> [0,1] remap of eyeCalcUvWhites.
+  const float2 projected = 2.f * delta;
+  const float uu = dot(previousEyeBasisU, previousEyeBasisU);
+  const float uvDot = dot(previousEyeBasisU, previousEyeBasisV);
+  const float vv = dot(previousEyeBasisV, previousEyeBasisV);
+  const float det = uu * vv - uvDot * uvDot;
+  if (!(det > kEyeTextureMotionMinBasisSine2 * uu * vv))
+  {
+    return false;
+  }
+
+  const float a = (vv * projected.x - uvDot * projected.y) / det;
+  const float b = (uu * projected.y - uvDot * projected.x) / det;
+  const float3 offsetInEyePlane = a * previousEyeBasisU + b * previousEyeBasisV;
+
+  // Moving along the eye axis keeps the texel, since the axis is perpendicular to U and V.
+  const float3 eyeAxis = cross(previousEyeBasisU, previousEyeBasisV);
+  const float axisDotNormal = dot(eyeAxis, surfaceNormal);
+  if (!(abs(axisDotNormal) > kEyeTextureMotionMinAxisCosine * length(eyeAxis)))
+  {
+    return false;
+  }
+
+  const float3 result = offsetInEyePlane - eyeAxis * (dot(offsetInEyePlane, surfaceNormal) / axisDotNormal);
+  if (!all(isfinite(result)))
+  {
+    return false;
+  }
+
+  offset = result;
+  return true;
+}
+
 
 // returns 0 if whites, 1 if iris
 float eyeIsIris(float2 uvWhites, float irisRadius, float transitionSoftness = 0.05)
