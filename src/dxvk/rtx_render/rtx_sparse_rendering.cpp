@@ -427,16 +427,16 @@ namespace dxvk {
   }
 
   bool SparseRendering::checkCompactActivePixelsRequirements() const {
-    // compact_active_pixels.comp.slang relies on a 32-lane subgroup: the Phase-1 bitmap fill packs
-    // WaveActiveBallot results into a single uint per word (ballot.x), and s_waveTotals is sized
-    // as COMPACT_ACTIVE_PIXELS_GROUP_SIZE / 32. Other lane counts would either alias bits or
-    // underflow s_waveTotals. Generalizing the shader would require writing both ballot.x/.y
-    // (and sizing s_waveTotals by the runtime lane count) — until then, reject mismatched devices.
+    // compact_active_pixels.comp.slang supports 32-lane and 64-lane subgroups: the Phase-1 bitmap
+    // fill packs WaveActiveBallot results into ballot.x (32-lane) or ballot.x/.y (64-lane), and
+    // s_waveTotals is sized for COMPACT_ACTIVE_PIXELS_GROUP_SIZE / 32 waves (32 waves at 32-lane,
+    // 16 waves at 64-lane). Subgroups smaller than 32 (e.g. 16-lane) would overflow s_waveTotals
+    // and break the single-wave prefix fixup — reject unsupported subgroup sizes.
     const uint32_t subgroupSize = device()->properties().coreSubgroup.subgroupSize;
-    if (subgroupSize != 32) {
+    if (subgroupSize != 32 && subgroupSize != 64) {
       ONCE(Logger::warn(str::format(
         "[RTX Sparse Rendering] Device subgroup size is ", subgroupSize,
-        ", but compact_active_pixels.comp.slang requires 32. Sparse rendering will be disabled.")));
+        ", but compact_active_pixels.comp.slang requires 32 or 64. Sparse rendering will be disabled.")));
       return false;
     }
 
