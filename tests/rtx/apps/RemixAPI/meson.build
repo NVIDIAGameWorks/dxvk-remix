@@ -34,6 +34,15 @@ RemixAPI_WaterTest_exe = executable(
 
 RemixAPI_WaterTest_exepath = join_paths(meson.current_build_dir(), RemixAPI_WaterTest_exe.name() + '.exe')
 
+RemixAPI_TextureTest_exe = executable(
+  'RemixAPI_TextureTest',
+  files('./remixapi_texture_test.cpp'),
+  include_directories : [ remix_api_include_path ],
+  override_options    : ['cpp_std=c++20']
+)
+
+RemixAPI_TextureTest_exepath = join_paths(meson.current_build_dir(), RemixAPI_TextureTest_exe.name() + '.exe')
+
 RemixAPI_GpuResidentScene_exe = executable(
   'RemixAPI_GpuResidentScene',
   files('./remixapi_gpu_resident_scene.cpp'),

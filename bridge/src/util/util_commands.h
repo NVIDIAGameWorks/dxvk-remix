@@ -66,6 +66,7 @@ namespace Commands {
     RemixApi_AcquireConfigLayer,
     RemixApi_SetConfigLayerBlending,
     RemixApi_ReleaseConfigLayer,
+    RemixApi_CreateTextureFromMemory,
 
     Bridge_SharedHeap_AddSeg,
     Bridge_SharedHeap_Alloc,
@@ -520,6 +521,7 @@ namespace Commands {
     case RemixApi_AcquireConfigLayer: return "RemixApi_AcquireConfigLayer";
     case RemixApi_SetConfigLayerBlending: return "RemixApi_SetConfigLayerBlending";
     case RemixApi_ReleaseConfigLayer: return "RemixApi_ReleaseConfigLayer";
+    case RemixApi_CreateTextureFromMemory: return "RemixApi_CreateTextureFromMemory";
 
     case Bridge_SharedHeap_AddSeg: return "SharedHeap_AddSeg";
     case Bridge_SharedHeap_Alloc: return "SharedHeap_Alloc";

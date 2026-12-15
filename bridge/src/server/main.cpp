@@ -50,6 +50,7 @@
 #include "config/global_options.h"
 #include "server_options.h"
 #include "../client/client_options.h"
+#include "../../../src/util/util_remix_api_texture.h"
 
 #include "../tracy/tracy.hpp"
 #include <algorithm>
@@ -152,6 +153,15 @@ struct PendingSurfaceLock {
   D3DLOCKED_RECT lockedRect;
 };
 std::unordered_map<uint32_t, PendingSurfaceLock> gPendingSurfaceLocks;
+
+// RemixApi_CreateTextureFromMemory uploads whose last part has not arrived yet, by bridge texture handle.
+// The info of the first part describes the texture.
+struct PendingTextureUpload {
+  remixapi_TextureFromMemoryInfo info;
+  std::vector<uint8_t> pixels;
+  size_t receivedBytes = 0;
+};
+std::unordered_map<uint32_t, PendingTextureUpload> gPendingTextureUploads;
 
 // Mapping between client and server pointer addresses
 std::unordered_map<uint32_t, IDirect3DDevice9*> gpD3DDevices;
@@ -3622,6 +3632,69 @@ void ProcessDeviceCommandQueue() {
         } else {
           Logger::err("[RemixApi_CreateTextureFromFile] Remix API call failed!");
         }
+        break;
+      }
+
+      case RemixApi_CreateTextureFromMemory:
+      {
+        // Each part repeats the info and carries one byte range of the pixels as blobs, see util_uploadparts.h.
+        // The first part starts the upload, and the last one creates the texture.
+        const uint32_t bridgeHandle = DeviceBridge::get_data();
+        remixapi_TextureFromMemoryInfo info = {};
+        {
+          info.sType = REMIXAPI_STRUCT_TYPE_TEXTURE_FROM_MEMORY_INFO;
+          DeviceBridge::copy_data(info.hash);
+          info.width = DeviceBridge::get_data();
+          info.height = DeviceBridge::get_data();
+          info.format = static_cast<remixapi_ImageFormat>(DeviceBridge::get_data());
+          info.purpose = static_cast<remixapi_TexturePurpose>(DeviceBridge::get_data());
+          info.flags = DeviceBridge::get_data();
+        }
+        const uint32_t partOffset = DeviceBridge::get_data();
+        const uint32_t partSize = DeviceBridge::get_data();
+
+        PendingTextureUpload& upload = gPendingTextureUploads[bridgeHandle];
+        if (partOffset == 0) {
+          upload = { info, std::vector<uint8_t>(remixapi_texture::pixelDataSize(info)) };
+        }
+        // A part that does not continue the received pixels, or ends past them, is read and dropped.
+        // This keeps the data queue in sync.
+        std::vector<uint8_t>& pixels = upload.pixels;
+        const size_t partEnd = size_t(partOffset) + partSize;
+        bool complete = partOffset == upload.receivedBytes && partEnd <= pixels.size();
+        for (size_t offset = partOffset; offset < partEnd;) {
+          void* pChunk = nullptr;
+          const size_t chunkSize = DeviceBridge::get_data(&pChunk);
+          if (pChunk == nullptr || chunkSize == 0 || chunkSize > partEnd - offset) {
+            complete = false;
+            break;
+          }
+          if (complete) {
+            memcpy(pixels.data() + offset, pChunk, chunkSize);
+          }
+          offset += chunkSize;
+        }
+        if (!complete) {
+          Logger::err(format_string("[RemixApi_CreateTextureFromMemory] Bytes %zu to %zu of texture handle %u do not follow "
+                                    "its %zu received bytes of %zu.", size_t(partOffset), partEnd, bridgeHandle,
+                                    upload.receivedBytes, pixels.size()));
+          gPendingTextureUploads.erase(bridgeHandle);
+          break;
+        }
+        upload.receivedBytes = partEnd;
+        if (partEnd < pixels.size()) {
+          break;
+        }
+
+        upload.info.pixelData = pixels.data();
+        remixapi_TextureHandle remixApiHandle = nullptr;
+        if (remixapi::g_remix.CreateTextureFromMemory &&
+            remixapi::g_remix.CreateTextureFromMemory(&upload.info, &remixApiHandle) == REMIXAPI_ERROR_CODE_SUCCESS) {
+          TextureHandle(bridgeHandle, remixApiHandle);
+        } else {
+          Logger::err("[RemixApi_CreateTextureFromMemory] Remix API call failed!");
+        }
+        gPendingTextureUploads.erase(bridgeHandle);
         break;
       }
 

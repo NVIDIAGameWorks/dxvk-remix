@@ -78,6 +78,7 @@ namespace pnext::detail {
     remixapi_MaterialInfoTranslucentEXT,
     remixapi_MaterialInfoOpaqueEXT,
     remixapi_MaterialInfoOpaqueSubsurfaceEXT,
+    remixapi_TextureFromMemoryInfo,
     remixapi_LightInfoSphereEXT,
     remixapi_LightInfoRectEXT,
     remixapi_LightInfoDiskEXT,
@@ -134,6 +135,7 @@ namespace pnext::detail {
   template<> constexpr auto ToEnum< remixapi_CameraMediumInfo               > = REMIXAPI_STRUCT_TYPE_CAMERA_MEDIUM_INFO;
   template<> constexpr auto ToEnum< remixapi_WaterSimInfo                   > = REMIXAPI_STRUCT_TYPE_WATER_SIM_INFO;
   template<> constexpr auto ToEnum< remixapi_WaterDisturbanceInfo           > = REMIXAPI_STRUCT_TYPE_WATER_DISTURBANCE_INFO;
+  template<> constexpr auto ToEnum< remixapi_TextureFromMemoryInfo          > = REMIXAPI_STRUCT_TYPE_TEXTURE_FROM_MEMORY_INFO;
 
   template< typename T > struct Root                                         { using Type = T; /* by default, a root is self */ };
   template<>           struct Root< remixapi_MaterialInfoPortalEXT          >{ using Type = remixapi_MaterialInfo;              };

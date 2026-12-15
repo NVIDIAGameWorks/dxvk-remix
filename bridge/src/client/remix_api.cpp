@@ -20,6 +20,7 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -29,6 +30,8 @@
 #include "util_bridgecommand.h"
 #include "util_devicecommand.h"
 #include "util_remixapi.h"
+#include "util_uploadparts.h"
+#include "../../../src/util/util_remix_api_texture.h"
 #include "../../../src/util/util_remix_api_version.h"
 #include "../../../src/dxvk/shaders/rtx/concept/surface/surface_shared.h"
 
@@ -597,6 +600,55 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_DestroyTexture(remixapi_TextureHandle 
   return REMIXAPI_ERROR_CODE_SUCCESS;
 }
 
+// The client sends the members of remixapi_TextureFromMemoryInfo one by one.
+// It packs the rows tightly, so the server does not need rowPitch.
+static_assert(sizeof(void*) != 8 || sizeof remixapi_TextureFromMemoryInfo == 56, "recheck Bridge member list here");
+static_assert(sizeof(void*) != 4 || sizeof remixapi_TextureFromMemoryInfo == 48, "recheck Bridge member list here");
+
+remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateTextureFromMemory(
+  const remixapi_TextureFromMemoryInfo* info,
+  remixapi_TextureHandle*               out_handle) {
+  ASSERT_REMIXAPI_PFN_TYPE(remixapi_CreateTextureFromMemory);
+  if (!info || !out_handle || !info->pixelData) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  // The server does not send the runtime's result back, so the client rejects the textures that the runtime rejects.
+  // Only the server's log reports a width or height above the GPU's limit, or a format the GPU cannot generate mips for.
+  const size_t pixelDataSize = remixapi_texture::pixelDataSize(*info);
+  if (pixelDataSize == 0) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+
+  TextureHandle newHandle;
+  // The pixels travel in parts like surface uploads, see util_uploadparts.h.
+  // Each part repeats the info and names its byte range, and the server creates the texture after the last one.
+  size_t partOffset = 0;
+  do {
+    const size_t partSize = std::min(bridge_util::kMaxUploadPartBytes, pixelDataSize - partOffset);
+    {
+      ClientMessage c(Commands::RemixApi_CreateTextureFromMemory);
+      sendHandle(c, newHandle);
+      send(c, info->hash);
+      c.send_many(info->width, info->height, info->format, info->purpose, info->flags, partOffset, partSize);
+      for (size_t blobOffset = partOffset; blobOffset < partOffset + partSize;) {
+        const size_t blobSize = std::min(bridge_util::kMaxUploadBlobBytes, partOffset + partSize - blobOffset);
+        uint8_t* pBlob = c.begin_data_blob(blobSize);
+        if (pBlob == nullptr) {
+          break;
+        }
+        remixapi_texture::copyPackedPixels(*info, blobOffset, blobSize, pBlob);
+        c.end_data_blob();
+        blobOffset += blobSize;
+      }
+    }
+    partOffset += partSize;
+  } while (partOffset < pixelDataSize && gbBridgeRunning);
+
+  *out_handle = newHandle;
+
+  return REMIXAPI_ERROR_CODE_SUCCESS;
+}
+
 remixapi_ErrorCode REMIXAPI_CALL remixapi_SetConfigVariable(const char* var, const char* value) {
   ASSERT_REMIXAPI_PFN_TYPE(remixapi_SetConfigVariable);
   if (!var || !value) {
@@ -811,6 +863,7 @@ extern "C" {
       interf.AcquireConfigLayer = remixapi_AcquireConfigLayer;
       interf.SetConfigLayerBlending = remixapi_SetConfigLayerBlending;
       interf.ReleaseConfigLayer = remixapi_ReleaseConfigLayer;
+      interf.CreateTextureFromMemory = remixapi_CreateTextureFromMemory;
       interf.dxvk_CreateD3D9 = remixapi_dxvk_CreateD3D9;
       interf.dxvk_RegisterD3D9Device = remixapi_dxvk_RegisterD3D9Device;
       // interf.dxvk_GetExternalSwapchain = remixapi_dxvk_GetExternalSwapchain;

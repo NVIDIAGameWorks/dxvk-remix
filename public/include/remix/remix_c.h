@@ -62,7 +62,7 @@
 
 #define REMIXAPI_VERSION_MAJOR 0
 #define REMIXAPI_VERSION_MINOR 7
-#define REMIXAPI_VERSION_PATCH 1
+#define REMIXAPI_VERSION_PATCH 2
 
 
 // External
@@ -141,6 +141,7 @@ extern "C" {
     REMIXAPI_STRUCT_TYPE_WATER_DISTURBANCE_INFO               = 31,
     REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_PARTICLE_SCREEN_SIZE_EXT = 32,
     REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_PARTICLE_SPAWN_MASK_EXT = 33,
+    REMIXAPI_STRUCT_TYPE_TEXTURE_FROM_MEMORY_INFO             = 34,
     // NOTE: if adding a new struct, register it in 'rtx_remix_specialization.inl'
     //       and only extend this enum by appending, never adjust the order of these 
     //       as that will break backwards compatibility.
@@ -355,13 +356,71 @@ extern "C" {
     remixapi_MaterialHandle       handle,
     const remixapi_MaterialInfo*  info);
 
+  // Each value equals the matching VkFormat value. Zero is undefined and rejected.
+  typedef enum remixapi_ImageFormat {
+    REMIXAPI_IMAGE_FORMAT_UNDEFINED      = 0,
+    REMIXAPI_IMAGE_FORMAT_R8_UNORM       = 9,
+    REMIXAPI_IMAGE_FORMAT_RG8_UNORM      = 16,
+    REMIXAPI_IMAGE_FORMAT_RGBA8_UNORM    = 37,
+    REMIXAPI_IMAGE_FORMAT_RGBA8_SRGB     = 43,
+    REMIXAPI_IMAGE_FORMAT_BGRA8_UNORM    = 44,
+    REMIXAPI_IMAGE_FORMAT_BGRA8_SRGB     = 50,
+    REMIXAPI_IMAGE_FORMAT_RGBA16_SFLOAT  = 97,
+    REMIXAPI_IMAGE_FORMAT_R32_SFLOAT     = 100,
+    REMIXAPI_IMAGE_FORMAT_RGBA32_SFLOAT  = 109,
+  } remixapi_ImageFormat;
+
+  // Sets how Remix converts the pixels and generates the mips.
+  // The format alone decides how the bits are read, for example whether sRGB values are decoded.
+  typedef enum remixapi_TexturePurpose {
+    // Albedo and emissive colors, whose mips average the texels.
+    REMIXAPI_TEXTURE_PURPOSE_COLOR       = 0,
+    // Linear values, such as roughness, metallic and opacity. Select a format without sRGB for them.
+    REMIXAPI_TEXTURE_PURPOSE_DATA        = 1,
+    // A normal map whose Y points down, as in DirectX. Remix converts it to the octahedral encoding.
+    REMIXAPI_TEXTURE_PURPOSE_NORMAL_DX   = 2,
+    // A normal map whose Y points up, as in OpenGL. Remix converts it to the octahedral encoding.
+    REMIXAPI_TEXTURE_PURPOSE_NORMAL_OGL  = 3,
+    // A normal map in the two-channel octahedral encoding, which Remix uses as it is.
+    REMIXAPI_TEXTURE_PURPOSE_NORMAL_OTH  = 4,
+    // A height map for parallax occlusion mapping. Each mip keeps the highest value of its 2x2 block.
+    REMIXAPI_TEXTURE_PURPOSE_HEIGHTMAP   = 5,
+  } remixapi_TexturePurpose;
+
+  typedef enum remixapi_TextureFromMemoryFlagBit {
+    REMIXAPI_TEXTURE_FROM_MEMORY_BIT_NO_MIPMAPS = 1 << 0,
+  } remixapi_TextureFromMemoryFlagBit;
+  typedef uint32_t remixapi_TextureFromMemoryFlags;
+
+  typedef struct remixapi_TextureFromMemoryInfo {
+    remixapi_StructType      sType;
+    void*                    pNext;
+    uint64_t                 hash;
+    const uint8_t*           pixelData;
+    uint32_t                 width;
+    uint32_t                 height;
+    remixapi_ImageFormat     format;
+    remixapi_TexturePurpose  purpose;
+    uint32_t                 rowPitch;
+    remixapi_TextureFromMemoryFlags flags;
+  } remixapi_TextureFromMemoryInfo;
+
+  // Copies the pixels and returns 'hash' as the texture handle. By default, Remix generates all mip levels.
+  // 'pixelData' holds 'height' rows of 'width' pixels, which start 'rowPitch' bytes apart.
+  // Each successful call needs its own DestroyTexture call.
+  // Handles share one value space with CreateTextureFromFile. A 'hash' that is already a handle replaces its texture.
+  // Returns REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS for the arguments that RemixSDK.md rejects under Resources, Texture.
+  typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_CreateTextureFromMemory)(
+    const remixapi_TextureFromMemoryInfo* info,
+    remixapi_TextureHandle*               out_handle);
+
   // Loads an image file and returns its handle. Each successful call needs its own DestroyTexture call.
   // Returns REMIXAPI_ERROR_CODE_GENERAL_FAILURE when the file is missing or the GPU cannot sample its format.
   typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_CreateTextureFromFile)(
     remixapi_Path                 filePath,
     remixapi_TextureHandle*       out_handle);
 
-  // Releases one CreateTextureFromFile call for the handle. The texture is removed with the last release.
+  // Releases one CreateTextureFromFile or CreateTextureFromMemory call for the handle. The texture is removed with the last release.
   // Materials and lights that were created before keep the texture they looked up.
   typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_DestroyTexture)(
     remixapi_TextureHandle        handle);
@@ -1026,6 +1085,8 @@ extern "C" {
     PFN_remixapi_AcquireConfigLayer     AcquireConfigLayer;
     PFN_remixapi_SetConfigLayerBlending SetConfigLayerBlending;
     PFN_remixapi_ReleaseConfigLayer     ReleaseConfigLayer;
+
+    PFN_remixapi_CreateTextureFromMemory    CreateTextureFromMemory;
   } remixapi_Interface;
 
   // NOTE: Zero-initialize out_result before the call. A runtime older than this header writes

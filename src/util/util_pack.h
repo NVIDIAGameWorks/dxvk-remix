@@ -66,6 +66,19 @@ namespace dxvk {
     return static_cast<TOut>(std::floor(remappedX * normalizationFactor + d)) & mask;
   }
 
+  // Encodes a tangent-space normal as unsignedOctahedralToHemisphereDirection in packing.slangh decodes it.
+  // Returns x and y in [0, 1]. A normal below the surface is encoded as if its z were 0.
+  inline Vector2 hemisphereDirectionToUnsignedOctahedral(const Vector3& normal) {
+    const float sum = std::abs(normal.x) + std::abs(normal.y) + std::max(normal.z, 0.0f);
+    if (sum == 0.0f) {
+      return Vector2(0.5f, 0.5f);
+    }
+    // Summing before dividing keeps rounding from pushing a coordinate outside [0, 1].
+    const float u = (normal.x + normal.y) / sum;
+    const float v = (normal.x - normal.y) / sum;
+    return Vector2(u * 0.5f + 0.5f, v * 0.5f + 0.5f);
+  }
+
   // Note: Made to match GPU expectation for LogLuv32 decoding.
   inline uint32_t packLogLuv32(const Vector3& radiance) {
     // Note: Matrix column vectors given just like on GPU side.

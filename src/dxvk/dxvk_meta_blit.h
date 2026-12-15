@@ -177,14 +177,19 @@ namespace dxvk {
             VkFormat              viewFormat,
             VkSampleCountFlagBits samples);
     
+    // NV-DXVK start: sampler reduction mode support for mip generation
     /**
      * \brief Retrieves sampler with a given filter
      *
      * \param [in] filter The desired filter
+     * \param [in] reductionMode How the filter combines texels.
+     *   The max reduction sampler exists only with samplerFilterMinmax.
      * \returns Sampler object with the given filter
      */
     VkSampler getSampler(
-            VkFilter              filter);
+            VkFilter              filter,
+            VkSamplerReductionMode reductionMode = VK_SAMPLER_REDUCTION_MODE_WEIGHTED_AVERAGE);
+    // NV-DXVK end
     
   private:
     
@@ -192,6 +197,9 @@ namespace dxvk {
     
     VkSampler m_samplerCopy;
     VkSampler m_samplerBlit;
+    // NV-DXVK start: max-reduction sampler for heightmap mip generation
+    VkSampler m_samplerMax;
+    // NV-DXVK end
     
     VkShaderModule m_shaderVert   = VK_NULL_HANDLE;
     VkShaderModule m_shaderGeom   = VK_NULL_HANDLE;
@@ -215,8 +223,11 @@ namespace dxvk {
             VkFormat                    viewFormat,
             VkSampleCountFlagBits       samples);
     
+    // NV-DXVK start: sampler reduction mode support
     VkSampler createSampler(
-            VkFilter                    filter) const;
+            VkFilter                    filter,
+            VkSamplerReductionMode      reductionMode = VK_SAMPLER_REDUCTION_MODE_WEIGHTED_AVERAGE) const;
+    // NV-DXVK end
     
     VkShaderModule createShaderModule(
       const SpirvCodeBuffer&            code) const;

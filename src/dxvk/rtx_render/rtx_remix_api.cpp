@@ -42,8 +42,10 @@
 #include "../dxvk_image.h"
 
 #include "../../util/util_math.h"
+#include "../../util/util_remix_api_texture.h"
 #include "../../util/util_remix_api_version.h"
 #include "../../util/util_vector.h"
+#include "../../util/util_pack.h"
 #include "../../util/util_string.h"
 #include "../../util/util_sentry.h"
 
@@ -1056,6 +1058,178 @@ namespace {
       return REMIXAPI_ERROR_CODE_SUCCESS;
     }
     return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+  }
+
+  static_assert(static_cast<VkFormat>(REMIXAPI_IMAGE_FORMAT_UNDEFINED) == VK_FORMAT_UNDEFINED);
+  static_assert(static_cast<VkFormat>(REMIXAPI_IMAGE_FORMAT_R8_UNORM) == VK_FORMAT_R8_UNORM);
+  static_assert(static_cast<VkFormat>(REMIXAPI_IMAGE_FORMAT_RG8_UNORM) == VK_FORMAT_R8G8_UNORM);
+  static_assert(static_cast<VkFormat>(REMIXAPI_IMAGE_FORMAT_RGBA8_UNORM) == VK_FORMAT_R8G8B8A8_UNORM);
+  static_assert(static_cast<VkFormat>(REMIXAPI_IMAGE_FORMAT_RGBA8_SRGB) == VK_FORMAT_R8G8B8A8_SRGB);
+  static_assert(static_cast<VkFormat>(REMIXAPI_IMAGE_FORMAT_BGRA8_UNORM) == VK_FORMAT_B8G8R8A8_UNORM);
+  static_assert(static_cast<VkFormat>(REMIXAPI_IMAGE_FORMAT_BGRA8_SRGB) == VK_FORMAT_B8G8R8A8_SRGB);
+  static_assert(static_cast<VkFormat>(REMIXAPI_IMAGE_FORMAT_RGBA16_SFLOAT) == VK_FORMAT_R16G16B16A16_SFLOAT);
+  static_assert(static_cast<VkFormat>(REMIXAPI_IMAGE_FORMAT_R32_SFLOAT) == VK_FORMAT_R32_SFLOAT);
+  static_assert(static_cast<VkFormat>(REMIXAPI_IMAGE_FORMAT_RGBA32_SFLOAT) == VK_FORMAT_R32G32B32A32_SFLOAT);
+
+  remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateTextureFromMemory(
+    const remixapi_TextureFromMemoryInfo* info,
+    remixapi_TextureHandle* out_handle) {
+    if (!out_handle || !info || !info->pixelData) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    const size_t pixelDataSize = remixapi_texture::pixelDataSize(*info);
+    if (pixelDataSize == 0) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+
+    // DirectX and OpenGL normal maps are converted to octahedral RG8.
+    const bool convertNormals = info->purpose == REMIXAPI_TEXTURE_PURPOSE_NORMAL_DX || info->purpose == REMIXAPI_TEXTURE_PURPOSE_NORMAL_OGL;
+    const VkFormat vkFormat = convertNormals ? VK_FORMAT_R8G8_UNORM : static_cast<VkFormat>(info->format);
+    const uint32_t bpp = remixapi_texture::bytesPerPixel(info->format);
+    const bool generateMipmaps = (info->flags & REMIXAPI_TEXTURE_FROM_MEMORY_BIT_NO_MIPMAPS) == 0;
+
+    dxvk::DxvkImageCreateInfo imageInfo = {};
+    {
+      imageInfo.type = VK_IMAGE_TYPE_2D;
+      imageInfo.format = vkFormat;
+      imageInfo.flags = 0;
+      imageInfo.sampleCount = VK_SAMPLE_COUNT_1_BIT;
+      imageInfo.extent = { info->width, info->height, 1 };
+      imageInfo.numLayers = 1;
+      imageInfo.mipLevels = generateMipmaps ? dxvk::util::computeMipLevelCount(imageInfo.extent) : 1;
+      imageInfo.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+      imageInfo.stages = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR;
+      imageInfo.access = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
+      imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+      imageInfo.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+      // generateMipmaps renders into each mip while sampling the previous level.
+      if (generateMipmaps) {
+        imageInfo.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        imageInfo.stages |= VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        imageInfo.access |= VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+      }
+    }
+
+    static_assert(sizeof(remixapi_TextureHandle) == sizeof(info->hash));
+    auto handle = reinterpret_cast<remixapi_TextureHandle>(static_cast<uintptr_t>(info->hash));
+
+    // The copy runs outside s_mutex, so a large texture does not block other API calls.
+    std::vector<uint8_t> pixelDataCopy(pixelDataSize);
+    remixapi_texture::copyPackedPixels(*info, 0, pixelDataSize, pixelDataCopy.data());
+
+    std::lock_guard lock { s_mutex };
+    // The device is read under s_mutex, so a concurrent shutdown cannot release it before EmitCs.
+    dxvk::D3D9DeviceEx* remixDevice = tryAsDxvk();
+    if (!remixDevice) {
+      return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+    }
+    // A failed image creation on the render thread ends the process, so the caller gets the failure here.
+    VkImageFormatProperties imageProperties = {};
+    const VkResult status = remixDevice->GetDXVKDevice()->adapter()->imageFormatProperties(
+      imageInfo.format, imageInfo.type, imageInfo.tiling, imageInfo.usage, imageInfo.flags, imageProperties);
+    if (status != VK_SUCCESS ||
+        imageInfo.extent.width > imageProperties.maxExtent.width ||
+        imageInfo.extent.height > imageProperties.maxExtent.height ||
+        imageInfo.mipLevels > imageProperties.maxMipLevels) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+
+    VkFormatFeatureFlags requiredFeatures = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT
+                                          | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+    if (generateMipmaps) {
+      requiredFeatures |= VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT;
+      if (info->purpose == REMIXAPI_TEXTURE_PURPOSE_HEIGHTMAP) {
+        if (!remixDevice->GetDXVKDevice()->features().vulkan12Features.samplerFilterMinmax) {
+          return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+        }
+        requiredFeatures |= VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_MINMAX_BIT;
+      }
+    }
+    const VkFormatProperties formatProperties = remixDevice->GetDXVKDevice()->adapter()->formatProperties(vkFormat);
+    if ((formatProperties.optimalTilingFeatures & requiredFeatures) != requiredFeatures) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+
+    remixDevice->EmitCs([cHandle = handle,
+                         cPixelData = std::move(pixelDataCopy),
+                         cWidth = info->width,
+                         cHeight = info->height,
+                         cBpp = bpp,
+                         cImageInfo = imageInfo,
+                         cConvertNormals = convertNormals,
+                         cPurpose = info->purpose](dxvk::DxvkContext* ctx) {
+      auto device = ctx->getDevice();
+
+      std::vector<uint8_t> octData;
+      if (cConvertNormals) {
+        octData.resize(cWidth * cHeight * 2);
+        for (uint32_t p = 0; p < cWidth * cHeight; p++) {
+          float nx = (cPixelData[p * cBpp + 0] / 255.0f) * 2.0f - 1.0f;
+          float ny = (cPixelData[p * cBpp + 1] / 255.0f) * 2.0f - 1.0f;
+          float nz = (cPixelData[p * cBpp + 2] / 255.0f) * 2.0f - 1.0f;
+          if (cPurpose == REMIXAPI_TEXTURE_PURPOSE_NORMAL_DX) { ny = -ny; }
+
+          dxvk::Vector2 oct = dxvk::hemisphereDirectionToUnsignedOctahedral(dxvk::Vector3(nx, ny, nz));
+          octData[p * 2 + 0] = dxvk::packUnorm<8, uint8_t>(oct.x);
+          octData[p * 2 + 1] = dxvk::packUnorm<8, uint8_t>(oct.y);
+        }
+      }
+      const uint8_t* pPixels = cConvertNormals ? octData.data() : cPixelData.data();
+      const uint32_t bytesPerPixel = cConvertNormals ? 2 : cBpp;
+
+      const char* debugName = cConvertNormals
+        ? "Remix API octahedral normal"
+        : "Remix API memory texture";
+      auto image = device->createImage(cImageInfo, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, dxvk::DxvkMemoryStats::Category::RTXMaterialTexture, debugName);
+
+      // Material hashes include TextureRef::getImageHash(), so each image needs its own nonzero hash.
+      // A replaced texture keeps its handle, so a unique key tells its images apart, like file textures.
+      const XXH64_hash_t uniqueKey = dxvk::RtxTextureManager::getUniqueKey();
+      image->setHash(XXH64(&uniqueKey, sizeof(uniqueKey), reinterpret_cast<uint64_t>(cHandle)));
+
+      VkImageSubresourceLayers subresources = {};
+      {
+        subresources.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        subresources.mipLevel = 0;
+        subresources.baseArrayLayer = 0;
+        subresources.layerCount = 1;
+      }
+
+      ctx->updateImage(image, subresources, { 0, 0, 0 }, { cWidth, cHeight, 1},
+                       pPixels,
+                       cWidth * bytesPerPixel,
+                       cWidth * cHeight * bytesPerPixel);
+
+      dxvk::DxvkImageViewCreateInfo viewInfo = {};
+      {
+        viewInfo.type = VK_IMAGE_VIEW_TYPE_2D;
+        viewInfo.format = cImageInfo.format;
+        viewInfo.usage = VK_IMAGE_USAGE_SAMPLED_BIT;
+        viewInfo.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+        viewInfo.minLevel = 0;
+        viewInfo.numLevels = cImageInfo.mipLevels;
+        viewInfo.minLayer = 0;
+        viewInfo.numLayers = 1;
+      }
+
+      auto imageView = device->createImageView(image, viewInfo);
+
+      // A future EXT struct on remixapi_TextureFromMemoryInfo could let callers supply precomputed mip levels.
+      if (cImageInfo.mipLevels > 1) {
+        // Parallax occlusion mapping uses height maxima to take safe steps over several texels.
+        const VkSamplerReductionMode reductionMode = cPurpose == REMIXAPI_TEXTURE_PURPOSE_HEIGHTMAP
+          ? VK_SAMPLER_REDUCTION_MODE_MAX
+          : VK_SAMPLER_REDUCTION_MODE_WEIGHTED_AVERAGE;
+        ctx->generateMipmaps(imageView, VK_FILTER_LINEAR, reductionMode);
+      }
+
+      auto& assets = ctx->getCommonObjects()->getSceneManager().getAssetReplacer();
+      assets->registerExternalTexture(cHandle, dxvk::TextureRef(imageView));
+    });
+
+    *out_handle = handle;
+    return REMIXAPI_ERROR_CODE_SUCCESS;
   }
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateTextureFromFile(
@@ -2636,8 +2810,9 @@ extern "C"
       interf.AcquireConfigLayer = remixapi_AcquireConfigLayer;
       interf.SetConfigLayerBlending = remixapi_SetConfigLayerBlending;
       interf.ReleaseConfigLayer = remixapi_ReleaseConfigLayer;
+      interf.CreateTextureFromMemory = remixapi_CreateTextureFromMemory;
     }
-    static_assert(sizeof(interf) == 288, "Add/remove function registration");
+    static_assert(sizeof(interf) == 296, "Add/remove function registration");
 
     remixapi_version::writeClientInterface(interf, info->version, out_result);
     return REMIXAPI_ERROR_CODE_SUCCESS;

@@ -29,12 +29,16 @@
 //   Row 0: a retained instance (green), an instance moved into place by SceneInstanceUpdate (blue),
 //          and a removed instance (dark).
 //   Row 1: a material that UpdateMaterial turns from red to green,
-//          a frame-local instance of the textured panel whose UV bounds wrap its left half to the blue half,
+//          a frame-local panel with the emissive texture from CreateTextureFromFile, whose UV bounds wrap its left half to the blue half,
 //          with UV bounds looping enabled by a config layer that the app acquires twice and releases once,
-//          and an emissive texture from CreateTextureFromFile with a red left half and a blue right half.
+//          and an emissive texture from CreateTextureFromMemory.
+//          The file texture has a red left half and a blue right half.
+//          The memory texture takes two upload parts through the bridge.
+//          The first part fills a little more than the top half, with a green left half and a red right half.
+//          The second part fills the rest, and is blue.
 //   Row 2: a diffuse panel lit by a retained light that SceneLightUpdate turns from red to green,
 //          a diffuse panel whose retained light SceneLightRemove removes (dark),
-//          and a panel whose mesh and material are destroyed and created again with the texture of the textured panel.
+//          and a panel whose mesh and material are destroyed and created again with the texture file of row 1.
 //          The re-created material uses a second handle for that file, after DestroyTexture released the first one.
 //          The panel shows the texture only if the second handle kept it loaded.
 // With --defaultScene, test_remix_api_runtime_app.py sets REMIX_TEST_DEFAULT_SCENE and leaves rtx.gpuResidentScene disabled.
@@ -56,6 +60,7 @@
 #include <vector>
 
 #include "test_remix_api_bridge_app.h"
+#include "../../../src/util/util_uploadparts.h"
 
 using namespace bridge_app_test;
 
@@ -71,6 +76,11 @@ namespace {
 
   constexpr int kFrameCount = 70;
   constexpr int kChangeFrame = 10;
+
+  // The memory texture takes two upload parts, and the second part is a little shorter than the first.
+  constexpr uint32_t kMemoryTextureWidth = 2048;
+  constexpr uint32_t kMemoryTextureRowsPerPart = static_cast<uint32_t>(bridge_util::kMaxUploadPartBytes / (kMemoryTextureWidth * 4));
+  constexpr uint32_t kMemoryTextureHeight = 2 * kMemoryTextureRowsPerPart - 64;
 
   struct Vec3 {
     float x;
@@ -169,6 +179,35 @@ namespace {
     std::ofstream conf(confPath);
     conf << "rtx.materials.enableUvBoundsLooping = True\n";
     return confPath;
+  }
+
+  // Creates a BGRA8 sRGB texture.
+  // The rows of the first upload part have a green left half and a red right half.
+  // The rows of the second upload part are blue.
+  remixapi_TextureHandle createTwoPartTextureFromMemory() {
+    std::vector<uint8_t> pixels(size_t(kMemoryTextureWidth) * kMemoryTextureHeight * 4);
+    for (size_t pixel = 0; pixel < pixels.size() / 4; ++pixel) {
+      const bool secondPart = pixel / kMemoryTextureWidth >= kMemoryTextureRowsPerPart;
+      const bool left = pixel % kMemoryTextureWidth < kMemoryTextureWidth / 2;
+      pixels[pixel * 4 + 0] = secondPart ? 255 : 0;
+      pixels[pixel * 4 + 1] = !secondPart && left ? 255 : 0;
+      pixels[pixel * 4 + 2] = !secondPart && !left ? 255 : 0;
+      pixels[pixel * 4 + 3] = 255;
+    }
+    remixapi_TextureFromMemoryInfo info = {};
+    {
+      info.sType = REMIXAPI_STRUCT_TYPE_TEXTURE_FROM_MEMORY_INFO;
+      info.hash = 0x6D656D6F7279;
+      info.pixelData = pixels.data();
+      info.width = kMemoryTextureWidth;
+      info.height = kMemoryTextureHeight;
+      info.format = REMIXAPI_IMAGE_FORMAT_BGRA8_SRGB;
+      info.purpose = REMIXAPI_TEXTURE_PURPOSE_COLOR;
+      info.flags = REMIXAPI_TEXTURE_FROM_MEMORY_BIT_NO_MIPMAPS;
+    }
+    remixapi_TextureHandle texture = nullptr;
+    checkStatus(g_remix.CreateTextureFromMemory(&info, &texture), "CreateTextureFromMemory");
+    return texture;
   }
 
   remixapi_MaterialInfoOpaqueEXT makeOpaque(const remixapi_Float3D albedo) {
@@ -321,6 +360,7 @@ namespace {
     remixapi_MaterialHandle recreatedMaterial = nullptr;
     remixapi_TextureHandle texture = nullptr;
     remixapi_TextureHandle sameFileTexture = nullptr;
+    remixapi_TextureHandle memoryTexture = nullptr;
     std::vector<remixapi_MaterialHandle> materials;
     std::vector<remixapi_SceneInstanceHandle> instances;
     remixapi_SceneInstanceHandle movedInstance = nullptr;
@@ -404,18 +444,20 @@ namespace {
     const remixapi_MaterialHandle red = createEmissiveMaterial({ 1.0f, 0.0f, 0.0f });
     checkStatus(g_remix.CreateTextureFromFile(texturePath.c_str(), &scene.texture), "CreateTextureFromFile");
     checkStatus(g_remix.CreateTextureFromFile(texturePath.c_str(), &scene.sameFileTexture), "CreateTextureFromFile(same file)");
+    scene.memoryTexture = createTwoPartTextureFromMemory();
     const remixapi_MaterialHandle textured = createEmissiveMaterial({ 1.0f, 1.0f, 1.0f }, scene.texture);
+    const remixapi_MaterialHandle memoryTextured = createEmissiveMaterial({ 1.0f, 1.0f, 1.0f }, scene.memoryTexture);
     scene.updatedMaterial = createEmissiveMaterial({ 1.0f, 0.0f, 0.0f });
     scene.recreatedMaterial = createEmissiveMaterial({ 0.0f, 1.0f, 0.0f });
     const remixapi_MaterialHandle diffuse = createDiffuseMaterial();
-    scene.materials = { green, blue, red, textured, scene.updatedMaterial, diffuse };
+    scene.materials = { green, blue, red, textured, memoryTextured, scene.updatedMaterial, diffuse };
 
     scene.retained = createPanel(green);
     scene.moved = createPanel(blue);
     scene.removed = createPanel(red);
     scene.updatedMaterialPanel = createPanel(scene.updatedMaterial);
     scene.frameLocal = createPanel(textured, kRightHalfTexcoordBounds);
-    scene.textured = createPanel(textured);
+    scene.textured = createPanel(memoryTextured);
     scene.recreated = createPanel(scene.recreatedMaterial);
     scene.lit = createPanel(diffuse);
     scene.unlit = createPanel(diffuse);
@@ -499,6 +541,7 @@ namespace {
       checkStatus(g_remix.DestroyMaterial(material), "DestroyMaterial");
     }
     checkStatus(g_remix.DestroyTexture(scene.sameFileTexture), "DestroyTexture(same file)");
+    checkStatus(g_remix.DestroyTexture(scene.memoryTexture), "DestroyTexture(memory)");
   }
 
   // Draws one small triangle far away, which gives Remix the camera.
@@ -551,8 +594,9 @@ int main() {
   if (g_remix.SceneInstanceAdd == nullptr || g_remix.SceneInstanceUpdate == nullptr
       || g_remix.SceneInstanceRemove == nullptr || g_remix.UpdateMaterial == nullptr
       || g_remix.SceneLightAdd == nullptr || g_remix.SceneLightUpdate == nullptr || g_remix.SceneLightRemove == nullptr
-      || g_remix.AcquireConfigLayer == nullptr || g_remix.SetConfigLayerBlending == nullptr || g_remix.ReleaseConfigLayer == nullptr) {
-    logLine("FAILED: The bridge client does not expose the retained-instance, retained-light and config layer functions.");
+      || g_remix.AcquireConfigLayer == nullptr || g_remix.SetConfigLayerBlending == nullptr || g_remix.ReleaseConfigLayer == nullptr
+      || g_remix.CreateTextureFromMemory == nullptr) {
+    logLine("FAILED: The bridge client does not expose the retained-instance, retained-light, config layer and texture functions.");
     return 1;
   }
 

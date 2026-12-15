@@ -477,6 +477,9 @@ namespace dxvk {
 
     enabledFeatures.vulkan12Features.drawIndirectCount = m_deviceFeatures.vulkan12Features.drawIndirectCount;
     enabledFeatures.vulkan12Features.samplerMirrorClampToEdge = m_deviceFeatures.vulkan12Features.samplerMirrorClampToEdge;
+    // NV-DXVK start: enable sampler min/max reduction for heightmap mip generation
+    enabledFeatures.vulkan12Features.samplerFilterMinmax = m_deviceFeatures.vulkan12Features.samplerFilterMinmax;
+    // NV-DXVK end
 
     enabledFeatures.extExtendedDynamicState.extendedDynamicState = m_deviceFeatures.extExtendedDynamicState.extendedDynamicState;
 
