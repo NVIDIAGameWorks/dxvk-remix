@@ -832,7 +832,16 @@ vec4 compositeResult(
 
   // Blend distant primary surfaces into the sky, keeping the volumetric inscattering in front of them
   // WARN: 'rtx.sparseRendering.enableSparsePrimaryRayMissComposition' ON makes the fade end shimmer against the sky
-  if (cb.viewDistanceArgs.distanceMode == viewDistanceModeCoherentNoiseSmoothPrimary && !primaryMiss)
+  bool blendIntoSky = cb.viewDistanceArgs.distanceMode == viewDistanceModeCoherentNoiseSmoothPrimary && !primaryMiss;
+
+  // A PSR pixel that stores the miss view Z fades only when the view distance discarded the hit of its path.
+  // A PSR path that left the scene already holds its attenuated sky.
+  if (blendIntoSky && primaryLinearViewZ == cb.primaryDirectMissLinearViewZ)
+  {
+    blendIntoSky = packedFlagGet(PrimarySurfaceFlags[pixelCoordinate], kPrimarySurfaceFlagDiscardedPSRHit);
+  }
+
+  if (blendIntoSky)
   {
     const vec3 worldPosition = cameraGetWorldPosition(cb.camera) + primaryRayDirections.worldDirection * viewDistance;
     const float fade = calcViewDistanceFade(cb.viewDistanceArgs, cb.isZUp, cb.camera, worldPosition);

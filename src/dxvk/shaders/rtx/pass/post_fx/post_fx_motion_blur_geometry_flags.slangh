@@ -36,6 +36,11 @@ struct MotionBlurSurfaceFlags
 // which a pixel without SharedFlags cannot otherwise tell from a PSR lobe that missed.
 static const uint kPrimarySurfaceFlagPrimaryRayMiss = 1 << 4;
 
+// Marks pixels where the PSR lobe of the primary surface missed because the view distance discarded its last hit.
+// Composite cannot otherwise tell this miss from a PSR lobe that left the scene.
+// Written only in the smooth primary view distance mode.
+static const uint kPrimarySurfaceFlagDiscardedPSRHit = 1 << 5;
+
 void motionBlurSurfaceFlagsWriteToGBuffer(
   MotionBlurSurfaceFlags motionBlurSurfaceFlags,
   ivec2 position,
