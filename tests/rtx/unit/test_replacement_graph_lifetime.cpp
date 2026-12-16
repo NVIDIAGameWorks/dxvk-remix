@@ -184,7 +184,10 @@ namespace dxvk {
         ctx->writeToBuffer(buffer, 0, size, pData);
         return buffer;
       };
-      RasterGeometry& original = draw.modifyGeometryData();
+
+      // Keep the GPU buffers on a draw that goes out of scope before DeviceGuard.
+      DrawCallState budgetDraw = draw;
+      RasterGeometry& original = budgetDraw.modifyGeometryData();
       original.vertexCount = 3;
       original.indexCount = 3;
       original.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -209,7 +212,7 @@ namespace dxvk {
       };
       const auto drawOnce = [&](const MaterialData& material) {
         RtxOptionManager::clearDrawcallTranslationInvalid();
-        scene.submitDrawState(ctx, draw, &material);
+        scene.submitDrawState(ctx, budgetDraw, &material);
       };
       const auto endFrame = [&](bool raytraced = true) {
         scene.onFrameEnd(ctx, raytraced);
