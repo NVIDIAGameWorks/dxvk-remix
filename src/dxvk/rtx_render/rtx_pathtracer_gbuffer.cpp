@@ -29,6 +29,7 @@
 #include "rtx/pass/common_binding_indices.h"
 #include "rtx/pass/gbuffer/gbuffer_binding_indices.h"
 #include "rtx/concept/surface_material/surface_material_hitgroup.h"
+#include "rtx/utility/debug_view_indices.h"
 
 #include <rtx_shaders/gbuffer_variants.h>
 #include <rtx_shaders/gbuffer_rayquery_variants.h>
@@ -1039,12 +1040,26 @@ namespace dxvk {
     dispatchDeferredDecals();
     dispatchPSRPrepare();
 
+    const bool showTransmissionGuideRoughness = rtOutput.m_raytraceArgs.debugView == DEBUG_VIEW_PSR_TRANSMISSION_GUIDE_PERCEPTUAL_ROUGHNESS;
+    if (rtOutput.m_raytraceArgs.enableDLSSRR &&
+        ((rtOutput.m_raytraceArgs.enablePSTR && transmissionGuidePerceptualRoughnessThreshold() < 1.0f) || showTransmissionGuideRoughness)) {
+      ScopedGpuProfileZone(ctx, "Transmission Guide Roughness");
+      GbufferPushConstants args = {};
+      args.usePSRPrepare = 0;
+      args.classifyTransmissionGuideRoughness = true;
+      args.transmissionGuidePerceptualRoughnessThreshold = transmissionGuidePerceptualRoughnessThreshold();
+      ctx->pushConstants(0, sizeof(args), &args);
+      ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, getGbufferPSRPrepareComputeShader());
+      ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
+    }
+
     // The reflection and transmission PSR lobes depend on each other's data only at the same pixel,
     // so one launch resolves both in turn. See geometryPSRResolverPasses.
     {
       ScopedGpuProfileZone(ctx, "PSR");
       ctx->setFramePassStage(RtxFramePassStage::PSR);
       bindPass(true);
+      ctx->pushConstants(0, sizeof(pushArgs), &pushArgs);
       dispatchPass();
     }
   }

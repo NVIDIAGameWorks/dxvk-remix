@@ -3620,8 +3620,10 @@ void geometryPSRResolverVertex(
   // last interaction that's usable for motion vectors.
   const bool hasRenderTargetMotion = GBUFFER_FEATURE_RAYTRACED_RENDER_TARGET && geometryPSRResolverState.renderTargetScreenDistance > 0.0f;
   // A path that is already distorted replaces nothing here and keeps its flag.
+  // Retain the refractive surface's guides when perceived roughness is high (with local normal variation) for robustness.
   if (GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR && psrType == psrTypeTransmission &&
-      !geometryPSRResolverState.isRefractionDistorted && !hasRenderTargetMotion)
+      !geometryPSRResolverState.isRefractionDistorted && !hasRenderTargetMotion &&
+      !geometryPSRResolverState.rejectTransmissionGuide)
   {
     // Compute the pixel error compared to a direct ray from camera
     const uvec2 pixelCoordinate = geometryPSRResolverState.pixelCoordinate;
