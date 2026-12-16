@@ -279,85 +279,164 @@ namespace dxvk
       int idx = 0;
     };
 
-    struct RaytracingOutput {
+    // Holds the resources that releaseDownscaledResources() frees together by resetting this struct.
+    // A resource that must be freed with them has to be declared here.
+    struct DownscaledOutput {
       // Note: resources are called 'shared' if they are written by both Primary and Secondary (PSR) passes
-      Resource m_sharedFlags;
-      // Holds every pixel's geometry flags when the GBuffer is compacted, because m_sharedFlags only has slots for active pixels.
+      Resource sharedFlags;
+      // Holds every pixel's geometry flags when the GBuffer is compacted, because sharedFlags only has slots for active pixels.
       // The PSR and decal passes run at every pixel, and the RTXDI gradients pass reads flags at any pixel.
       // The temporal variance map pass reads its PSR flags after DLSS-RR, so nothing may alias it later in the frame.
-      AliasedResource m_sharedFlagsDense;
+      AliasedResource sharedFlagsDense;
 
       // These textures hold reflection PSR data slots 1 and 2 for every pixel when the GBuffer is compacted,
-      // because inactive pixels have no slot in m_gbufferPSRData.
+      // because inactive pixels have no slot in gbufferPSRData.
       // Slot 0 shares the memory of the dense world position.
       // Slot 1 shares the secondary virtual motion vector.
       // Slot 2 shares the composite output, and at pixels without PSR it carries the decal blend inputs instead.
       // See guidesWriteFirstHit.
-      AliasedResource m_gbufferPSRData1Dense;
-      AliasedResource m_gbufferPSRData2Dense;
+      AliasedResource gbufferPSRData1Dense;
+      AliasedResource gbufferPSRData2Dense;
 
-      Resource m_sharedRadianceRG;
-      Resource m_sharedRadianceB;
-      Resource m_viewDistanceForeground;
-      Resource m_primarySkyAttenuation;
-      AliasedResource m_sharedIntegrationSurfacePdf;
-      Resource m_sharedMaterialData0;
-      Resource m_sharedMaterialData1;
-      Resource m_sharedMediumMaterialIndex;
-      AliasedResource m_sharedBiasCurrentColorMask;
-      AliasedResource m_sharedSurfaceIndex;
-      Resource m_sharedSubsurfaceData;
-      Resource m_sharedSubsurfaceDiffusionProfileData;
+      Resource sharedRadianceRG;
+      Resource sharedRadianceB;
+      Resource primarySkyAttenuation;
+      AliasedResource sharedIntegrationSurfacePdf;
+      Resource sharedMaterialData0;
+      Resource sharedMaterialData1;
+      Resource sharedMediumMaterialIndex;
+      AliasedResource sharedBiasCurrentColorMask;
+      AliasedResource sharedSurfaceIndex;
+      Resource sharedSubsurfaceData;
+      Resource sharedSubsurfaceDiffusionProfileData;
       // Terminator offset image is written by Primary and overwritten by a single chosen Secondary pass -- so it's shared,
       // as a terminator fix not that visible if we have both reflections/refractions, so we can omit it in one of them.
-      Resource m_sharedTerminatorFix[2];
+      Resource sharedTerminatorFix[2];
 
-      Resource m_primaryAttenuation;
-      Resource m_primaryWorldShadingNormal;
+      Resource primaryAttenuation;
+      Resource primaryWorldShadingNormal;
       // Holds the primary shading normal at every pixel. It is allocated only while the GBuffer is compacted.
-      Resource m_primaryWorldShadingNormalDense;
-      Resource m_primaryPerceptualRoughness;
-      Resource m_primaryLinearViewZ;
-      Resource m_primaryDepth;
-      Resource m_primaryAlbedo;
-      AliasedResource m_primaryBaseReflectivity;
-      AliasedResource m_primarySpecularAlbedo;
+      Resource primaryWorldShadingNormalDense;
+      Resource primaryPerceptualRoughness;
+      Resource primaryLinearViewZ;
+      Resource primaryDepth;
+      Resource primaryAlbedo;
+      AliasedResource primaryBaseReflectivity;
+      AliasedResource primarySpecularAlbedo;
 
       // These are the DLSS-RR albedo guides, which combine the primary and PSR layers at every pixel.
       // The GBuffer writes them because inactive pixels keep no secondary surface data.
       // Without sparse rendering, the prepare pass combines the layers in place instead.
-      Resource m_primaryAlbedoDLSSRR;
-      Resource m_primarySpecularAlbedoDLSSRR;
+      Resource primaryAlbedoDLSSRR;
+      Resource primarySpecularAlbedoDLSSRR;
 
-      AliasedResource m_primaryVirtualMotionVector;
-      Resource m_primaryScreenSpaceMotionVector;
+      AliasedResource primaryVirtualMotionVector;
+      Resource primaryScreenSpaceMotionVector;
       // Frame generation reads these one frame late, so they are queued. The queues are empty while frame generation is off.
       // The PSR pass overwrites them unless rtx.dlfg.useFirstHitMotionAndDepth is on.
-      ResourceQueue m_dlfgScreenSpaceMotionVectorQueue;
-      Resource m_dlfgScreenSpaceMotionVector;  // points at a resource from m_dlfgScreenSpaceMotionVectorQueue
-      ResourceQueue m_dlfgDepthQueue;
-      Resource m_dlfgDepth;  // points at a resource from m_dlfgDepthQueue
-      Resource m_primaryVirtualWorldShadingNormalPerceptualRoughness;
-      AliasedResource m_primaryVirtualWorldShadingNormalPerceptualRoughnessDenoising;
-      Resource m_primaryHitDistance;
-      Resource m_primaryViewDirection;
-      Resource m_primaryConeRadius;
-      AliasedResource m_primaryWorldPositionWorldTriangleNormal[2];
+      ResourceQueue dlfgScreenSpaceMotionVectorQueue;
+      Resource dlfgScreenSpaceMotionVector;  // points at a resource from dlfgScreenSpaceMotionVectorQueue
+      ResourceQueue dlfgDepthQueue;
+      Resource dlfgDepth;  // points at a resource from dlfgDepthQueue
+      Resource primaryVirtualWorldShadingNormalPerceptualRoughness;
+      AliasedResource primaryVirtualWorldShadingNormalPerceptualRoughnessDenoising;
+      Resource primaryHitDistance;
+      Resource primaryViewDirection;
+      Resource primaryConeRadius;
+      AliasedResource primaryWorldPositionWorldTriangleNormal[2];
       // Stores the world position in compacted order,
       // so that the passes launched over the active-pixel list read it contiguously.
       // The dense pair above remains the per-pixel source,
       // because temporal passes read the previous frame's world position at any pixel.
-      AliasedResource m_primaryWorldPositionWorldTriangleNormalCompacted;
-      Resource m_primaryPositionError;
-      AliasedResource m_primaryRtxdiIlluminance[2];
-      AliasedResource m_primaryRtxdiTemporalPosition;
-      Resource m_primarySurfaceFlags;
-      Resource m_primaryDisocclusionThresholdMix;
-      AliasedResource m_primaryDisocclusionMaskForRR;
-      Resource m_primaryObjectPicking;
+      AliasedResource primaryWorldPositionWorldTriangleNormalCompacted;
+      Resource primaryPositionError;
+      AliasedResource primaryRtxdiIlluminance[2];
+      AliasedResource primaryRtxdiTemporalPosition;
+      Resource primarySurfaceFlags;
+      Resource primaryDisocclusionThresholdMix;
+      AliasedResource primaryDisocclusionMaskForRR;
+      Resource primaryObjectPicking;
       // Holds the surface index of each pixel's first hit, and SURFACE_INDEX_INVALID where there is none.
       // Exists only while a visible-set request waits for it.
-      Resource m_primaryFirstHitSurfaceIndex;
+      Resource primaryFirstHitSurfaceIndex;
+
+      Resource secondaryAttenuation;
+      Resource secondaryWorldShadingNormal;
+      AliasedResource secondaryPerceptualRoughness;
+      Resource secondaryLinearViewZ;
+      Resource secondaryAlbedo;
+      AliasedResource secondaryBaseReflectivity;
+      AliasedResource secondarySpecularAlbedo;
+      AliasedResource secondaryVirtualMotionVector;
+      Resource secondaryVirtualWorldShadingNormalPerceptualRoughness;
+      Resource secondaryVirtualWorldShadingNormalPerceptualRoughnessDenoising;
+      Resource secondaryHitDistance;
+      AliasedResource secondaryViewDirection;
+      AliasedResource secondaryConeRadius;
+      AliasedResource secondaryWorldPositionWorldTriangleNormal;
+      AliasedResource secondaryPositionError;
+      Resource alphaBlendGBuffer;
+      AliasedResource alphaBlendRadiance;
+
+      // Resource containing 1spp radiance from indirect pass - with each pixel containing {diffuse | specular} for a {primary | secondary} surface
+      AliasedResource indirectRadianceHitDistance;
+      AliasedResource rayReconstructionHitDistance;
+
+      AliasedResource primaryDirectDiffuseRadiance;
+      AliasedResource primaryDirectSpecularRadiance;
+      AliasedResource primaryIndirectDiffuseRadiance;
+      AliasedResource primaryIndirectSpecularRadiance;
+      AliasedResource secondaryCombinedDiffuseRadiance;
+      AliasedResource secondaryCombinedSpecularRadiance;
+
+      AliasedResource indirectRayOriginDirection;
+      AliasedResource indirectThroughputConeRadius;
+      AliasedResource indirectFirstSampledLobeData;
+      AliasedResource indirectFirstHitPerceptualRoughness;
+
+      AliasedResource gbufferPSRData[3];
+
+      // DLSSRR data
+      AliasedResource primaryDepthDLSSRR;
+      AliasedResource primaryWorldShadingNormalDLSSRR;
+      Resource primaryScreenSpaceMotionVectorDLSSRR;
+
+      Resource bsdfFactor;
+
+      VkExtent3D compositeOutputExtent;
+      AliasedResource compositeOutput;
+
+      Resource gbufferLast;
+      Resource reprojectionConfidence;
+      Resource rtxdiGradients;
+      AliasedResource rtxdiConfidence[2];
+      AliasedResource rtxdiBestLights;
+
+      AliasedResource primarySurfaceFlagsIntermediateTexture1;
+      AliasedResource primarySurfaceFlagsIntermediateTexture2;
+
+      AliasedBuffer rtxdiReservoirBuffer;
+      AliasedBuffer transmissionPSRData;
+
+      Rc<DxvkBuffer> neeCache;
+      Rc<DxvkBuffer> neeCacheTask;
+      Rc<DxvkBuffer> neeCacheSample;
+      Resource neeCacheThreadTask;
+
+      Resource sharedTextureCoord;
+      Resource sharedTextureCoordBounds;
+    
+      Rc<DxvkBuffer> gpuPrintBuffer;
+
+      Rc<DxvkBuffer> samplerFeedbackDevice;
+      Rc<DxvkBuffer> samplerFeedbackReadback[kMaxFramesInFlight];
+    };
+
+    struct RaytracingOutput {
+      DownscaledOutput m_downscaled;
+
+      // Each resource below is freed by its own release function, which decides whether a resize frees it.
+      Resource m_viewDistanceForeground;
 
       // Unaliased AOV textures survive until the post-render copies.
       Resource m_primaryWorldPositionRaw;   // VK_FORMAT_R32G32B32A32_SFLOAT: xyz world hit + w=1
@@ -366,27 +445,6 @@ namespace dxvk
 
       Resource m_primaryCoverage;          // VK_FORMAT_R32_SFLOAT: composite matte
 
-      Resource m_secondaryAttenuation;
-      Resource m_secondaryWorldShadingNormal;
-      AliasedResource m_secondaryPerceptualRoughness;
-      Resource m_secondaryLinearViewZ;
-      Resource m_secondaryAlbedo;
-      AliasedResource m_secondaryBaseReflectivity;
-      AliasedResource m_secondarySpecularAlbedo;
-      AliasedResource m_secondaryVirtualMotionVector;
-      Resource m_secondaryVirtualWorldShadingNormalPerceptualRoughness;
-      Resource m_secondaryVirtualWorldShadingNormalPerceptualRoughnessDenoising;
-      Resource m_secondaryHitDistance;
-      AliasedResource m_secondaryViewDirection;
-      AliasedResource m_secondaryConeRadius;
-      AliasedResource m_secondaryWorldPositionWorldTriangleNormal;
-      AliasedResource m_secondaryPositionError;
-      Resource m_alphaBlendGBuffer;
-      AliasedResource m_alphaBlendRadiance;
-
-      // Resource containing 1spp radiance from indirect pass - with each pixel containing {diffuse | specular} for a {primary | secondary} surface
-      AliasedResource m_indirectRadianceHitDistance;
-      AliasedResource m_rayReconstructionHitDistance;
       Resource m_sparseRenderingActivePixelMask;
       Resource m_sparseRenderingPixelSamplingRate;
       Resource m_sparseRenderingActiveLocalPixelCoords;
@@ -447,76 +505,27 @@ namespace dxvk
       Resource m_sparseRenderingThinGeometryHold;
       Resource m_sparseRenderingUnstableThinFeatures[2];
 
-      AliasedResource m_primaryDirectDiffuseRadiance;
-      AliasedResource m_primaryDirectSpecularRadiance;
-      AliasedResource m_primaryIndirectDiffuseRadiance;
-      AliasedResource m_primaryIndirectSpecularRadiance;
-      AliasedResource m_secondaryCombinedDiffuseRadiance;
-      AliasedResource m_secondaryCombinedSpecularRadiance;
-
-      AliasedResource m_indirectRayOriginDirection;
-      AliasedResource m_indirectThroughputConeRadius;
-      AliasedResource m_indirectFirstSampledLobeData;
-      AliasedResource m_indirectFirstHitPerceptualRoughness;
-
-      AliasedResource m_gbufferPSRData[3];
-
-      // DLSSRR data
-      AliasedResource m_primaryDepthDLSSRR;
-      AliasedResource m_primaryWorldShadingNormalDLSSRR;
-      Resource m_primaryScreenSpaceMotionVectorDLSSRR;
-
       // DLSSNR Data
       AliasedResource m_neuralRenderingOutput;
       Resource m_controlMask;
       AliasedResource m_neuralRenderingInput;
-
-      Resource m_bsdfFactor;
-
-      VkExtent3D m_compositeOutputExtent;
-      AliasedResource m_compositeOutput;
 
       VkExtent3D m_finalOutputExtent;
       AliasedResource m_finalOutput;
 
       AliasedResource m_postFxIntermediateTexture;
 
-      Resource m_gbufferLast;
-      Resource m_reprojectionConfidence;
-      Resource m_rtxdiGradients;
-      AliasedResource m_rtxdiConfidence[2];
-      AliasedResource m_rtxdiBestLights;
-
-      AliasedResource m_primarySurfaceFlagsIntermediateTexture1;
-      AliasedResource m_primarySurfaceFlagsIntermediateTexture2;
-
-      AliasedBuffer m_rtxdiReservoirBuffer;
-      AliasedBuffer m_transmissionPSRData;
-
-      Rc<DxvkBuffer> m_neeCache;
-      Rc<DxvkBuffer> m_neeCacheTask;
-      Rc<DxvkBuffer> m_neeCacheSample;
-      Resource m_neeCacheThreadTask;
-
-      Resource m_sharedTextureCoord;
-      Resource m_sharedTextureCoordBounds;
-    
-      Rc<DxvkBuffer> m_gpuPrintBuffer;
-
-      Rc<DxvkBuffer> m_samplerFeedbackDevice;
-      Rc<DxvkBuffer> m_samplerFeedbackReadback[kMaxFramesInFlight];
-
       RaytraceArgs m_raytraceArgs;
 
-      bool isReady() const { return m_primaryLinearViewZ.image != nullptr; }
+      bool isReady() const { return m_downscaled.primaryLinearViewZ.image != nullptr; }
       void onFrameEnd() { m_swapTextures = !m_swapTextures; }
 
-      const AliasedResource& getCurrentRtxdiIlluminance() const { return m_primaryRtxdiIlluminance[m_swapTextures]; }
-      const AliasedResource& getPreviousRtxdiIlluminance() const { return m_primaryRtxdiIlluminance[!m_swapTextures]; }
-      const AliasedResource& getCurrentRtxdiConfidence() const { return m_rtxdiConfidence[m_swapTextures]; }
-      const AliasedResource& getPreviousRtxdiConfidence() const { return m_rtxdiConfidence[!m_swapTextures]; }
-      const AliasedResource& getCurrentPrimaryWorldPositionWorldTriangleNormal() const { return m_primaryWorldPositionWorldTriangleNormal[m_swapTextures]; }
-      const AliasedResource& getPreviousPrimaryWorldPositionWorldTriangleNormal() const { return m_primaryWorldPositionWorldTriangleNormal[!m_swapTextures]; }
+      const AliasedResource& getCurrentRtxdiIlluminance() const { return m_downscaled.primaryRtxdiIlluminance[m_swapTextures]; }
+      const AliasedResource& getPreviousRtxdiIlluminance() const { return m_downscaled.primaryRtxdiIlluminance[!m_swapTextures]; }
+      const AliasedResource& getCurrentRtxdiConfidence() const { return m_downscaled.rtxdiConfidence[m_swapTextures]; }
+      const AliasedResource& getPreviousRtxdiConfidence() const { return m_downscaled.rtxdiConfidence[!m_swapTextures]; }
+      const AliasedResource& getCurrentPrimaryWorldPositionWorldTriangleNormal() const { return m_downscaled.primaryWorldPositionWorldTriangleNormal[m_swapTextures]; }
+      const AliasedResource& getPreviousPrimaryWorldPositionWorldTriangleNormal() const { return m_downscaled.primaryWorldPositionWorldTriangleNormal[!m_swapTextures]; }
       const Resource& getCurrentSparseRenderingVarianceAndAverage() const { return m_sparseRenderingVarianceAndAverage[m_swapTextures]; }
       const Resource& getPreviousSparseRenderingVarianceAndAverage() const { return m_sparseRenderingVarianceAndAverage[!m_swapTextures]; }
       const Resource& getCurrentSparseRenderingGuideLinearViewZ() const { return m_sparseRenderingGuideLinearViewZ[m_swapTextures]; }
@@ -541,11 +550,11 @@ namespace dxvk
       // With sparse rendering off, the compacted coordinate is the pixel itself.
       const AliasedResource& getCompactedPrimaryWorldPositionWorldTriangleNormal() const {
         return m_raytraceArgs.sparseRenderingArgs.mode != SparseRenderingMode::Off
-          ? m_primaryWorldPositionWorldTriangleNormalCompacted
+          ? m_downscaled.primaryWorldPositionWorldTriangleNormalCompacted
           : getCurrentPrimaryWorldPositionWorldTriangleNormal();
       }
-      const Resource& getCurrentSharedTerminatorFix() const { return m_sharedTerminatorFix[m_swapTextures]; }
-      const Resource& getPreviousSharedTerminatorFix() const { return m_sharedTerminatorFix[!m_swapTextures]; }
+      const Resource& getCurrentSharedTerminatorFix() const { return m_downscaled.sharedTerminatorFix[m_swapTextures]; }
+      const Resource& getPreviousSharedTerminatorFix() const { return m_downscaled.sharedTerminatorFix[!m_swapTextures]; }
 
     private:
       bool m_swapTextures = false;

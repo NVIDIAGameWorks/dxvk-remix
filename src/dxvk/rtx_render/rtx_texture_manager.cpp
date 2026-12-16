@@ -1277,7 +1277,7 @@ namespace dxvk {
       return; // the buffer is not read, so it is neither cleared nor seeded
     }
 
-    auto& res = ctx->getCommonObjects()->getResources().getRaytracingOutput();
+    auto& res = ctx->getCommonObjects()->getResources().getRaytracingOutput().m_downscaled;
 
     // reset device-local sampler feedback buffer
     const auto bytesToClear = m_sf.m_idToTexture_count.load() * SAMPLER_FEEDBACK_LEVEL_COUNT * sizeof(uint32_t);
@@ -1286,7 +1286,7 @@ namespace dxvk {
     // does not allow for zero-sized clears).
     if (bytesToClear != 0) {
       ctx->clearBuffer(
-        res.m_samplerFeedbackDevice,
+        res.samplerFeedbackDevice,
         0, 
         bytesToClear,
         0  // to count the samples at each level during the rendering
@@ -1295,12 +1295,12 @@ namespace dxvk {
   }
 
   void RtxTextureManager::copySamplerFeedbackToHost(DxvkContext* ctx) {
-    auto& res = ctx->getCommonObjects()->getResources().getRaytracingOutput();
+    auto& res = ctx->getCommonObjects()->getResources().getRaytracingOutput().m_downscaled;
 
     const auto frameid = m_device->getCurrentFrameId();
 
-    const auto curframe = frameid % std::size(res.m_samplerFeedbackReadback);
-    const auto prevframe = (frameid + (std::size(res.m_samplerFeedbackReadback) - 1)) % std::size(res.m_samplerFeedbackReadback);
+    const auto curframe = frameid % std::size(res.samplerFeedbackReadback);
+    const auto prevframe = (frameid + (std::size(res.samplerFeedbackReadback) - 1)) % std::size(res.samplerFeedbackReadback);
     const auto bytesToCopy = m_sf.m_idToTexture_count.load() * SAMPLER_FEEDBACK_LEVEL_COUNT * sizeof(uint32_t);
     // The previous slot holds the previous frame's feedback only if that frame copied it (a menu frame copies nothing)
     const bool feedbackCopied = RtxOptions::TextureManager::samplerFeedbackEnable() && m_feedbackReadFrame == frameid;
@@ -1309,15 +1309,15 @@ namespace dxvk {
     // does not allow for zero-sized copies).
     if (bytesToCopy != 0 && RtxOptions::TextureManager::samplerFeedbackEnable()) {
       ctx->copyBuffer(
-        res.m_samplerFeedbackReadback[curframe],
+        res.samplerFeedbackReadback[curframe],
         0,
-        res.m_samplerFeedbackDevice,
+        res.samplerFeedbackDevice,
         0,
         bytesToCopy);
       m_feedbackReadFrame = frameid + 1;
     }
 
-    const uint32_t* feedbackBuffer = (const uint32_t*)res.m_samplerFeedbackReadback[prevframe]->mapPtr(0);
+    const uint32_t* feedbackBuffer = (const uint32_t*)res.samplerFeedbackReadback[prevframe]->mapPtr(0);
     updateStreaming(feedbackCopied ? feedbackBuffer : nullptr);
   }
 

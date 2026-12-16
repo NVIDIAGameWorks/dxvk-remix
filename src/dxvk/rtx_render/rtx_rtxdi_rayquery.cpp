@@ -510,7 +510,7 @@ namespace dxvk {
 
     // Note: best light sampling uses data written into the RtxdiBestLights texture by the confidence pass on the previous frame.
     // We need to make sure that the data is there and valid: light indices from more than one frame ago are not mappable to the current frame.
-    const bool isRtxdiBestLightsValid = rtOutput.m_rtxdiBestLights.matchesWriteFrameIdx(rtOutput.m_raytraceArgs.frameIdx - 1);
+    const bool isRtxdiBestLightsValid = rtOutput.m_downscaled.rtxdiBestLights.matchesWriteFrameIdx(rtOutput.m_raytraceArgs.frameIdx - 1);
 
     rtOutput.m_raytraceArgs.enableRtxdiBestLightSampling = enableBestLightSampling() && isRtxdiBestLightsValid;
     rtOutput.m_raytraceArgs.enableRtxdiBestLightJitter = enableBestLightJitter();
@@ -577,7 +577,7 @@ namespace dxvk {
 
     const uint32_t frameIdx = ctx->getDevice()->getCurrentFrameId();
 
-    const auto& numRaysExtent = rtOutput.m_compositeOutputExtent;
+    const auto& numRaysExtent = rtOutput.m_downscaled.compositeOutputExtent;
     VkExtent3D workgroups = util::computeBlockCount(numRaysExtent,
       VkExtent3D{ COMPACT_ACTIVE_PIXELS_CONSUMER_GROUP_SIZE_X, COMPACT_ACTIVE_PIXELS_CONSUMER_GROUP_SIZE_Y, 1 });
     const bool usePortalShaderVariants = useRtxdiPortalShaderVariants();
@@ -614,26 +614,26 @@ namespace dxvk {
       // Inputs
      
       // Note: Primary buffers bound as these exhibit coherency for RTXDI and denoising.
-     ctx->bindResourceView(RTXDI_REUSE_BINDING_WORLD_SHADING_NORMAL_INPUT, rtOutput.m_primaryWorldShadingNormal.view, nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_PERCEPTUAL_ROUGHNESS_INPUT, rtOutput.m_primaryPerceptualRoughness.view, nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_HIT_DISTANCE_INPUT, rtOutput.m_primaryHitDistance.view, nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_ALBEDO_INPUT, rtOutput.m_primaryAlbedo.view, nullptr);
+     ctx->bindResourceView(RTXDI_REUSE_BINDING_WORLD_SHADING_NORMAL_INPUT, rtOutput.m_downscaled.primaryWorldShadingNormal.view, nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_PERCEPTUAL_ROUGHNESS_INPUT, rtOutput.m_downscaled.primaryPerceptualRoughness.view, nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_HIT_DISTANCE_INPUT, rtOutput.m_downscaled.primaryHitDistance.view, nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_ALBEDO_INPUT, rtOutput.m_downscaled.primaryAlbedo.view, nullptr);
       // Note: Texture contains Base Reflectivity here (due to being before the demodulate pass)
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_BASE_REFLECTIVITY_INPUT, rtOutput.m_primaryBaseReflectivity.view(Resources::AccessType::Read), nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_BASE_REFLECTIVITY_INPUT, rtOutput.m_downscaled.primaryBaseReflectivity.view(Resources::AccessType::Read), nullptr);
       ctx->bindResourceView(RTXDI_REUSE_BINDING_WORLD_POSITION_INPUT, rtOutput.getCompactedPrimaryWorldPositionWorldTriangleNormal().view(Resources::AccessType::Read), nullptr);
       ctx->bindResourceView(RTXDI_REUSE_BINDING_PREV_WORLD_POSITION_INPUT, rtOutput.getPreviousPrimaryWorldPositionWorldTriangleNormal().view(Resources::AccessType::Read, rtOutput.getPreviousPrimaryWorldPositionWorldTriangleNormal().matchesWriteFrameIdx(frameIdx - 1)), nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_WS_MVEC_INPUT, rtOutput.m_primaryVirtualMotionVector.view(Resources::AccessType::Read), nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_SS_MVEC_INPUT, rtOutput.m_primaryScreenSpaceMotionVector.view, nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_VIEW_DIRECTION_INPUT, rtOutput.m_primaryViewDirection.view, nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_CONE_RADIUS_INPUT, rtOutput.m_primaryConeRadius.view, nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_POSITION_ERROR_INPUT, rtOutput.m_primaryPositionError.view, nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_SHARED_SURFACE_INDEX_INPUT, rtOutput.m_sharedSurfaceIndex.view(Resources::AccessType::Read), nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_SUBSURFACE_DATA_INPUT, rtOutput.m_sharedSubsurfaceData.view, nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_SUBSURFACE_DIFFUSION_PROFILE_DATA_INPUT, rtOutput.m_sharedSubsurfaceDiffusionProfileData.view, nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_WS_MVEC_INPUT, rtOutput.m_downscaled.primaryVirtualMotionVector.view(Resources::AccessType::Read), nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_SS_MVEC_INPUT, rtOutput.m_downscaled.primaryScreenSpaceMotionVector.view, nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_VIEW_DIRECTION_INPUT, rtOutput.m_downscaled.primaryViewDirection.view, nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_CONE_RADIUS_INPUT, rtOutput.m_downscaled.primaryConeRadius.view, nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_POSITION_ERROR_INPUT, rtOutput.m_downscaled.primaryPositionError.view, nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_SHARED_SURFACE_INDEX_INPUT, rtOutput.m_downscaled.sharedSurfaceIndex.view(Resources::AccessType::Read), nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_SUBSURFACE_DATA_INPUT, rtOutput.m_downscaled.sharedSubsurfaceData.view, nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_SUBSURFACE_DIFFUSION_PROFILE_DATA_INPUT, rtOutput.m_downscaled.sharedSubsurfaceDiffusionProfileData.view, nullptr);
       ctx->bindResourceView(RTXDI_REUSE_BINDING_SHARED_TERMINATOR_FIX_INPUT, rtOutput.getCurrentSharedTerminatorFix().view, nullptr);
       ctx->bindResourceView(RTXDI_REUSE_BINDING_SHARED_TERMINATOR_FIX_PREVIOUS_INPUT, rtOutput.getPreviousSharedTerminatorFix().view, nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_SHARED_FLAGS_INPUT, rtOutput.m_sharedFlags.view, nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_BEST_LIGHTS_INPUT, rtOutput.m_rtxdiBestLights.view(Resources::AccessType::Read, rtOutput.m_raytraceArgs.enableRtxdiBestLightSampling) , nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_SHARED_FLAGS_INPUT, rtOutput.m_downscaled.sharedFlags.view, nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_BEST_LIGHTS_INPUT, rtOutput.m_downscaled.rtxdiBestLights.view(Resources::AccessType::Read, rtOutput.m_raytraceArgs.enableRtxdiBestLightSampling) , nullptr);
       ctx->bindResourceView(RTXDI_REUSE_BINDING_COMPACTED_PIXEL_INDICES_INPUT, rtOutput.m_sparseRenderingCompactedPixelIndices.view, nullptr);
       ctx->bindResourceView(RTXDI_REUSE_BINDING_TILE_ACTIVE_COUNTS_INPUT, rtOutput.m_sparseRenderingTileActiveCounts.view, nullptr);
       ctx->bindResourceBuffer(RTXDI_REUSE_BINDING_ACTIVE_PIXEL_COORDS_INPUT, optionalBufferSlice(rtOutput.m_sparseRenderingActivePixelCoords));
@@ -648,32 +648,32 @@ namespace dxvk {
       ctx->bindResourceView(RTXDI_REUSE_BINDING_WORLD_POSITION_DENSE_INPUT, rtOutput.getCurrentPrimaryWorldPositionWorldTriangleNormal().view(Resources::AccessType::Read), nullptr);
       ctx->bindResourceView(RTXDI_REUSE_BINDING_SHARED_FLAGS_DENSE_INPUT,
         compactedGBuffer
-          ? rtOutput.m_sharedFlagsDense.view(Resources::AccessType::Read)
+          ? rtOutput.m_downscaled.sharedFlagsDense.view(Resources::AccessType::Read)
           : nullptr, nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_LINEAR_VIEW_Z_INPUT, rtOutput.m_primaryLinearViewZ.view, nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_LINEAR_VIEW_Z_INPUT, rtOutput.m_downscaled.primaryLinearViewZ.view, nullptr);
       ctx->bindResourceView(RTXDI_REUSE_BINDING_WORLD_SHADING_NORMAL_DENSE_INPUT,
         compactedGBuffer
-          ? rtOutput.m_primaryWorldShadingNormalDense.view
+          ? rtOutput.m_downscaled.primaryWorldShadingNormalDense.view
           : nullptr, nullptr);
       ctx->bindResourceView(RTXDI_REUSE_BINDING_ALBEDO_DENSE_INPUT,
         compactedGBuffer
-          ? rtOutput.m_primaryAlbedoDLSSRR.view
+          ? rtOutput.m_downscaled.primaryAlbedoDLSSRR.view
           : nullptr, nullptr);
 
       // Inputs / Outputs
 
       // Initial sampling writes the scratch page before temporal reuse reads the history, so this takes the buffer back.
-      ctx->bindResourceBuffer(RTXDI_REUSE_BINDING_RTXDI_RESERVOIR_INPUT_OUTPUT, rtOutput.m_rtxdiReservoirBuffer.slice(Resources::AccessType::Write));
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_LAST_GBUFFER_INPUT_OUTPUT, rtOutput.m_gbufferLast.view, nullptr);
+      ctx->bindResourceBuffer(RTXDI_REUSE_BINDING_RTXDI_RESERVOIR_INPUT_OUTPUT, rtOutput.m_downscaled.rtxdiReservoirBuffer.slice(Resources::AccessType::Write));
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_LAST_GBUFFER_INPUT_OUTPUT, rtOutput.m_downscaled.gbufferLast.view, nullptr);
 
       // Outputs
 
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_REPROJECTION_CONFIDENCE_OUTPUT, rtOutput.m_reprojectionConfidence.view, nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_BSDF_FACTOR_OUTPUT, rtOutput.m_bsdfFactor.view, nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_REPROJECTION_CONFIDENCE_OUTPUT, rtOutput.m_downscaled.reprojectionConfidence.view, nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_BSDF_FACTOR_OUTPUT, rtOutput.m_downscaled.bsdfFactor.view, nullptr);
       ctx->bindResourceView(RTXDI_REUSE_BINDING_TEMPORAL_POSITION_OUTPUT,
-        rtOutput.m_primaryRtxdiTemporalPosition.empty()
+        rtOutput.m_downscaled.primaryRtxdiTemporalPosition.empty()
           ? nullptr
-          : rtOutput.m_primaryRtxdiTemporalPosition.view(Resources::AccessType::Write), nullptr);
+          : rtOutput.m_downscaled.primaryRtxdiTemporalPosition.view(Resources::AccessType::Write), nullptr);
 
       {
         ScopedGpuProfileZone(ctx, "RTXDI Initial Sampling");
@@ -703,24 +703,24 @@ namespace dxvk {
       // Inputs
 
       // Note: Primary buffers bound as these exhibit coherency for RTXDI and denoising.
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_WORLD_SHADING_NORMAL_INPUT, rtOutput.m_primaryWorldShadingNormal.view, nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_PERCEPTUAL_ROUGHNESS_INPUT, rtOutput.m_primaryPerceptualRoughness.view, nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_HIT_DISTANCE_INPUT, rtOutput.m_primaryHitDistance.view, nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_ALBEDO_INPUT, rtOutput.m_primaryAlbedo.view, nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_BASE_REFLECTIVITY_INPUT, rtOutput.m_primaryBaseReflectivity.view(Resources::AccessType::Read), nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_WORLD_SHADING_NORMAL_INPUT, rtOutput.m_downscaled.primaryWorldShadingNormal.view, nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_PERCEPTUAL_ROUGHNESS_INPUT, rtOutput.m_downscaled.primaryPerceptualRoughness.view, nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_HIT_DISTANCE_INPUT, rtOutput.m_downscaled.primaryHitDistance.view, nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_ALBEDO_INPUT, rtOutput.m_downscaled.primaryAlbedo.view, nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_BASE_REFLECTIVITY_INPUT, rtOutput.m_downscaled.primaryBaseReflectivity.view(Resources::AccessType::Read), nullptr);
       ctx->bindResourceView(RTXDI_REUSE_BINDING_WORLD_POSITION_INPUT, rtOutput.getCompactedPrimaryWorldPositionWorldTriangleNormal().view(Resources::AccessType::Read), nullptr);
       ctx->bindResourceView(RTXDI_REUSE_BINDING_PREV_WORLD_POSITION_INPUT, rtOutput.getPreviousPrimaryWorldPositionWorldTriangleNormal().view(Resources::AccessType::Read, rtOutput.getPreviousPrimaryWorldPositionWorldTriangleNormal().matchesWriteFrameIdx(frameIdx - 1)), nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_WS_MVEC_INPUT, rtOutput.m_primaryVirtualMotionVector.view(Resources::AccessType::Read), nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_SS_MVEC_INPUT, rtOutput.m_primaryScreenSpaceMotionVector.view, nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_VIEW_DIRECTION_INPUT, rtOutput.m_primaryViewDirection.view, nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_CONE_RADIUS_INPUT, rtOutput.m_primaryConeRadius.view, nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_POSITION_ERROR_INPUT, rtOutput.m_primaryPositionError.view, nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_SHARED_SURFACE_INDEX_INPUT, rtOutput.m_sharedSurfaceIndex.view(Resources::AccessType::Read), nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_SUBSURFACE_DATA_INPUT, rtOutput.m_sharedSubsurfaceData.view, nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_SUBSURFACE_DIFFUSION_PROFILE_DATA_INPUT, rtOutput.m_sharedSubsurfaceDiffusionProfileData.view, nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_WS_MVEC_INPUT, rtOutput.m_downscaled.primaryVirtualMotionVector.view(Resources::AccessType::Read), nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_SS_MVEC_INPUT, rtOutput.m_downscaled.primaryScreenSpaceMotionVector.view, nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_VIEW_DIRECTION_INPUT, rtOutput.m_downscaled.primaryViewDirection.view, nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_CONE_RADIUS_INPUT, rtOutput.m_downscaled.primaryConeRadius.view, nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_POSITION_ERROR_INPUT, rtOutput.m_downscaled.primaryPositionError.view, nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_SHARED_SURFACE_INDEX_INPUT, rtOutput.m_downscaled.sharedSurfaceIndex.view(Resources::AccessType::Read), nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_SUBSURFACE_DATA_INPUT, rtOutput.m_downscaled.sharedSubsurfaceData.view, nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_SUBSURFACE_DIFFUSION_PROFILE_DATA_INPUT, rtOutput.m_downscaled.sharedSubsurfaceDiffusionProfileData.view, nullptr);
       ctx->bindResourceView(RTXDI_REUSE_BINDING_SHARED_TERMINATOR_FIX_INPUT, rtOutput.getCurrentSharedTerminatorFix().view, nullptr);
       ctx->bindResourceView(RTXDI_REUSE_BINDING_SHARED_TERMINATOR_FIX_PREVIOUS_INPUT, rtOutput.getPreviousSharedTerminatorFix().view, nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_SHARED_FLAGS_INPUT, rtOutput.m_sharedFlags.view, nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_SHARED_FLAGS_INPUT, rtOutput.m_downscaled.sharedFlags.view, nullptr);
       ctx->bindResourceView(RTXDI_REUSE_BINDING_COMPACTED_PIXEL_INDICES_INPUT, rtOutput.m_sparseRenderingCompactedPixelIndices.view, nullptr);
       ctx->bindResourceView(RTXDI_REUSE_BINDING_TILE_ACTIVE_COUNTS_INPUT, rtOutput.m_sparseRenderingTileActiveCounts.view, nullptr);
       ctx->bindResourceBuffer(RTXDI_REUSE_BINDING_ACTIVE_PIXEL_COORDS_INPUT, optionalBufferSlice(rtOutput.m_sparseRenderingActivePixelCoords));
@@ -735,32 +735,32 @@ namespace dxvk {
       ctx->bindResourceView(RTXDI_REUSE_BINDING_WORLD_POSITION_DENSE_INPUT, rtOutput.getCurrentPrimaryWorldPositionWorldTriangleNormal().view(Resources::AccessType::Read), nullptr);
       ctx->bindResourceView(RTXDI_REUSE_BINDING_SHARED_FLAGS_DENSE_INPUT,
         compactedGBuffer
-          ? rtOutput.m_sharedFlagsDense.view(Resources::AccessType::Read)
+          ? rtOutput.m_downscaled.sharedFlagsDense.view(Resources::AccessType::Read)
           : nullptr, nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_LINEAR_VIEW_Z_INPUT, rtOutput.m_primaryLinearViewZ.view, nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_LINEAR_VIEW_Z_INPUT, rtOutput.m_downscaled.primaryLinearViewZ.view, nullptr);
       ctx->bindResourceView(RTXDI_REUSE_BINDING_WORLD_SHADING_NORMAL_DENSE_INPUT,
         compactedGBuffer
-          ? rtOutput.m_primaryWorldShadingNormalDense.view
+          ? rtOutput.m_downscaled.primaryWorldShadingNormalDense.view
           : nullptr, nullptr);
       ctx->bindResourceView(RTXDI_REUSE_BINDING_ALBEDO_DENSE_INPUT,
         compactedGBuffer
-          ? rtOutput.m_primaryAlbedoDLSSRR.view
+          ? rtOutput.m_downscaled.primaryAlbedoDLSSRR.view
           : nullptr, nullptr);
 
       // Inputs / Outputs
 
-      ctx->bindResourceBuffer(RTXDI_REUSE_BINDING_RTXDI_RESERVOIR_INPUT_OUTPUT, rtOutput.m_rtxdiReservoirBuffer.slice(Resources::AccessType::ReadWrite));
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_LAST_GBUFFER_INPUT_OUTPUT, rtOutput.m_gbufferLast.view, nullptr);
+      ctx->bindResourceBuffer(RTXDI_REUSE_BINDING_RTXDI_RESERVOIR_INPUT_OUTPUT, rtOutput.m_downscaled.rtxdiReservoirBuffer.slice(Resources::AccessType::ReadWrite));
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_LAST_GBUFFER_INPUT_OUTPUT, rtOutput.m_downscaled.gbufferLast.view, nullptr);
 
       // Outputs
 
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_REPROJECTION_CONFIDENCE_OUTPUT, rtOutput.m_reprojectionConfidence.view, nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_BSDF_FACTOR_OUTPUT, rtOutput.m_bsdfFactor.view, nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_REPROJECTION_CONFIDENCE_OUTPUT, rtOutput.m_downscaled.reprojectionConfidence.view, nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_BSDF_FACTOR_OUTPUT, rtOutput.m_downscaled.bsdfFactor.view, nullptr);
       ctx->bindResourceView(RTXDI_REUSE_BINDING_TEMPORAL_POSITION_OUTPUT,
-        rtOutput.m_primaryRtxdiTemporalPosition.empty()
+        rtOutput.m_downscaled.primaryRtxdiTemporalPosition.empty()
           ? nullptr
-          : rtOutput.m_primaryRtxdiTemporalPosition.view(Resources::AccessType::Write), nullptr);
-      ctx->bindResourceView(RTXDI_REUSE_BINDING_BEST_LIGHTS_INPUT, rtOutput.m_rtxdiBestLights.view(Resources::AccessType::Read, rtOutput.m_raytraceArgs.enableRtxdiBestLightSampling), nullptr);
+          : rtOutput.m_downscaled.primaryRtxdiTemporalPosition.view(Resources::AccessType::Write), nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_BEST_LIGHTS_INPUT, rtOutput.m_downscaled.rtxdiBestLights.view(Resources::AccessType::Read, rtOutput.m_raytraceArgs.enableRtxdiBestLightSampling), nullptr);
 
       ctx->bindResourceBuffer(RTXDI_REUSE_BINDING_SELECTION_GUIDE_INPUT_OUTPUT, optionalBufferSlice(m_neighborGuide));
       // Its own cache keeps spatial selection from waiting for temporal reuse, which reads the temporal cache.
@@ -771,10 +771,10 @@ namespace dxvk {
         // Equal sample counts skip the confidence read, so the confidence that temporal reuse writes stays unbound.
         const bool readsConfidence = rtOutput.m_raytraceArgs.rtxdiSpatialSamples != rtOutput.m_raytraceArgs.rtxdiDisocclusionSamples;
         ctx->bindResourceView(RTXDI_REUSE_BINDING_REPROJECTION_CONFIDENCE_OUTPUT,
-          readsConfidence ? rtOutput.m_reprojectionConfidence.view : nullptr, nullptr);
+          readsConfidence ? rtOutput.m_downscaled.reprojectionConfidence.view : nullptr, nullptr);
         ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, getRtxdiSpatialSelectionShader(usePortalShaderVariants));
         SparseRendering::dispatchCompactedConsumer(*ctx, rtOutput, workgroups);
-        ctx->bindResourceView(RTXDI_REUSE_BINDING_REPROJECTION_CONFIDENCE_OUTPUT, rtOutput.m_reprojectionConfidence.view, nullptr);
+        ctx->bindResourceView(RTXDI_REUSE_BINDING_REPROJECTION_CONFIDENCE_OUTPUT, rtOutput.m_downscaled.reprojectionConfidence.view, nullptr);
       }
       ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, getRtxdiSpatialReuseShader(
         usePortalShaderVariants,
@@ -796,7 +796,7 @@ namespace dxvk {
     }
 
     const uint32_t frameIdx = ctx->getDevice()->getCurrentFrameId(); 
-    VkExtent3D numThreads = rtOutput.m_compositeOutputExtent;
+    VkExtent3D numThreads = rtOutput.m_downscaled.compositeOutputExtent;
     VkExtent3D workgroups = util::computeBlockCount(numThreads, VkExtent3D { 16 * RTXDI_GRAD_FACTOR, 8 * RTXDI_GRAD_FACTOR, 1 });
 
     ctx->bindCommonRayTracingResources(rtOutput);
@@ -809,37 +809,37 @@ namespace dxvk {
       
       // Inputs
 
-      ctx->bindResourceBuffer(RTXDI_COMPUTE_GRADIENTS_BINDING_RTXDI_RESERVOIR, rtOutput.m_rtxdiReservoirBuffer.slice(Resources::AccessType::Read));
+      ctx->bindResourceBuffer(RTXDI_COMPUTE_GRADIENTS_BINDING_RTXDI_RESERVOIR, rtOutput.m_downscaled.rtxdiReservoirBuffer.slice(Resources::AccessType::Read));
       ctx->bindResourceView(RTXDI_COMPUTE_GRADIENTS_BINDING_COMPACTED_PIXEL_INDICES_INPUT, rtOutput.m_sparseRenderingCompactedPixelIndices.view, nullptr);
       ctx->bindResourceView(RTXDI_COMPUTE_GRADIENTS_BINDING_TILE_ACTIVE_COUNTS_INPUT, rtOutput.m_sparseRenderingTileActiveCounts.view, nullptr);
       ctx->bindResourceView(RTXDI_COMPUTE_GRADIENTS_BINDING_PREVIOUS_COMPACTED_PIXEL_INDICES_INPUT, rtOutput.m_sparseRenderingPreviousCompactedPixelIndices.view, nullptr);
       ctx->bindResourceView(RTXDI_COMPUTE_GRADIENTS_BINDING_PREVIOUS_TILE_ACTIVE_COUNTS_INPUT, rtOutput.m_sparseRenderingPreviousTileActiveCounts.view, nullptr);
       ctx->bindResourceView(RTXDI_COMPUTE_GRADIENTS_BINDING_CURRENT_WORLD_POSITION_INPUT, rtOutput.getCurrentPrimaryWorldPositionWorldTriangleNormal().view(Resources::AccessType::Read), nullptr);
       ctx->bindResourceView(RTXDI_COMPUTE_GRADIENTS_BINDING_PREVIOUS_WORLD_POSITION_INPUT, rtOutput.getPreviousPrimaryWorldPositionWorldTriangleNormal().view(Resources::AccessType::Read, rtOutput.getPreviousPrimaryWorldPositionWorldTriangleNormal().matchesWriteFrameIdx(frameIdx - 1)), nullptr);
-      ctx->bindResourceView(RTXDI_COMPUTE_GRADIENTS_BINDING_CONE_RADIUS_INPUT, rtOutput.m_primaryConeRadius.view, nullptr);
-      ctx->bindResourceView(RTXDI_COMPUTE_GRADIENTS_BINDING_MVEC_INPUT, rtOutput.m_primaryVirtualMotionVector.view(Resources::AccessType::Read), nullptr);
-      ctx->bindResourceView(RTXDI_COMPUTE_GRADIENTS_BINDING_POSITION_ERROR_INPUT, rtOutput.m_primaryPositionError.view, nullptr);
+      ctx->bindResourceView(RTXDI_COMPUTE_GRADIENTS_BINDING_CONE_RADIUS_INPUT, rtOutput.m_downscaled.primaryConeRadius.view, nullptr);
+      ctx->bindResourceView(RTXDI_COMPUTE_GRADIENTS_BINDING_MVEC_INPUT, rtOutput.m_downscaled.primaryVirtualMotionVector.view(Resources::AccessType::Read), nullptr);
+      ctx->bindResourceView(RTXDI_COMPUTE_GRADIENTS_BINDING_POSITION_ERROR_INPUT, rtOutput.m_downscaled.primaryPositionError.view, nullptr);
       ctx->bindResourceView(RTXDI_COMPUTE_GRADIENTS_BINDING_TEMPORAL_POSITION_INPUT,
-        rtOutput.m_primaryRtxdiTemporalPosition.empty()
+        rtOutput.m_downscaled.primaryRtxdiTemporalPosition.empty()
           ? nullptr
-          : rtOutput.m_primaryRtxdiTemporalPosition.view(Resources::AccessType::Read), nullptr);
+          : rtOutput.m_downscaled.primaryRtxdiTemporalPosition.view(Resources::AccessType::Read), nullptr);
       ctx->bindResourceView(RTXDI_COMPUTE_GRADIENTS_BINDING_CURRENT_ILLUMINANCE_INPUT, rtOutput.getCurrentRtxdiIlluminance().view(Resources::AccessType::Read), nullptr);
 
       const bool isPreviousIlluminanceValid = rtOutput.getPreviousRtxdiIlluminance().matchesWriteFrameIdx(frameIdx - 1);
       ctx->bindResourceView(RTXDI_COMPUTE_GRADIENTS_BINDING_PREVIOUS_ILLUMINANCE_INPUT, rtOutput.getPreviousRtxdiIlluminance().view(Resources::AccessType::Read, isPreviousIlluminanceValid), nullptr);
 
-      ctx->bindResourceView(RTXDI_COMPUTE_GRADIENTS_BINDING_HIT_DISTANCE_INPUT, rtOutput.m_primaryHitDistance.view, nullptr);
+      ctx->bindResourceView(RTXDI_COMPUTE_GRADIENTS_BINDING_HIT_DISTANCE_INPUT, rtOutput.m_downscaled.primaryHitDistance.view, nullptr);
       // This pass reads flags at arbitrary pixels, which the compacted SharedFlags cannot serve.
       const bool compactedGBuffer = rtOutput.m_raytraceArgs.sparseRenderingArgs.mode != SparseRenderingMode::Off;
       ctx->bindResourceView(RTXDI_COMPUTE_GRADIENTS_BINDING_SHARED_FLAGS_INPUT,
         compactedGBuffer
-          ? rtOutput.m_sharedFlagsDense.view(Resources::AccessType::Read)
-          : rtOutput.m_sharedFlags.view, nullptr);
+          ? rtOutput.m_downscaled.sharedFlagsDense.view(Resources::AccessType::Read)
+          : rtOutput.m_downscaled.sharedFlags.view, nullptr);
 
       // Outputs
 
-      ctx->bindResourceView(RTXDI_COMPUTE_GRADIENTS_BINDING_GRADIENTS_OUTPUT, rtOutput.m_rtxdiGradients.view, nullptr);
-      ctx->bindResourceView(RTXDI_COMPUTE_GRADIENTS_BINDING_BEST_LIGHTS_OUTPUT, rtOutput.m_rtxdiBestLights.view(Resources::AccessType::Write), nullptr);
+      ctx->bindResourceView(RTXDI_COMPUTE_GRADIENTS_BINDING_GRADIENTS_OUTPUT, rtOutput.m_downscaled.rtxdiGradients.view, nullptr);
+      ctx->bindResourceView(RTXDI_COMPUTE_GRADIENTS_BINDING_BEST_LIGHTS_OUTPUT, rtOutput.m_downscaled.rtxdiBestLights.view(Resources::AccessType::Write), nullptr);
       
       ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, RTXDIComputeGradientsShader::getShader());
 
@@ -848,7 +848,7 @@ namespace dxvk {
       args.usePreviousIlluminance = isPreviousIlluminanceValid;
 
       // Check if the gradients are actually used by the runtime.
-      // Otherwise only m_rtxdiBestLights needs to be filled out in the pass
+      // Otherwise only rtxdiBestLights needs to be filled out in the pass
       args.computeGradients = getEnableDenoiserGradient(*ctx);
 
       ctx->pushConstants(0, sizeof(args), &args);
@@ -867,7 +867,7 @@ namespace dxvk {
     ScopedGpuProfileZone(ctx, "RTXDI Confidence");
 
     const uint32_t frameIdx = ctx->getDevice()->getCurrentFrameId(); 
-    VkExtent3D numThreads = rtOutput.m_compositeOutputExtent;
+    VkExtent3D numThreads = rtOutput.m_downscaled.compositeOutputExtent;
     VkExtent3D workgroups = util::computeBlockCount(numThreads, VkExtent3D { 16 * RTXDI_GRAD_FACTOR, 8 * RTXDI_GRAD_FACTOR, 1 });
 
     ctx->bindCommonRayTracingResources(rtOutput);
@@ -878,13 +878,13 @@ namespace dxvk {
       ScopedGpuProfileZone(ctx, "Filter Gradients");
       ctx->setFramePassStage(RtxFramePassStage::RTXDI_FilterGradients);
 
-      ctx->bindResourceView(RTXDI_FILTER_GRADIENTS_BINDING_GRADIENTS_INPUT_OUTPUT, rtOutput.m_rtxdiGradients.view, nullptr);
+      ctx->bindResourceView(RTXDI_FILTER_GRADIENTS_BINDING_GRADIENTS_INPUT_OUTPUT, rtOutput.m_downscaled.rtxdiGradients.view, nullptr);
 
       ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, RTXDIFilterGradientsShader::getShader());
 
       FilterGradientsArgs args {};
-      args.gradientImageSize.x = rtOutput.m_rtxdiGradients.image->info().extent.width;
-      args.gradientImageSize.y = rtOutput.m_rtxdiGradients.image->info().extent.height;
+      args.gradientImageSize.x = rtOutput.m_downscaled.rtxdiGradients.image->info().extent.width;
+      args.gradientImageSize.y = rtOutput.m_downscaled.rtxdiGradients.image->info().extent.height;
       args.hitDistanceSensitivity = gradientHitDistanceSensitivity();
 
       for (uint32_t passIndex = 0; passIndex < gradientFilterPasses(); ++passIndex) {
@@ -903,9 +903,9 @@ namespace dxvk {
       
       // Inputs
 
-      ctx->bindResourceView(RTXDI_COMPUTE_CONFIDENCE_BINDING_GRADIENTS_INPUT, rtOutput.m_rtxdiGradients.view, nullptr);
-      ctx->bindResourceView(RTXDI_COMPUTE_CONFIDENCE_BINDING_MVEC_INPUT, rtOutput.m_primaryScreenSpaceMotionVector.view, nullptr);
-      ctx->bindResourceView(RTXDI_COMPUTE_CONFIDENCE_BINDING_HIT_DISTANCE_INPUT, rtOutput.m_primaryHitDistance.view, nullptr);
+      ctx->bindResourceView(RTXDI_COMPUTE_CONFIDENCE_BINDING_GRADIENTS_INPUT, rtOutput.m_downscaled.rtxdiGradients.view, nullptr);
+      ctx->bindResourceView(RTXDI_COMPUTE_CONFIDENCE_BINDING_MVEC_INPUT, rtOutput.m_downscaled.primaryScreenSpaceMotionVector.view, nullptr);
+      ctx->bindResourceView(RTXDI_COMPUTE_CONFIDENCE_BINDING_HIT_DISTANCE_INPUT, rtOutput.m_downscaled.primaryHitDistance.view, nullptr);
 
       const bool isPreviousConfidenceValid = rtOutput.getPreviousRtxdiConfidence().matchesWriteFrameIdx(frameIdx - 1);
       ctx->bindResourceView(RTXDI_COMPUTE_CONFIDENCE_BINDING_PREVIOUS_CONFIDENCE_INPUT, rtOutput.getPreviousRtxdiConfidence().view(Resources::AccessType::Read, isPreviousConfidenceValid), nullptr);

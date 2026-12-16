@@ -712,7 +712,7 @@ namespace dxvk {
                             rtOutput.getPreviousPrimaryWorldPositionWorldTriangleNormal().view(Resources::AccessType::Read,
                                                                                                rtOutput.getPreviousPrimaryWorldPositionWorldTriangleNormal().matchesWriteFrameIdx(constants.frameIdx - 1)), nullptr);
       ctx->bindResourceView(PARTICLE_SYSTEM_BINDING_PREV_PRIMARY_SCREEN_SPACE_MOTION_INPUT,
-                            rtOutput.m_primaryScreenSpaceMotionVector.view, nullptr);
+                            rtOutput.m_downscaled.primaryScreenSpaceMotionVector.view, nullptr);
       const uint32_t frameIdx = ctx->getDevice()->getCurrentFrameId();
 
       for (auto& system : m_particleSystems) {
@@ -1122,7 +1122,7 @@ namespace dxvk {
       return;
     }
 
-    const bool pickingEnabled = ctx->getResourceManager().getRaytracingOutput().m_primaryObjectPicking.isValid();
+    const bool pickingEnabled = ctx->getResourceManager().getRaytracingOutput().m_downscaled.primaryObjectPicking.isValid();
     for (const auto& keyPair : m_particleSystems) {
       ParticleSystem& particleSystem = *(keyPair.second.get());
       particleSystem.prepareObjectPickingBuffer(ctx, pickingEnabled);

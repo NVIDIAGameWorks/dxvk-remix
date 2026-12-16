@@ -104,11 +104,11 @@ namespace dxvk {
     }
 
     const Resources::Resource* pMotionVectorInput = useRayReconstructionGuides
-      ? &rtOutput.m_primaryScreenSpaceMotionVectorDLSSRR
-      : &rtOutput.m_primaryScreenSpaceMotionVector;
+      ? &rtOutput.m_downscaled.primaryScreenSpaceMotionVectorDLSSRR
+      : &rtOutput.m_downscaled.primaryScreenSpaceMotionVector;
     const Resources::Resource* pDepthInput = useRayReconstructionGuides
-      ? &rtOutput.m_primaryDepthDLSSRR.resource(Resources::AccessType::Read)
-      : &rtOutput.m_primaryDepth;
+      ? &rtOutput.m_downscaled.primaryDepthDLSSRR.resource(Resources::AccessType::Read)
+      : &rtOutput.m_downscaled.primaryDepth;
     {
       float jitterOffset[2];
       device()->getCommon()->getSceneManager().getCamera().getJittering(jitterOffset);

@@ -215,7 +215,7 @@ namespace dxvk {
   }
 
   void DxvkDLSS::writeFallbackOutput(Rc<RtxContext>& ctx, const Resources::RaytracingOutput& rtOutput) {
-    RtxContext::blitImageHelper(ctx.ptr(), rtOutput.m_compositeOutput.image(Resources::AccessType::Read),
+    RtxContext::blitImageHelper(ctx.ptr(), rtOutput.m_downscaled.compositeOutput.image(Resources::AccessType::Read),
       rtOutput.m_finalOutput.resource(Resources::AccessType::Write).image, VK_FILTER_LINEAR);
   }
 
@@ -253,7 +253,7 @@ namespace dxvk {
 
     {
       // Hack to bypass ownership check for aliased resources
-      rtOutput.m_rayReconstructionHitDistance.view(Resources::AccessType::Write);
+      rtOutput.m_downscaled.rayReconstructionHitDistance.view(Resources::AccessType::Write);
     }
 
     if (!m_dlssContext) {
@@ -272,12 +272,12 @@ namespace dxvk {
       float motionVectorScale[2] = { 1.f,1.f };
 
       std::vector<Rc<DxvkImageView>> pInputs = {
-        rtOutput.m_compositeOutput.view(Resources::AccessType::Read),
-        rtOutput.m_primaryScreenSpaceMotionVector.view,
-        rtOutput.m_primaryDepth.view,
+        rtOutput.m_downscaled.compositeOutput.view(Resources::AccessType::Read),
+        rtOutput.m_downscaled.primaryScreenSpaceMotionVector.view,
+        rtOutput.m_downscaled.primaryDepth.view,
         rtOutput.getCurrentPrimaryWorldPositionWorldTriangleNormal().view(Resources::AccessType::Read),
-        rtOutput.m_primaryAlbedo.view,
-        rtOutput.m_sharedBiasCurrentColorMask.view(Resources::AccessType::Read)
+        rtOutput.m_downscaled.primaryAlbedo.view,
+        rtOutput.m_downscaled.sharedBiasCurrentColorMask.view(Resources::AccessType::Read)
       };
 
       const DxvkAutoExposure& autoExposure = device()->getCommon()->metaAutoExposure();
@@ -286,7 +286,7 @@ namespace dxvk {
       }
 
       std::vector<Rc<DxvkImageView>> pOutputs = {
-        rtOutput.m_sharedBiasCurrentColorMask.view(Resources::AccessType::Write),
+        rtOutput.m_downscaled.sharedBiasCurrentColorMask.view(Resources::AccessType::Write),
         rtOutput.m_finalOutput.view(Resources::AccessType::Write)
       };
 
@@ -320,21 +320,21 @@ namespace dxvk {
 
       barriers.recordCommands(ctx->getCommandList());
 
-      auto motionVectorInput = &rtOutput.m_primaryScreenSpaceMotionVector;
-      auto depthInput = &rtOutput.m_primaryDepth;
+      auto motionVectorInput = &rtOutput.m_downscaled.primaryScreenSpaceMotionVector;
+      auto depthInput = &rtOutput.m_downscaled.primaryDepth;
       // Note: Texture contains specular albedo in this case as DLSS happens after demodulation
-      auto specularAlbedoInput = &rtOutput.m_primarySpecularAlbedo.resource(Resources::AccessType::Read);
+      auto specularAlbedoInput = &rtOutput.m_downscaled.primarySpecularAlbedo.resource(Resources::AccessType::Read);
       m_dlssContext->setWorldToViewMatrix(camera.getWorldToView());
       m_dlssContext->setViewToProjectionMatrix(camera.getViewToProjection());
 
       // Note: Add texture inputs added here to the pInputs array above to properly access the images.
       NGXDLSSContext::NGXBuffers buffers;
-      buffers.pUnresolvedColor = &rtOutput.m_compositeOutput.resource(Resources::AccessType::Read);
+      buffers.pUnresolvedColor = &rtOutput.m_downscaled.compositeOutput.resource(Resources::AccessType::Read);
       buffers.pResolvedColor = &rtOutput.m_finalOutput.resource(Resources::AccessType::Read);
       buffers.pMotionVectors = motionVectorInput;
       buffers.pDepth = depthInput;
       buffers.pExposure = &autoExposure.getExposureTexture();
-      buffers.pBiasCurrentColorMask = &rtOutput.m_sharedBiasCurrentColorMask.resource(Resources::AccessType::Read);
+      buffers.pBiasCurrentColorMask = &rtOutput.m_downscaled.sharedBiasCurrentColorMask.resource(Resources::AccessType::Read);
 
       NGXDLSSContext::NGXSettings settings;
       settings.resetAccumulation = resetHistory;

@@ -2583,18 +2583,18 @@ namespace {
         srcImage = cBackbuffer;
         break;
       case REMIXAPI_DXVK_COPY_RENDERING_OUTPUT_TYPE_DEPTH:
-        srcImage = rtOutput.m_primaryDepth.image;
+        srcImage = rtOutput.m_downscaled.primaryDepth.image;
         break;
       case REMIXAPI_DXVK_COPY_RENDERING_OUTPUT_TYPE_NORMALS:
         // The compacted GBuffer stores normals in compacted order, so it also writes a dense copy for this.
         if (rtOutput.m_raytraceArgs.sparseRenderingArgs.mode != SparseRenderingMode::Off) {
-          srcImage = rtOutput.m_primaryWorldShadingNormalDense.image;
+          srcImage = rtOutput.m_downscaled.primaryWorldShadingNormalDense.image;
         } else {
-          srcImage = rtOutput.m_primaryWorldShadingNormal.image;
+          srcImage = rtOutput.m_downscaled.primaryWorldShadingNormal.image;
         }
         break;
       case REMIXAPI_DXVK_COPY_RENDERING_OUTPUT_TYPE_OBJECT_PICKING:
-        srcImage = rtOutput.m_primaryObjectPicking.image;
+        srcImage = rtOutput.m_downscaled.primaryObjectPicking.image;
         break;
       case REMIXAPI_DXVK_COPY_RENDERING_OUTPUT_TYPE_GUI: {
         dxvk::DxvkRenderTargets renderTargets;

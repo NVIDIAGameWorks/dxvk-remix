@@ -1452,7 +1452,7 @@ namespace dxvk {
 
     const VkExtent3D renderToOutputExtent =
       debugViewArgs.writeToCompositeOutput
-      ? rtOutput.m_compositeOutput.imageInfo().extent
+      ? rtOutput.m_downscaled.compositeOutput.imageInfo().extent
       : rtOutput.m_finalOutput.imageInfo().extent;
 
     debugViewArgs.renderToOutputResolution = uvec2 { renderToOutputExtent.width, renderToOutputExtent.height };
@@ -1498,21 +1498,21 @@ namespace dxvk {
     ctx->bindResourceBuffer(DEBUG_VIEW_BINDING_CONSTANTS_INPUT, DxvkBufferSlice(debugViewConstantBuffer, 0, debugViewConstantBuffer->info().size));
 
     const RtxGlobalVolumetrics& globalVolumetrics = ctx->getCommonObjects()->metaGlobalVolumetrics();
-    ctx->bindResourceView(DEBUG_VIEW_BINDING_DENOISED_PRIMARY_DIRECT_DIFFUSE_RADIANCE_HIT_T_INPUT, rtOutput.m_primaryDirectDiffuseRadiance.view(Resources::AccessType::Read), nullptr);
-    ctx->bindResourceView(DEBUG_VIEW_BINDING_DENOISED_PRIMARY_DIRECT_SPECULAR_RADIANCE_HIT_T_INPUT, rtOutput.m_primaryDirectSpecularRadiance.view(Resources::AccessType::Read), nullptr);
-    ctx->bindResourceView(DEBUG_VIEW_BINDING_DENOISED_SECONDARY_COMBINED_DIFFUSE_RADIANCE_HIT_T_INPUT, rtOutput.m_secondaryCombinedDiffuseRadiance.view(Resources::AccessType::Read), nullptr);
-    ctx->bindResourceView(DEBUG_VIEW_BINDING_DENOISED_SECONDARY_COMBINED_SPECULAR_RADIANCE_HIT_T_INPUT, rtOutput.m_secondaryCombinedSpecularRadiance.view(Resources::AccessType::Read), nullptr);
-    ctx->bindResourceView(DEBUG_VIEW_BINDING_SHARED_FLAGS_INPUT, rtOutput.m_sharedFlags.view, nullptr);
-    ctx->bindResourceView(DEBUG_VIEW_BINDING_PRIMARY_LINEAR_VIEW_Z_INPUT, rtOutput.m_primaryLinearViewZ.view, nullptr);
-    ctx->bindResourceView(DEBUG_VIEW_BINDING_PRIMARY_VIRTUAL_WORLD_SHADING_NORMAL_PERCEPTUAL_ROUGHNESS_INPUT, rtOutput.m_primaryVirtualWorldShadingNormalPerceptualRoughness.view, nullptr);
-    ctx->bindResourceView(DEBUG_VIEW_BINDING_PRIMARY_SCREEN_SPACE_MOTION_VECTOR_INPUT, rtOutput.m_primaryScreenSpaceMotionVector.view, nullptr);
+    ctx->bindResourceView(DEBUG_VIEW_BINDING_DENOISED_PRIMARY_DIRECT_DIFFUSE_RADIANCE_HIT_T_INPUT, rtOutput.m_downscaled.primaryDirectDiffuseRadiance.view(Resources::AccessType::Read), nullptr);
+    ctx->bindResourceView(DEBUG_VIEW_BINDING_DENOISED_PRIMARY_DIRECT_SPECULAR_RADIANCE_HIT_T_INPUT, rtOutput.m_downscaled.primaryDirectSpecularRadiance.view(Resources::AccessType::Read), nullptr);
+    ctx->bindResourceView(DEBUG_VIEW_BINDING_DENOISED_SECONDARY_COMBINED_DIFFUSE_RADIANCE_HIT_T_INPUT, rtOutput.m_downscaled.secondaryCombinedDiffuseRadiance.view(Resources::AccessType::Read), nullptr);
+    ctx->bindResourceView(DEBUG_VIEW_BINDING_DENOISED_SECONDARY_COMBINED_SPECULAR_RADIANCE_HIT_T_INPUT, rtOutput.m_downscaled.secondaryCombinedSpecularRadiance.view(Resources::AccessType::Read), nullptr);
+    ctx->bindResourceView(DEBUG_VIEW_BINDING_SHARED_FLAGS_INPUT, rtOutput.m_downscaled.sharedFlags.view, nullptr);
+    ctx->bindResourceView(DEBUG_VIEW_BINDING_PRIMARY_LINEAR_VIEW_Z_INPUT, rtOutput.m_downscaled.primaryLinearViewZ.view, nullptr);
+    ctx->bindResourceView(DEBUG_VIEW_BINDING_PRIMARY_VIRTUAL_WORLD_SHADING_NORMAL_PERCEPTUAL_ROUGHNESS_INPUT, rtOutput.m_downscaled.primaryVirtualWorldShadingNormalPerceptualRoughness.view, nullptr);
+    ctx->bindResourceView(DEBUG_VIEW_BINDING_PRIMARY_SCREEN_SPACE_MOTION_VECTOR_INPUT, rtOutput.m_downscaled.primaryScreenSpaceMotionVector.view, nullptr);
     ctx->bindResourceView(DEBUG_VIEW_BINDING_RTXDI_CONFIDENCE_INPUT,
       ctx->getResourceManager().areRtxdiGradientResourcesAllocated()
         ? rtOutput.getCurrentRtxdiConfidence().view(Resources::AccessType::Read, debugViewArgs.isRTXDIConfidenceValid)
         : nullptr, nullptr);
     Rc<DxvkImageView> renderOutput =
       shouldRunDispatchPostCompositePass()
-      ? rtOutput.m_compositeOutput.view(Resources::AccessType::Read)
+      ? rtOutput.m_downscaled.compositeOutput.view(Resources::AccessType::Read)
       : rtOutput.m_finalOutput.view(Resources::AccessType::Read);
     ctx->bindResourceView(DEBUG_VIEW_BINDING_RENDER_OUTPUT_INPUT, renderOutput, nullptr);
     ctx->bindResourceView(DEBUG_VIEW_BINDING_INSTRUMENTATION_INPUT, m_instrumentation.view, nullptr);
@@ -1563,8 +1563,8 @@ namespace dxvk {
     
     const uint32_t frameIdx = ctx->getDevice()->getCurrentFrameId();
     
-    ctx->bindResourceView(DEBUG_VIEW_BINDING_COMPOSITE_INPUT, rtOutput.m_compositeOutput.view(Resources::AccessType::Read), nullptr);
-    ctx->bindResourceView(DEBUG_VIEW_BINDING_ALTERNATE_DISOCCLUSION_THRESHOLD_INPUT, rtOutput.m_primaryDisocclusionThresholdMix.view, nullptr);
+    ctx->bindResourceView(DEBUG_VIEW_BINDING_COMPOSITE_INPUT, rtOutput.m_downscaled.compositeOutput.view(Resources::AccessType::Read), nullptr);
+    ctx->bindResourceView(DEBUG_VIEW_BINDING_ALTERNATE_DISOCCLUSION_THRESHOLD_INPUT, rtOutput.m_downscaled.primaryDisocclusionThresholdMix.view, nullptr);
 
     ctx->bindResourceView(DEBUG_VIEW_BINDING_PREV_WORLD_POSITION_INPUT,
                            rtOutput.getPreviousPrimaryWorldPositionWorldTriangleNormal().view(Resources::AccessType::Read,
@@ -1639,7 +1639,7 @@ namespace dxvk {
   }
 
   // Input: m_debugView
-  // Output: rtOutput.m_compositeOutput or rtOutput.m_finalOutput
+  // Output: rtOutput.m_downscaled.compositeOutput or rtOutput.m_finalOutput
   void DebugView::dispatchRenderToOutput(
     Rc<RtxContext> ctx,
     DebugViewArgs& debugViewArgs,
@@ -1649,7 +1649,7 @@ namespace dxvk {
 
     const Resources::AliasedResource& renderOutput = 
       debugViewArgs.writeToCompositeOutput
-      ? rtOutput.m_compositeOutput
+      ? rtOutput.m_downscaled.compositeOutput
       : rtOutput.m_finalOutput;
 
     // Inputs 
@@ -1800,12 +1800,12 @@ namespace dxvk {
     // Write debugView into output image
     dispatchRenderToOutput(ctx, debugViewArgs, cb, rtOutput);
 
-    Rc<DxvkImage> outputImage = rtOutput.m_compositeOutput.resource(Resources::AccessType::Read).image;
+    Rc<DxvkImage> outputImage = rtOutput.m_downscaled.compositeOutput.resource(Resources::AccessType::Read).image;
     generateCompositeImage(ctx, outputImage);
 
     // Output image needs to be the one of the compositeOutput, so blit the debug view's composite into it
-    if (outputImage.ptr() != rtOutput.m_compositeOutput.resource(Resources::AccessType::Read).image.ptr()) {
-      RtxContext::blitImageHelper(ctx, outputImage, rtOutput.m_compositeOutput.resource(Resources::AccessType::Write).image, VkFilter::VK_FILTER_NEAREST);
+    if (outputImage.ptr() != rtOutput.m_downscaled.compositeOutput.resource(Resources::AccessType::Read).image.ptr()) {
+      RtxContext::blitImageHelper(ctx, outputImage, rtOutput.m_downscaled.compositeOutput.resource(Resources::AccessType::Write).image, VkFilter::VK_FILTER_NEAREST);
     }
   }
 
