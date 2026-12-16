@@ -12,6 +12,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 // A sandy shore under a low evening sun, where the water simulation meets parallax occlusion mapping.
@@ -23,8 +24,11 @@
 // The water mesh is water ahead of the camera and sludge behind it.
 // Each half has a red glass tube in the strip of dry sand and a ripple (remixapi_AddWaterDisturbance) at the water line.
 // Another ripple drops far out on the water.
+// Far out under the water stand steps of sand blocks, textured from one tile of an atlas, with a bright plate inside.
 // The image test remixapi_water_test looks at the water.
 // The image test remixapi_water_test_sludge turns its free camera to the sludge.
+// The image test remixapi_water_test_steps moves its free camera over the steps, with texture coordinates looping
+// within their bounds (steps.conf). The plate shows wherever a ray starts again inside the blocks.
 // Sizes are in meters: rtx.conf sets rtx.sceneScale = 0.01, so that the shore distances of the simulation are tested in
 // scene-scaled units.
 
@@ -40,11 +44,21 @@ namespace {
   // The sludge: a tile of 64 x 64 texels, repeated every 32 cm.
   constexpr uint32_t kSludgeTileSize     = 64;
   constexpr float    kSludgeWorldSize    = 0.32f;
-  // The free camera of remixapi_water_test_sludge (CAMERA_* in batch_apics.yml), relative to the app's camera:
-  // it turns around, pitches down, and moves by the offset.
-  constexpr float    kSludgeCameraYaw    = 3.14159f;
-  constexpr float    kSludgeCameraPitch  = 0.782f;
-  constexpr Vec3     kSludgeCameraOffset = { -0.2074f, -0.0797f, -0.2548f };
+  // The steps: blocks of 25 cm, each face textured from one tile of an atlas of 32 x 32 sand tiles, with parallax 3 cm
+  // deep. The parallax depth is relative to the tile, as the texture coordinate bounds of the faces give its size.
+  constexpr uint32_t kStepsAtlasTiles    = 32;
+  constexpr int      kStepsColumns       = 12;
+  constexpr float    kStepsBlockSize     = 0.25f;
+  constexpr float    kStepsDisplaceIn    = 0.03f / kStepsBlockSize;
+  // A free camera of an image test (CAMERA_* in batch_apics.yml), relative to the app's camera:
+  // it turns by the yaw, pitches down, and moves by the offset.
+  struct FreeCamera {
+    float yaw;
+    float pitch;
+    Vec3  offset;
+  };
+  constexpr FreeCamera kSludgeCamera = { 3.14159f, 0.782f, { -0.2074f, -0.0797f, -0.2548f } };
+  constexpr FreeCamera kStepsCamera  = { 0.0f, 0.6f, { 19.478f, 0.29f, 2.879f } };
 
 
   std::unique_ptr<remix::Interface>    g_remix{};
@@ -53,7 +67,7 @@ namespace {
   remixapi_MeshHandle                  g_waterMesh{};
   remixapi_MeshHandle                  g_sludgeMesh{};
   remixapi_LightHandle                 g_sun{};
-  bool                                 g_sludgeCamera{};
+  const FreeCamera*                    g_freeCamera{};
 
 
   // The height of the sand: ripples across y that meander along x, seamless at the tile's edges.
@@ -72,6 +86,17 @@ namespace {
   std::array<float, 3> sandColorTexel(uint32_t x, uint32_t y) {
     const float height = sandHeight(x, y);
     return { 125.0f + 65.0f * height, 117.0f + 63.0f * height, 98.0f + 57.0f * height };
+  }
+
+
+  // The sand tile in every tile of the atlas of the steps.
+  std::array<float, 3> stepsHeightTexel(uint32_t x, uint32_t y) {
+    return sandHeightTexel(x % kSandTileSize, y % kSandTileSize);
+  }
+
+
+  std::array<float, 3> stepsColorTexel(uint32_t x, uint32_t y) {
+    return sandColorTexel(x % kSandTileSize, y % kSandTileSize);
   }
 
 
@@ -307,7 +332,8 @@ namespace {
       uint64_t hash,
       const std::vector<remixapi_HardcodedVertex>& vertices,
       const std::vector<uint32_t>& indices,
-      remixapi_MaterialHandle material) {
+      remixapi_MaterialHandle material,
+      remixapi_MeshInfoSurfaceTrianglesFlags flags = 0) {
     const remixapi_MeshInfoSurfaceTriangles surface = {
       .vertices_values = vertices.data(),
       .vertices_count = vertices.size(),
@@ -316,6 +342,7 @@ namespace {
       .skinning_hasvalue = false,
       .skinning_value = {},
       .material = material,
+      .flags = flags,
     };
     const remixapi_MeshInfo info = {
       .sType = REMIXAPI_STRUCT_TYPE_MESH_INFO,
@@ -372,6 +399,71 @@ namespace {
   }
 
 
+  // An IEEE 754 half-float from a value above 0 and up to 1 that has at most 11 significant bits.
+  uint16_t toHalf(float value) {
+    int exponent = 0;
+    const float mantissa = std::frexp(value, &exponent);
+    return uint16_t(((exponent + 14) << 10) | (uint32_t(mantissa * 2048.0f) & 0x3FF));
+  }
+
+
+  // Columns of blocks that stand on the height bottom, as a game builds its terrain: a quad for each face of a block
+  // that no other block covers, and nothing inside. Each quad shows one tile of the atlas and carries its bounds.
+  // The columns run along the two horizontal axes from the corner. Every other one in both directions is a pillar,
+  // one block higher than the floor of the others around it.
+  remixapi_MeshHandle createSteps(uint64_t hash, const Vec3& corner, float bottom, const Vec3& axisI, const Vec3& axisJ,
+                                  remixapi_MaterialHandle material) {
+    constexpr float kTile = 1.0f / float(kStepsAtlasTiles);
+    constexpr float kTileU = 5.0f * kTile;
+    constexpr float kTileV = 9.0f * kTile;
+    const uint16_t bounds[4] = { toHalf(kTileU), toHalf(kTileV), toHalf(kTileU + kTile), toHalf(kTileV + kTile) };
+    constexpr float kHalf = kStepsBlockSize / 2.0f;
+    const Vec3 up = { 0.0f, 1.0f, 0.0f };
+
+    std::vector<remixapi_HardcodedVertex> vertices;
+    std::vector<uint32_t> indices;
+    // A face of a block around center, with its normal along cross(horizontal, vertical).
+    const auto addFace = [&](const Vec3& center, const Vec3& horizontal, const Vec3& vertical) {
+      const Vec3 normal = normalize(cross(horizontal, vertical));
+      const uint32_t first = uint32_t(vertices.size());
+      constexpr std::pair<float, float> kCorners[4] = { { -1.0f, -1.0f }, { 1.0f, -1.0f }, { 1.0f, 1.0f }, { -1.0f, 1.0f } };
+      for (const auto& [h, v] : kCorners) {
+        remixapi_HardcodedVertex vertex = makeVertex(center + horizontal * h + vertical * v, normal,
+                                                     kTileU + (h > 0.0f ? kTile : 0.0f),
+                                                     kTileV + (v > 0.0f ? 0.0f : kTile));
+        std::copy_n(bounds, 4, vertex.texcoordBounds);
+        vertices.push_back(vertex);
+      }
+      indices.insert(indices.end(), { first, first + 1, first + 2, first, first + 2, first + 3 });
+    };
+    // The height of a column in blocks.
+    const auto heightAt = [](int i, int j) {
+      const bool inside = i >= 0 && i < kStepsColumns && j >= 0 && j < kStepsColumns;
+      return !inside ? 0 : i % 2 == 1 && j % 2 == 1 ? 5 : 4;
+    };
+    for (int i = 0; i < kStepsColumns; i++) {
+      for (int j = 0; j < kStepsColumns; j++) {
+        const int height = heightAt(i, j);
+        const Vec3 foot = corner + axisI * ((float(i) + 0.5f) * kStepsBlockSize) +
+                          axisJ * ((float(j) + 0.5f) * kStepsBlockSize) + up * (bottom - corner.y);
+        addFace(foot + up * (float(height) * kStepsBlockSize), axisJ * kHalf, axisI * kHalf);
+        // The sides above each neighbor column.
+        const std::pair<Vec3, int> sides[4] = {
+          { axisI, heightAt(i + 1, j) }, { axisI * -1.0f, heightAt(i - 1, j) },
+          { axisJ, heightAt(i, j + 1) }, { axisJ * -1.0f, heightAt(i, j - 1) },
+        };
+        for (const auto& [outward, neighborHeight] : sides) {
+          for (int level = neighborHeight; level < height; level++) {
+            addFace(foot + outward * kHalf + up * ((float(level) + 0.5f) * kStepsBlockSize),
+                    cross(up, outward) * kHalf, up * kHalf);
+          }
+        }
+      }
+    }
+    return createMesh(hash, vertices, indices, material, REMIXAPI_MESH_INFO_SURFACE_TRIANGLES_BIT_TEXCOORD_BOUNDS);
+  }
+
+
   void createScene(const std::filesystem::path& folder) {
     // The shore line runs along z at x = 0 and height 0. The scene is a box that reaches this far from it.
     constexpr float kExtent = 30.0f;
@@ -381,9 +473,13 @@ namespace {
     const std::filesystem::path sandHeightPath = folder / "remixapi_water_test_sand_height.dds";
     const std::filesystem::path sandAlbedoPath = folder / "remixapi_water_test_sand_albedo.dds";
     const std::filesystem::path sludgeAlbedoPath = folder / "remixapi_water_test_sludge_albedo.dds";
+    const std::filesystem::path stepsHeightPath = folder / "remixapi_water_test_steps_height.dds";
+    const std::filesystem::path stepsAlbedoPath = folder / "remixapi_water_test_steps_albedo.dds";
     writeTexture(sandHeightPath, kSandTileSize, false, sandHeightTexel);
     writeTexture(sandAlbedoPath, kSandTileSize, true, sandColorTexel);
     writeTexture(sludgeAlbedoPath, kSludgeTileSize, true, sludgeColorTexel);
+    writeTexture(stepsHeightPath, kStepsAtlasTiles * kSandTileSize, false, stepsHeightTexel);
+    writeTexture(stepsAlbedoPath, kStepsAtlasTiles * kSandTileSize, true, stepsColorTexel);
 
     const remixapi_MaterialHandle sandMaterial = createTexturedMaterial(0x1000, sandAlbedoPath, 0.7f, sandHeightPath, kSandDisplaceIn);
     const remixapi_MaterialHandle skyMaterial = createOpaqueMaterial(0x1001, { 0.0f, 0.0f, 0.0f }, 1.0f, { 1.0f, 0.8f, 0.5f }, 1.3f);
@@ -393,6 +489,7 @@ namespace {
     // Light red glass: each pass through the thin wall keeps all of the red and about half of the rest.
     // A thin wall's transmittance is measured over 1 world unit whatever the scale, so the wall is a quarter of a unit thick.
     const remixapi_MaterialHandle glassMaterial = createTranslucentMaterial(0x1004, 1.5f, { 1.0f, 0.55f, 0.55f }, 0.25f, 0.25f);
+    const remixapi_MaterialHandle stepsMaterial = createTexturedMaterial(0x1005, stepsAlbedoPath, 0.7f, stepsHeightPath, kStepsDisplaceIn);
 
     // The sand: a plane on each side of the shore line, facing up, with the ripples along the shore.
     // Whole repeats down the slopes keep the ripples continuous across the shore line.
@@ -428,6 +525,21 @@ namespace {
     // A red glass tube on each half, in the strip of dry sand under the water mesh, sunk below the sand's troughs.
     g_meshes.push_back(createTube(0x2009, { 0.15f, -0.06f, 1.03f }, 0.05f, 0.2f, glassMaterial));
     g_meshes.push_back(createTube(0x200A, { 0.15f, -0.06f, -1.03f }, 0.05f, 0.2f, glassMaterial));
+
+    // The steps, 20 m out where the sand is more than 1 m under the water, out of sight of the other two tests.
+    // Their tops are 70 cm and 45 cm under the water, and their sides reach down into the sand.
+    // Inside them, 35 cm under the lower tops, a plate as bright as the sky faces up. No ray from outside reaches it,
+    // and it is deeper than the parallax of any face.
+    constexpr float kStepsBottom = -1.7f;
+    constexpr float kStepsPlate = -1.05f;
+    constexpr float kStepsHalfSize = float(kStepsColumns) * kStepsBlockSize / 2.0f;
+    const Vec3 stepsCorner = { 20.0f, 0.0f, 1.9f };
+    const Vec3 stepsAxisI = normalize({ 1.0f, 0.0f, 1.0f });
+    const Vec3 stepsAxisJ = normalize({ -1.0f, 0.0f, 1.0f });
+    g_meshes.push_back(createSteps(0x200B, stepsCorner, kStepsBottom, stepsAxisI, stepsAxisJ, stepsMaterial));
+    const Vec3 plateCenter = { stepsCorner.x, kStepsPlate, stepsCorner.z + kStepsHalfSize * std::numbers::sqrt2_v<float> };
+    const float plateHalfSize = kStepsHalfSize - 0.01f;
+    g_meshes.push_back(createQuad(0x200C, plateCenter, stepsAxisJ * plateHalfSize, stepsAxisI * plateHalfSize, skyMaterial));
 
     // A low sun, 12 degrees above the horizon, ahead and to the right.
     remix::LightInfoDistantEXT distant;
@@ -501,18 +613,18 @@ namespace {
     Vec3 forward = normalize(Vec3 { 0.56f, 0.0f, 2.12f } - position);
     Vec3 right = normalize(cross({ 0.0f, 1.0f, 0.0f }, forward));
     Vec3 up = cross(forward, right);
-    if (g_sludgeCamera) {
+    if (g_freeCamera) {
       // Turned as the free camera turns the view (freeCameraViewRelative): yaw about up, then pitch about right.
-      const float sinYaw = std::sin(kSludgeCameraYaw);
-      const float cosYaw = std::cos(kSludgeCameraYaw);
-      const float sinPitch = std::sin(kSludgeCameraPitch);
-      const float cosPitch = std::cos(kSludgeCameraPitch);
+      const float sinYaw = std::sin(g_freeCamera->yaw);
+      const float cosYaw = std::cos(g_freeCamera->yaw);
+      const float sinPitch = std::sin(g_freeCamera->pitch);
+      const float cosPitch = std::cos(g_freeCamera->pitch);
       const Vec3 turnedForward = right * (sinYaw * cosPitch) - up * sinPitch + forward * (cosYaw * cosPitch);
       const Vec3 turnedUp = right * (sinYaw * sinPitch) + up * cosPitch + forward * (cosYaw * sinPitch);
       right = right * cosYaw - forward * sinYaw;
       forward = turnedForward;
       up = turnedUp;
-      position = position + kSludgeCameraOffset;
+      position = position + g_freeCamera->offset;
     }
     remixapi_CameraInfoParameterizedEXT parameters = {
       .sType = REMIXAPI_STRUCT_TYPE_CAMERA_INFO_PARAMETERIZED_EXT,
@@ -583,8 +695,9 @@ int main(int argc, char* argv[]) {
 
   // Zero or negative runs until closed; the test runner passes -1 for --doNotAutoTerminate.
   const int captureFrames = argc >= 2 ? std::atoi(argv[1]) : 0;
-  // The argument after the frame count, sludge, gives the app's camera the view of remixapi_water_test_sludge.
-  g_sludgeCamera = argc >= 3 && std::string(argv[2]) == "sludge";
+  // The argument after the frame count, sludge or steps, gives the app's camera the view of that image test.
+  const std::string view = argc >= 3 ? argv[2] : "";
+  g_freeCamera = view == "sludge" ? &kSludgeCamera : view == "steps" ? &kStepsCamera : nullptr;
   const bool runUntilClosed = captureFrames <= 0;
   constexpr int kDrainFrames = 8;
   const int numFrames = runUntilClosed ? 0 : captureFrames + kDrainFrames;
