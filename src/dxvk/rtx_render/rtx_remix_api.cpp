@@ -2565,9 +2565,9 @@ namespace {
     std::lock_guard lock { s_mutex };
 
     // Pass in the backbuffer incase we need it
-    IDirect3DSurface9* pSurface = nullptr;
+    dxvk::Com<IDirect3DSurface9> pSurface;
     remixDevice->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &pSurface);
-    dxvk::D3D9Surface* backBufferSurface = static_cast<dxvk::D3D9Surface*>(pSurface);
+    dxvk::D3D9Surface* backBufferSurface = static_cast<dxvk::D3D9Surface*>(pSurface.ptr());
     dxvk::Rc<dxvk::DxvkImage> backbuffer0 = backBufferSurface->GetCommonTexture()->GetImage();
 
     auto copyTask = [cDest = std::move(destImage),
@@ -2821,9 +2821,9 @@ namespace {
     }
 
     if (windowWidth > 0 && windowHeight > 0) {
-      IDirect3DSwapChain9* swapchain = nullptr;
+      dxvk::Com<IDirect3DSwapChain9> swapchain;
       hr = remixDevice->GetSwapChain(0, &swapchain);
-      if (FAILED(hr) || !swapchain) {
+      if (FAILED(hr) || swapchain.ptr() == nullptr) {
         return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
       }
       D3DPRESENT_PARAMETERS presentParams{};

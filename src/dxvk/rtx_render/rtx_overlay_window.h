@@ -34,6 +34,9 @@ namespace dxvk {
     GameOverlay(const char* className, class ImGUI* pImgui);
     ~GameOverlay();
 
+    // Closes the overlay window and joins its thread. Calling it again does nothing.
+    void stop();
+
     HWND hwnd() const {  return m_hwnd; }
 
     void update(HWND gameHwnd);

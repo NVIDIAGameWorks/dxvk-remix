@@ -274,11 +274,12 @@ namespace dxvk {
         PostMessageW(window, WM_ACTIVATEAPP, 1, GetCurrentThreadId());
     }
 
-    // Safe from bSkipSwapchainActions as we're just getting a handle that shouldn't
-    // be invalidated
-    auto& gui = windowData.swapchain->getDxvkDevice()->getCommon()->getImgui();
-    if(gui.isInit()) {
-      gui.wndProcHandler(window, message, wParam, lParam);
+    {
+      const auto device = windowData.swapchain->getDxvkDevice();
+      auto& gui = device->getCommon()->getImgui();
+      if (gui.isInit()) {
+        gui.wndProcHandler(window, message, wParam, lParam);
+      }
     }
 
     if(!bSkipSwapchainActions) {
