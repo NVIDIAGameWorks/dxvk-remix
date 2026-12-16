@@ -91,6 +91,9 @@ namespace ImGui_ImplDxvk {
   struct Backend {
     Data pub;
 
+    // The ImGui context that called Init().
+    const ImGuiContext* owner = nullptr;
+
     Rc<DxvkDevice> device;
 
     // We do not hold a context permanently (caller passes the active DxvkContext each frame)
@@ -127,6 +130,12 @@ namespace ImGui_ImplDxvk {
     return dev->createBuffer(info, mem, DxvkMemoryStats::Category::RTXBuffer, name);
   }
 
+  // Returns true when the live backend was created by the given context.
+  // It does not when a second ImGUI instance called Init() or Shutdown(), which freed this context's backend.
+  inline bool OwnsBackend(const ImGuiContext* pContext) {
+    return g != nullptr && g->owner == pContext;
+  }
+
   inline void Shutdown() {
     if (!g) {
       return;
@@ -146,6 +155,7 @@ namespace ImGui_ImplDxvk {
 
     g = new Backend();
     g->device = device;
+    g->owner = ImGui::GetCurrentContext();
 
     ImGuiIO& io = ImGui::GetIO();
     io.BackendRendererUserData = &g->pub;

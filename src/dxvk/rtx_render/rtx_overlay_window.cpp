@@ -81,6 +81,10 @@ GameOverlay::GameOverlay(const char* className, ImGUI* pImgui)
 }
 
 GameOverlay::~GameOverlay() {
+  stop();
+}
+
+void GameOverlay::stop() {
   m_running.store(false);
   
   if (m_hwnd) {
@@ -90,6 +94,8 @@ GameOverlay::~GameOverlay() {
   if (m_thread.joinable()) {
     m_thread.join();
   }
+
+  m_hwnd = nullptr;
 }
 
 void GameOverlay::show() {

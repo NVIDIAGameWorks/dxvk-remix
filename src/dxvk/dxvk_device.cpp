@@ -609,6 +609,7 @@ namespace dxvk {
     getSceneManager().onDestroy();
     getGeometryInitializer().onDestroy();
     getTextureManager().onDestroy();
+    getImgui().onDestroy();
 
     m_primaryDirectLightDenoiser.get().onDestroy();
     m_primaryIndirectLightDenoiser.get().onDestroy();

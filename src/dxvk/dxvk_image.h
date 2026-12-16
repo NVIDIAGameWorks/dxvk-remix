@@ -417,6 +417,12 @@ namespace dxvk {
      * \returns The shared handle with the type given by DxvkSharedHandleInfo::type
      */
     HANDLE sharedHandle() const;
+
+    // NV-DXVK start: Device that created the image
+    const DxvkDevice* device() const {
+      return m_device;
+    }
+    // NV-DXVK end
     
   private:
     

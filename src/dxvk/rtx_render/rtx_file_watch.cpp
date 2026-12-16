@@ -26,6 +26,7 @@
 #include "rtx_texture.h"
 #include "rtx_texture_manager.h"
 
+#include <algorithm>
 #include <filesystem>
 
 #include "rtx_options.h"
@@ -556,6 +557,13 @@ namespace {
 
 
 dxvk::FileWatch::FileWatch() {
+}
+
+void dxvk::FileWatch::startLocked() {
+  if (m_impl) {
+    return;
+  }
+
   m_impl = std::make_unique<FileWatchTexturesImpl>();
   m_fileCheckingThread = std::make_unique<dxvk::thread>([impl = m_impl.get()] {
     filewatchThreadFunc(*impl);
@@ -571,14 +579,29 @@ dxvk::FileWatch::~FileWatch() {
 
 
 void dxvk::FileWatch::setTextureManager(RtxTextureManager* textureManager) {
-  if (!m_impl) {
-    return;
+  auto lock = std::unique_lock{ m_mutex };
+  if (std::find(m_textureManagers.begin(), m_textureManagers.end(), textureManager) == m_textureManagers.end()) {
+    m_textureManagers.push_back(textureManager);
   }
+  startLocked();
   m_impl->m_textureManager.store(textureManager, std::memory_order_release);
 }
 
 
 void dxvk::FileWatch::clearTextureManager(RtxTextureManager* textureManager) {
+  auto lock = std::unique_lock{ m_mutex };
+  auto it = std::find(m_textureManagers.begin(), m_textureManagers.end(), textureManager);
+  if (it == m_textureManagers.end()) {
+    return;
+  }
+  m_textureManagers.erase(it);
+
+  // The thread must be joined before the DLL unloads, because the loader lock blocks its exit during static destruction.
+  if (m_textureManagers.empty()) {
+    endThreadLocked();
+    return;
+  }
+
   if (!m_impl) {
     return;
   }
@@ -588,9 +611,8 @@ void dxvk::FileWatch::clearTextureManager(RtxTextureManager* textureManager) {
   if (!m_impl->m_textureManager.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel)) {
     return;
   }
-  // Clear per-file texture registrations so Rc<ManagedTexture> refs from this
-  // session are released. Directories remain open so the new session can register
-  // its own textures without re-installing dir handles.
+  // Clear per-file texture registrations so Rc<ManagedTexture> refs from this session are released.
+  // Directories remain open, because another texture manager is still registered.
   auto lockRequests = std::unique_lock{ m_impl->m_requestsMutex };
   m_impl->m_requests.push_back(ClearTextureRegistrationsRequest{});
 }

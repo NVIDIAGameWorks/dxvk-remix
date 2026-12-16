@@ -70,6 +70,11 @@ Full guide: `documentation/CONTRIBUTING-style-guide.md`
   - Break long or complex ternaries after the condition, with `? A` and `: B` on the two following lines, each indented one level. Keep short ones on one line.
 - **Includes**: Place them at the start of the file, after the copyright header, never partway through the code. Standard library first, then third-party, then local. Separate groups with blank lines.
 - **Memory**: Prefer smart pointers (`std::unique_ptr`, `std::shared_ptr`). Use `Rc<T>` for GPU resources.
+- **Common device objects**: Any class owned by `DxvkObjects` that may hold an `Rc<DxvkDevice>`, or a resource that holds one, MUST release it in `onDestroy()`.
+  - Examples are `DxvkContext`, `RtxStagingDataAlloc`, async worker threads and renderer backends such as `ImGUI`.
+  - `DxvkObjects::onDestroy()` must call the `onDestroy()` of every such class, because `DxvkDevice` cannot be destroyed while they hold it.
+  - A leak is reported at exit as `common device objects were not disposed of`, and unit tests and bridge smoke tests fail on it.
+  - See `documentation/UnitTest.md` for the shutdown order.
 - **Profiling**: Use `ScopedCpuProfileZone()` / `ScopedGpuProfileZone(ctx, "name")` for performance-critical code.
 - **Comments**:
   - Be as concise as you reasonably can. Most comments should fit into a single line.
