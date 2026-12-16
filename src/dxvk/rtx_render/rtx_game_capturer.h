@@ -164,6 +164,10 @@ public:
   bool hasPendingCapture() const {
     return m_bTriggerCapture;
   }
+  // The capture folder is checked once at startup, because it cannot change while the game runs.
+  bool isCaptureDirWritable() const {
+    return m_captureDirWritable;
+  }
 
   struct CompletedCapture {
     std::string stageName;
@@ -330,6 +334,7 @@ private:
   std::optional<uint32_t> m_scheduledCaptureFrameId;
   std::vector<const char*> m_loggedCaptureBlockedReasons;
   State m_state;
+  bool m_captureDirWritable = false;
 
   // Handles
   DxvkDevice* const m_pDevice;

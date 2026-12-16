@@ -52,10 +52,21 @@ namespace dxvk {
 
   void ImGuiCapture::show(const Rc<DxvkContext>& ctx) {
     auto capturer = ctx->getCommonObjects()->capturer();
-    const bool disableCapture = RtxOptions::getEnableAnyReplacements();
+    const bool captureDirWritable = capturer->isCaptureDirWritable();
+    const bool disableCapture = RtxOptions::getEnableAnyReplacements() || !captureDirWritable;
     if(RemixGui::CollapsingHeader("USD Scene Capture", ImGuiTreeNodeFlags_DefaultOpen)) {
       ImGui::Indent();
-      ImGui::Text(disableCapture ? "Disable enhanced assets to enable capturing." : "Ready to capture.");
+      if (!captureDirWritable) {
+        static const std::string msg = str::format(
+          "Capture is unavailable because the capture folder is not writable:\n",
+          util::RtxFileSys::path(util::RtxFileSys::Captures).string(),
+          "\nMove the game to a folder you can write to, such as Documents, or set DXVK_CAPTURE_PATH to a writable folder and restart the game.");
+        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 32, 0, 255));
+        ImGui::TextWrapped("%s", msg.c_str());
+        ImGui::PopStyleColor();
+      } else {
+        ImGui::Text(disableCapture ? "Disable enhanced assets to enable capturing." : "Ready to capture.");
+      }
       ImGui::BeginDisabled(disableCapture);
       showSceneCapture(ctx);
       if(RtxOptions::captureEnableMultiframe()) {
