@@ -769,122 +769,122 @@ namespace dxvk {
 
     // Output resources
 
-    ctx->bindResourceView(GBUFFER_BINDING_SHARED_FLAGS_OUTPUT, rtOutput.m_sharedFlags.view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_SHARED_RADIANCE_RG_OUTPUT, rtOutput.m_sharedRadianceRG.view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_SHARED_RADIANCE_B_OUTPUT, rtOutput.m_sharedRadianceB.view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_SKY_ATTENUATION_OUTPUT, rtOutput.m_primarySkyAttenuation.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SHARED_FLAGS_OUTPUT, rtOutput.m_downscaled.sharedFlags.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SHARED_RADIANCE_RG_OUTPUT, rtOutput.m_downscaled.sharedRadianceRG.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SHARED_RADIANCE_B_OUTPUT, rtOutput.m_downscaled.sharedRadianceB.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_SKY_ATTENUATION_OUTPUT, rtOutput.m_downscaled.primarySkyAttenuation.view, nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_VIEW_DISTANCE_FOREGROUND_OUTPUT, rtOutput.m_viewDistanceForeground.view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_SHARED_INTEGRATION_SURFACE_PDF_OUTPUT, rtOutput.m_sharedIntegrationSurfacePdf.view(Resources::AccessType::Write), nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_SHARED_MATERIAL_DATA0_OUTPUT, rtOutput.m_sharedMaterialData0.view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_SHARED_MATERIAL_DATA1_OUTPUT, rtOutput.m_sharedMaterialData1.view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_SHARED_MEDIUM_MATERIAL_INDEX_OUTPUT, rtOutput.m_sharedMediumMaterialIndex.view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_SHARED_BIAS_CURRENT_COLOR_MASK_OUTPUT, rtOutput.m_sharedBiasCurrentColorMask.view(Resources::AccessType::Write), nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_SHARED_TEXTURE_COORD_OUTPUT, rtOutput.m_sharedTextureCoord.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SHARED_INTEGRATION_SURFACE_PDF_OUTPUT, rtOutput.m_downscaled.sharedIntegrationSurfacePdf.view(Resources::AccessType::Write), nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SHARED_MATERIAL_DATA0_OUTPUT, rtOutput.m_downscaled.sharedMaterialData0.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SHARED_MATERIAL_DATA1_OUTPUT, rtOutput.m_downscaled.sharedMaterialData1.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SHARED_MEDIUM_MATERIAL_INDEX_OUTPUT, rtOutput.m_downscaled.sharedMediumMaterialIndex.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SHARED_BIAS_CURRENT_COLOR_MASK_OUTPUT, rtOutput.m_downscaled.sharedBiasCurrentColorMask.view(Resources::AccessType::Write), nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SHARED_TEXTURE_COORD_OUTPUT, rtOutput.m_downscaled.sharedTextureCoord.view, nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_SHARED_TEXTURE_COORD_BOUNDS_OUTPUT,
       MaterialOptions::enableUvBoundsLooping()
-        ? rtOutput.m_sharedTextureCoordBounds.view
+        ? rtOutput.m_downscaled.sharedTextureCoordBounds.view
         : nullptr,
       nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_SHARED_SURFACE_INDEX_OUTPUT, rtOutput.m_sharedSurfaceIndex.view(Resources::AccessType::Write), nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_SHARED_SUBSURFACE_DATA_OUTPUT, rtOutput.m_sharedSubsurfaceData.view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_SHARED_SUBSURFACE_DIFFUSION_PROFILE_DATA_OUTPUT, rtOutput.m_sharedSubsurfaceDiffusionProfileData.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SHARED_SURFACE_INDEX_OUTPUT, rtOutput.m_downscaled.sharedSurfaceIndex.view(Resources::AccessType::Write), nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SHARED_SUBSURFACE_DATA_OUTPUT, rtOutput.m_downscaled.sharedSubsurfaceData.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SHARED_SUBSURFACE_DIFFUSION_PROFILE_DATA_OUTPUT, rtOutput.m_downscaled.sharedSubsurfaceDiffusionProfileData.view, nullptr);
 
-    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_ATTENUATION_OUTPUT, rtOutput.m_primaryAttenuation.view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_WORLD_SHADING_NORMAL_OUTPUT, rtOutput.m_primaryWorldShadingNormal.view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_PERCEPTUAL_ROUGHNESS_OUTPUT, rtOutput.m_primaryPerceptualRoughness.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_ATTENUATION_OUTPUT, rtOutput.m_downscaled.primaryAttenuation.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_WORLD_SHADING_NORMAL_OUTPUT, rtOutput.m_downscaled.primaryWorldShadingNormal.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_PERCEPTUAL_ROUGHNESS_OUTPUT, rtOutput.m_downscaled.primaryPerceptualRoughness.view, nullptr);
     // Temporarily holds the PSR continuation hit distance with the compacted GBuffer.
     // See geometryResolverStorePSRContinuation.
-    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_LINEAR_VIEW_Z_OUTPUT, rtOutput.m_primaryLinearViewZ.view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_ALBEDO_OUTPUT, rtOutput.m_primaryAlbedo.view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_BASE_REFLECTIVITY_OUTPUT, rtOutput.m_primaryBaseReflectivity.view(Resources::AccessType::Write), nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_VIRTUAL_MVEC_OUTPUT, rtOutput.m_primaryVirtualMotionVector.view(Resources::AccessType::Write), nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_SCREEN_SPACE_MOTION_OUTPUT, rtOutput.m_primaryScreenSpaceMotionVector.view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_VIRTUAL_WORLD_SHADING_NORMAL_OUTPUT, rtOutput.m_primaryVirtualWorldShadingNormalPerceptualRoughness.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_LINEAR_VIEW_Z_OUTPUT, rtOutput.m_downscaled.primaryLinearViewZ.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_ALBEDO_OUTPUT, rtOutput.m_downscaled.primaryAlbedo.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_BASE_REFLECTIVITY_OUTPUT, rtOutput.m_downscaled.primaryBaseReflectivity.view(Resources::AccessType::Write), nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_VIRTUAL_MVEC_OUTPUT, rtOutput.m_downscaled.primaryVirtualMotionVector.view(Resources::AccessType::Write), nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_SCREEN_SPACE_MOTION_OUTPUT, rtOutput.m_downscaled.primaryScreenSpaceMotionVector.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_VIRTUAL_WORLD_SHADING_NORMAL_OUTPUT, rtOutput.m_downscaled.primaryVirtualWorldShadingNormalPerceptualRoughness.view, nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_VIRTUAL_WORLD_SHADING_NORMAL_DENOISING_OUTPUT,
-      rtOutput.m_primaryVirtualWorldShadingNormalPerceptualRoughnessDenoising.empty()
+      rtOutput.m_downscaled.primaryVirtualWorldShadingNormalPerceptualRoughnessDenoising.empty()
         ? nullptr
-        : rtOutput.m_primaryVirtualWorldShadingNormalPerceptualRoughnessDenoising.view(Resources::AccessType::Write), nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_HIT_DISTANCE_OUTPUT, rtOutput.m_primaryHitDistance.view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_VIEW_DIRECTION_OUTPUT, rtOutput.m_primaryViewDirection.view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_CONE_RADIUS_OUTPUT, rtOutput.m_primaryConeRadius.view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_POSITION_ERROR_OUTPUT, rtOutput.m_primaryPositionError.view, nullptr);
+        : rtOutput.m_downscaled.primaryVirtualWorldShadingNormalPerceptualRoughnessDenoising.view(Resources::AccessType::Write), nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_HIT_DISTANCE_OUTPUT, rtOutput.m_downscaled.primaryHitDistance.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_VIEW_DIRECTION_OUTPUT, rtOutput.m_downscaled.primaryViewDirection.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_CONE_RADIUS_OUTPUT, rtOutput.m_downscaled.primaryConeRadius.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_POSITION_ERROR_OUTPUT, rtOutput.m_downscaled.primaryPositionError.view, nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_SHARED_SHADOW_TERMINATOR_FIX_OUTPUT, rtOutput.getCurrentSharedTerminatorFix().view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_SURFACE_FLAGS_OUTPUT, rtOutput.m_primarySurfaceFlags.view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_DISOCCLUSION_THRESHOLD_MIX_OUTPUT, rtOutput.m_primaryDisocclusionThresholdMix.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_SURFACE_FLAGS_OUTPUT, rtOutput.m_downscaled.primarySurfaceFlags.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_DISOCCLUSION_THRESHOLD_MIX_OUTPUT, rtOutput.m_downscaled.primaryDisocclusionThresholdMix.view, nullptr);
     // Temporarily holds the PSR continuation cone radius with the compacted GBuffer.
     // See geometryResolverStorePSRContinuation.
-    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_DEPTH_OUTPUT, rtOutput.m_primaryDepth.view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_OBJECT_PICKING_OUTPUT, rtOutput.m_primaryObjectPicking.view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_FIRST_HIT_SURFACE_INDEX_OUTPUT, rtOutput.m_primaryFirstHitSurfaceIndex.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_DEPTH_OUTPUT, rtOutput.m_downscaled.primaryDepth.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_OBJECT_PICKING_OUTPUT, rtOutput.m_downscaled.primaryObjectPicking.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_FIRST_HIT_SURFACE_INDEX_OUTPUT, rtOutput.m_downscaled.primaryFirstHitSurfaceIndex.view, nullptr);
 
     ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_WORLD_POSITION_RAW_OUTPUT, rtOutput.m_primaryWorldPositionRaw.view, nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_TEXCOORDS_RAW_OUTPUT,     rtOutput.m_primaryTexcoordsRaw.view,     nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_NORMAL_F32_OUTPUT,        rtOutput.m_primaryNormalF32.view,        nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_COVERAGE_OUTPUT,          rtOutput.m_primaryCoverage.view,         nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_DLFG_SCREEN_SPACE_MOTION_OUTPUT, rtOutput.m_dlfgScreenSpaceMotionVector.view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_DLFG_DEPTH_OUTPUT, rtOutput.m_dlfgDepth.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_DLFG_SCREEN_SPACE_MOTION_OUTPUT, rtOutput.m_downscaled.dlfgScreenSpaceMotionVector.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_DLFG_DEPTH_OUTPUT, rtOutput.m_downscaled.dlfgDepth.view, nullptr);
 
-    ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_ATTENUATION_OUTPUT, rtOutput.m_secondaryAttenuation.view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_WORLD_SHADING_NORMAL_OUTPUT, rtOutput.m_secondaryWorldShadingNormal.view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_PERCEPTUAL_ROUGHNESS_OUTPUT, rtOutput.m_secondaryPerceptualRoughness.view(Resources::AccessType::Write), nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_LINEAR_VIEW_Z_OUTPUT, rtOutput.m_secondaryLinearViewZ.view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_ALBEDO_OUTPUT, rtOutput.m_secondaryAlbedo.view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_BASE_REFLECTIVITY_OUTPUT, rtOutput.m_secondaryBaseReflectivity.view(Resources::AccessType::Write), nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_ATTENUATION_OUTPUT, rtOutput.m_downscaled.secondaryAttenuation.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_WORLD_SHADING_NORMAL_OUTPUT, rtOutput.m_downscaled.secondaryWorldShadingNormal.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_PERCEPTUAL_ROUGHNESS_OUTPUT, rtOutput.m_downscaled.secondaryPerceptualRoughness.view(Resources::AccessType::Write), nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_LINEAR_VIEW_Z_OUTPUT, rtOutput.m_downscaled.secondaryLinearViewZ.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_ALBEDO_OUTPUT, rtOutput.m_downscaled.secondaryAlbedo.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_BASE_REFLECTIVITY_OUTPUT, rtOutput.m_downscaled.secondaryBaseReflectivity.view(Resources::AccessType::Write), nullptr);
     // The secondary motion vector is unbound when NRD will not read it,
     // because the compacted GBuffer then puts the dense copy of PSR slot 1 in its memory.
     ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_VIRTUAL_MVEC_OUTPUT,
       rtOutput.m_raytraceArgs.writeSecondaryDenoisingGuides
-        ? rtOutput.m_secondaryVirtualMotionVector.view(Resources::AccessType::Write)
+        ? rtOutput.m_downscaled.secondaryVirtualMotionVector.view(Resources::AccessType::Write)
         : nullptr, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_VIRTUAL_WORLD_SHADING_NORMAL_OUTPUT, rtOutput.m_secondaryVirtualWorldShadingNormalPerceptualRoughness.view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_VIRTUAL_WORLD_SHADING_NORMAL_DENOISING_OUTPUT, rtOutput.m_secondaryVirtualWorldShadingNormalPerceptualRoughnessDenoising.view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_HIT_DISTANCE_OUTPUT, rtOutput.m_secondaryHitDistance.view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_VIEW_DIRECTION_OUTPUT, rtOutput.m_secondaryViewDirection.view(Resources::AccessType::Write), nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_CONE_RADIUS_OUTPUT, rtOutput.m_secondaryConeRadius.view(Resources::AccessType::Write), nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_POSITION_ERROR_OUTPUT, rtOutput.m_secondaryPositionError.view(Resources::AccessType::Write), nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_WORLD_POSITION_OUTPUT, rtOutput.m_secondaryWorldPositionWorldTriangleNormal.view(Resources::AccessType::Write), nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_ALPHA_BLEND_GBUFFER_OUTPUT, rtOutput.m_alphaBlendGBuffer.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_VIRTUAL_WORLD_SHADING_NORMAL_OUTPUT, rtOutput.m_downscaled.secondaryVirtualWorldShadingNormalPerceptualRoughness.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_VIRTUAL_WORLD_SHADING_NORMAL_DENOISING_OUTPUT, rtOutput.m_downscaled.secondaryVirtualWorldShadingNormalPerceptualRoughnessDenoising.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_HIT_DISTANCE_OUTPUT, rtOutput.m_downscaled.secondaryHitDistance.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_VIEW_DIRECTION_OUTPUT, rtOutput.m_downscaled.secondaryViewDirection.view(Resources::AccessType::Write), nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_CONE_RADIUS_OUTPUT, rtOutput.m_downscaled.secondaryConeRadius.view(Resources::AccessType::Write), nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_POSITION_ERROR_OUTPUT, rtOutput.m_downscaled.secondaryPositionError.view(Resources::AccessType::Write), nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_WORLD_POSITION_OUTPUT, rtOutput.m_downscaled.secondaryWorldPositionWorldTriangleNormal.view(Resources::AccessType::Write), nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_ALPHA_BLEND_GBUFFER_OUTPUT, rtOutput.m_downscaled.alphaBlendGBuffer.view, nullptr);
 
-    ctx->bindResourceView(GBUFFER_BINDING_REFLECTION_PSR_DATA_STORAGE_0, rtOutput.m_gbufferPSRData[0].view(Resources::AccessType::Write), nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_REFLECTION_PSR_DATA_STORAGE_0, rtOutput.m_downscaled.gbufferPSRData[0].view(Resources::AccessType::Write), nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_WORLD_POSITION_OUTPUT, rtOutput.getCurrentPrimaryWorldPositionWorldTriangleNormal().view(Resources::AccessType::Write), nullptr);
 
     ctx->bindResourceView(GBUFFER_BINDING_REFLECTION_PSR_DATA_STORAGE_1,
       compactedGBuffer
-        ? rtOutput.m_gbufferPSRData1Dense.view(Resources::AccessType::Write)
-        : rtOutput.m_gbufferPSRData[1].view(Resources::AccessType::Write), nullptr);
+        ? rtOutput.m_downscaled.gbufferPSRData1Dense.view(Resources::AccessType::Write)
+        : rtOutput.m_downscaled.gbufferPSRData[1].view(Resources::AccessType::Write), nullptr);
 
-    // Note: m_gbufferPSRData[1..2] are aliased with radiance textures that are used later as integrator outputs.
+    // Note: gbufferPSRData[1..2] are aliased with radiance textures that are used later as integrator outputs.
     ctx->bindResourceView(GBUFFER_BINDING_REFLECTION_PSR_DATA_STORAGE_2,
       compactedGBuffer
-        ? rtOutput.m_gbufferPSRData2Dense.view(Resources::AccessType::Write)
-        : rtOutput.m_gbufferPSRData[2].view(Resources::AccessType::Write), nullptr);
+        ? rtOutput.m_downscaled.gbufferPSRData2Dense.view(Resources::AccessType::Write)
+        : rtOutput.m_downscaled.gbufferPSRData[2].view(Resources::AccessType::Write), nullptr);
     // The RTXDI reservoir buffer's scratch page, which is idle until RTXDI initial sampling.
-    ctx->bindResourceBuffer(GBUFFER_BINDING_TRANSMISSION_PSR_DATA_STORAGE, rtOutput.m_transmissionPSRData.slice(Resources::AccessType::Write));
+    ctx->bindResourceBuffer(GBUFFER_BINDING_TRANSMISSION_PSR_DATA_STORAGE, rtOutput.m_downscaled.transmissionPSRData.slice(Resources::AccessType::Write));
 
     // Bind necessary buffers for DLSS-RR. 
     // Note: RR uses different PSR rules compared to other uses, and its resolves are resolved in an another shader.
-    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_DEPTH_DLSSRR_OUTPUT, rtOutput.m_primaryDepthDLSSRR.view(Resources::AccessType::Write), nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_NORMAL_DLSSRR_OUTPUT, rtOutput.m_primaryWorldShadingNormalDLSSRR.view(Resources::AccessType::Write), nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_DEPTH_DLSSRR_OUTPUT, rtOutput.m_downscaled.primaryDepthDLSSRR.view(Resources::AccessType::Write), nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_NORMAL_DLSSRR_OUTPUT, rtOutput.m_downscaled.primaryWorldShadingNormalDLSSRR.view(Resources::AccessType::Write), nullptr);
     // The lean pass writes its quarter resolution grid into the top-left quadrant of the motion vectors. See leanOutputCoordinate.
-    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_SCREEN_SPACE_MOTION_DLSSRR_OUTPUT, rtOutput.m_primaryScreenSpaceMotionVectorDLSSRR.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_SCREEN_SPACE_MOTION_DLSSRR_OUTPUT, rtOutput.m_downscaled.primaryScreenSpaceMotionVectorDLSSRR.view, nullptr);
 
     // With sparse rendering, the GBuffer also writes the flags densely for the passes that read them by pixel.
     ctx->bindResourceView(GBUFFER_BINDING_SHARED_FLAGS_DENSE_OUTPUT,
       compactedGBuffer
-        ? rtOutput.m_sharedFlagsDense.view(Resources::AccessType::Write)
+        ? rtOutput.m_downscaled.sharedFlagsDense.view(Resources::AccessType::Write)
         : nullptr, nullptr);
 
     // With sparse rendering, the GBuffer writes these dense guides at every pixel instead of the RR prepare pass.
-    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_ALBEDO_DLSSRR_OUTPUT, rtOutput.m_primaryAlbedoDLSSRR.view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_SPECULAR_ALBEDO_DLSSRR_OUTPUT, rtOutput.m_primarySpecularAlbedoDLSSRR.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_ALBEDO_DLSSRR_OUTPUT, rtOutput.m_downscaled.primaryAlbedoDLSSRR.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_SPECULAR_ALBEDO_DLSSRR_OUTPUT, rtOutput.m_downscaled.primarySpecularAlbedoDLSSRR.view, nullptr);
 
     ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_WORLD_POSITION_COMPACTED_OUTPUT,
       compactedGBuffer
-        ? rtOutput.m_primaryWorldPositionWorldTriangleNormalCompacted.view(Resources::AccessType::Write)
+        ? rtOutput.m_downscaled.primaryWorldPositionWorldTriangleNormalCompacted.view(Resources::AccessType::Write)
         : nullptr, nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_WORLD_SHADING_NORMAL_DENSE_OUTPUT,
       compactedGBuffer
-        ? rtOutput.m_primaryWorldShadingNormalDense.view
+        ? rtOutput.m_downscaled.primaryWorldShadingNormalDense.view
         : nullptr, nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_DLSS_NR_CONTROL_MASK_OUTPUT, rtOutput.m_controlMask.view, nullptr);
 
@@ -915,7 +915,7 @@ namespace dxvk {
 
     bindResources(ctx, rtOutput);
 
-    const VkExtent3D& rayDims = rtOutput.m_compositeOutputExtent;
+    const VkExtent3D& rayDims = rtOutput.m_downscaled.compositeOutputExtent;
 
     NeuralRadianceCache& nrc = ctx->getCommonObjects()->metaNeuralRadianceCache();
     SpatiallyHashedRadianceCache& sharc = ctx->getCommonObjects()->metaSpatiallyHashedRadianceCache();
@@ -1072,7 +1072,7 @@ namespace dxvk {
     bindResources(ctx, rtOutput);
     ctx->bindResourceView(GBUFFER_BINDING_SPARSE_DISOCCLUSION_OUTPUT, rtOutput.m_sparseRenderingDisocclusion.view, nullptr);
 
-    const VkExtent3D& rayDims = rtOutput.m_compositeOutputExtent;
+    const VkExtent3D& rayDims = rtOutput.m_downscaled.compositeOutputExtent;
     const uint32_t blockShift = rtOutput.m_raytraceArgs.sparseRenderingArgs.leanBlockShift;
     const uint32_t blockSize = 1u << blockShift;
     const VkExtent3D launchDims = { (rayDims.width + blockSize - 1) >> blockShift, (rayDims.height + blockSize - 1) >> blockShift, 1 };

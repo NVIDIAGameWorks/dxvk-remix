@@ -428,10 +428,10 @@ namespace dxvk {
         rtOutput.m_finalOutput.resource(Resources::AccessType::Write).image,
         { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
         { 0, 0, 0 },
-        rtOutput.m_compositeOutput.image(Resources::AccessType::Read),
+        rtOutput.m_downscaled.compositeOutput.image(Resources::AccessType::Read),
         { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
         { 0, 0, 0 },
-        rtOutput.m_compositeOutputExtent);
+        rtOutput.m_downscaled.compositeOutputExtent);
       return;
     }
 
@@ -465,18 +465,18 @@ namespace dxvk {
         rtOutput.m_finalOutput.resource(Resources::AccessType::Write).image,
         { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
         { 0, 0, 0 },
-        rtOutput.m_compositeOutput.image(Resources::AccessType::Read),
+        rtOutput.m_downscaled.compositeOutput.image(Resources::AccessType::Read),
         { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
         { 0, 0, 0 },
-        rtOutput.m_compositeOutputExtent);
+        rtOutput.m_downscaled.compositeOutputExtent);
       return;
     }
     
     // Set up image barriers for XeSS inputs and outputs
     std::array<Rc<DxvkImageView>, 4> inputs = {
-      rtOutput.m_compositeOutput.view(Resources::AccessType::Read),
-      rtOutput.m_primaryScreenSpaceMotionVector.view,
-      rtOutput.m_primaryDepth.view,
+      rtOutput.m_downscaled.compositeOutput.view(Resources::AccessType::Read),
+      rtOutput.m_downscaled.primaryScreenSpaceMotionVector.view,
+      rtOutput.m_downscaled.primaryDepth.view,
       nullptr // Placeholder for auto-exposure texture
     };
 
@@ -579,7 +579,7 @@ namespace dxvk {
     xess_vk_execute_params_t execParams = {};
     
     // Input color texture
-    auto colorView = rtOutput.m_compositeOutput.view(Resources::AccessType::Read);
+    auto colorView = rtOutput.m_downscaled.compositeOutput.view(Resources::AccessType::Read);
     execParams.colorTexture.imageView = colorView->handle();
     execParams.colorTexture.image = colorView->image()->handle();
     execParams.colorTexture.subresourceRange = colorView->subresources();
@@ -602,7 +602,7 @@ namespace dxvk {
     }
 
     // Motion vector texture
-    auto motionView = rtOutput.m_primaryScreenSpaceMotionVector.view;
+    auto motionView = rtOutput.m_downscaled.primaryScreenSpaceMotionVector.view;
     execParams.velocityTexture.imageView = motionView->handle();
     execParams.velocityTexture.image = motionView->image()->handle();
     execParams.velocityTexture.subresourceRange = motionView->subresources();
@@ -611,7 +611,7 @@ namespace dxvk {
     execParams.velocityTexture.height = motionView->imageInfo().extent.height;
 
     // Depth texture
-    auto depthView = rtOutput.m_primaryDepth.view;
+    auto depthView = rtOutput.m_downscaled.primaryDepth.view;
     execParams.depthTexture.imageView = depthView->handle();
     execParams.depthTexture.image = depthView->image()->handle();
     execParams.depthTexture.subresourceRange = depthView->subresources();
@@ -657,10 +657,10 @@ namespace dxvk {
         rtOutput.m_finalOutput.resource(Resources::AccessType::Write).image,
         { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
         { 0, 0, 0 },
-        rtOutput.m_compositeOutput.image(Resources::AccessType::Read),
+        rtOutput.m_downscaled.compositeOutput.image(Resources::AccessType::Read),
         { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
         { 0, 0, 0 },
-        rtOutput.m_compositeOutputExtent);
+        rtOutput.m_downscaled.compositeOutputExtent);
     } else {
       // XeSS execution successful - removed debug logging to avoid spam
     }

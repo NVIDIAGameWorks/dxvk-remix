@@ -2065,7 +2065,7 @@ namespace dxvk {
       const DrawCallState& drawCallState,
       ObjectPickingValue objectPickingValue) {
     const bool objectPickingActive = m_device->getCommon()->getResources().getRaytracingOutput()
-      .m_primaryObjectPicking.isValid();
+      .m_downscaled.primaryObjectPicking.isValid();
     if (!objectPickingActive || !g_allowMappingLegacyHashToObjectPickingValue) {
       return;
     }

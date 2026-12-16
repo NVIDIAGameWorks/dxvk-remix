@@ -194,20 +194,20 @@ namespace dxvk {
     ScopedGpuProfileZone(ctx, "PostFx Motion Blur");
 
     dispatchMotionBlurPrefilterPass(ctx,
-                                    rtOutput.m_primarySurfaceFlags,
-                                    rtOutput.m_primarySurfaceFlagsIntermediateTexture1.resource(Resources::AccessType::Write),
+                                    rtOutput.m_downscaled.primarySurfaceFlags,
+                                    rtOutput.m_downscaled.primarySurfaceFlagsIntermediateTexture1.resource(Resources::AccessType::Write),
                                     false);
 
     dispatchMotionBlurPrefilterPass(ctx,
-                                    rtOutput.m_primarySurfaceFlagsIntermediateTexture1.resource(Resources::AccessType::Read),
-                                    rtOutput.m_primarySurfaceFlagsIntermediateTexture2.resource(Resources::AccessType::Write),
+                                    rtOutput.m_downscaled.primarySurfaceFlagsIntermediateTexture1.resource(Resources::AccessType::Read),
+                                    rtOutput.m_downscaled.primarySurfaceFlagsIntermediateTexture2.resource(Resources::AccessType::Write),
                                     true);
 
     ctx->pushConstants(0, sizeof(postFxArgs), &postFxArgs);
 
-    ctx->bindResourceView(POST_FX_MOTION_BLUR_PRIMARY_SCREEN_SPACE_MOTION_INPUT, rtOutput.m_primaryScreenSpaceMotionVector.view, nullptr);
-    ctx->bindResourceView(POST_FX_MOTION_BLUR_PRIMARY_SURFACE_FLAGS_INPUT, rtOutput.m_primarySurfaceFlagsIntermediateTexture2.view(Resources::AccessType::Read), nullptr);
-    ctx->bindResourceView(POST_FX_MOTION_BLUR_PRIMARY_LINEAR_VIEW_Z_INPUT, rtOutput.m_primaryLinearViewZ.view, nullptr);
+    ctx->bindResourceView(POST_FX_MOTION_BLUR_PRIMARY_SCREEN_SPACE_MOTION_INPUT, rtOutput.m_downscaled.primaryScreenSpaceMotionVector.view, nullptr);
+    ctx->bindResourceView(POST_FX_MOTION_BLUR_PRIMARY_SURFACE_FLAGS_INPUT, rtOutput.m_downscaled.primarySurfaceFlagsIntermediateTexture2.view(Resources::AccessType::Read), nullptr);
+    ctx->bindResourceView(POST_FX_MOTION_BLUR_PRIMARY_LINEAR_VIEW_Z_INPUT, rtOutput.m_downscaled.primaryLinearViewZ.view, nullptr);
     ctx->bindResourceView(POST_FX_MOTION_BLUR_BLUE_NOISE_TEXTURE_INPUT, ctx->getResourceManager().getBlueNoiseTexture(ctx), nullptr);
     ctx->bindResourceView(POST_FX_MOTION_BLUR_INPUT, motionBlurInputTexture.view, nullptr);
     ctx->bindResourceView(POST_FX_MOTION_BLUR_OUTPUT, motionBlurOutputTexture.view, nullptr);
@@ -411,7 +411,7 @@ namespace dxvk {
     const std::optional<Vector2i>& pixelToHighlight,
     HighlightColor color) {
     static_assert(sizeof(ObjectPickingValue) == sizeof(objectPickingValuesToHighlight[0]));
-    if (!rtOutput.m_primaryObjectPicking.isValid()) {
+    if (!rtOutput.m_downscaled.primaryObjectPicking.isValid()) {
       return;
     }
     if (objectPickingValuesToHighlight.empty() && !pixelToHighlight) {
@@ -419,7 +419,7 @@ namespace dxvk {
     }
     ScopedGpuProfileZone(ctx, "PostFx Highlight");
 
-    const Resources::Resource& inOutColorTexture = rtOutput.m_compositeOutput.resource(Resources::AccessType::ReadWrite);
+    const Resources::Resource& inOutColorTexture = rtOutput.m_downscaled.compositeOutput.resource(Resources::AccessType::ReadWrite);
     const VkExtent3D& inputSize = inOutColorTexture.image->info().extent;
 
     const auto workgroups = util::computeBlockCount(inputSize, VkExtent3D { POST_FX_TILE_SIZE , POST_FX_TILE_SIZE, 1 });
@@ -486,8 +486,8 @@ namespace dxvk {
       &rtOutput.m_postFxIntermediateTexture.resource(Resources::AccessType::Write);
 
     ctx->bindResourceView(POST_FX_HIGHLIGHT_INPUT, inOutColorTexture.view, nullptr);
-    ctx->bindResourceView(POST_FX_HIGHLIGHT_OBJECT_PICKING_INPUT, rtOutput.m_primaryObjectPicking.view, nullptr);
-    ctx->bindResourceView(POST_FX_HIGHLIGHT_PRIMARY_LINEAR_VIEW_Z_INPUT, rtOutput.m_primaryLinearViewZ.view, nullptr);
+    ctx->bindResourceView(POST_FX_HIGHLIGHT_OBJECT_PICKING_INPUT, rtOutput.m_downscaled.primaryObjectPicking.view, nullptr);
+    ctx->bindResourceView(POST_FX_HIGHLIGHT_PRIMARY_LINEAR_VIEW_Z_INPUT, rtOutput.m_downscaled.primaryLinearViewZ.view, nullptr);
     ctx->bindResourceView(POST_FX_HIGHLIGHT_OUTPUT, lastOutput->view, nullptr);
     ctx->bindResourceBuffer(POST_FX_HIGHLIGHT_VALUES, DxvkBufferSlice(m_highlightingValues, 0, m_highlightingValues->info().size));
 

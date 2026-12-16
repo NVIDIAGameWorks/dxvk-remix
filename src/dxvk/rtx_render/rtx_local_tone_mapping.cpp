@@ -158,7 +158,7 @@ namespace dxvk {
     }
 
     VkExtent3D finalResolution = rtOutput.m_finalOutputExtent;
-    VkExtent3D downscaledResolution = rtOutput.m_compositeOutputExtent;
+    VkExtent3D downscaledResolution = rtOutput.m_downscaled.compositeOutputExtent;
 
     ScopedGpuProfileZone(ctx, "Local Tone Mapping");
     const VkExtent3D workgroups = util::computeBlockCount(finalResolution, VkExtent3D { 16, 16, 1 });

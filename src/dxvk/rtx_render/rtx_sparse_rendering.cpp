@@ -1226,9 +1226,9 @@ namespace dxvk {
     // The lean pass has just written this frame's motion and disocclusion.
     ctx.bindResourceView(IMPORTANCE_REDUCTION_BINDING_SIGNAL_IMPORTANCE_INPUT, rtOutput.m_sparseRenderingSignalImportance.view, nullptr);
     ctx.bindResourceView(IMPORTANCE_REDUCTION_BINDING_SHADOW_EDGE_INPUT, rtOutput.m_sparseRenderingShadowEdge.view, nullptr);
-    ctx.bindResourceView(IMPORTANCE_REDUCTION_BINDING_LEAN_SCREEN_SPACE_MOTION_INPUT, rtOutput.m_primaryScreenSpaceMotionVectorDLSSRR.view, nullptr);
+    ctx.bindResourceView(IMPORTANCE_REDUCTION_BINDING_LEAN_SCREEN_SPACE_MOTION_INPUT, rtOutput.m_downscaled.primaryScreenSpaceMotionVectorDLSSRR.view, nullptr);
     ctx.bindResourceView(IMPORTANCE_REDUCTION_BINDING_LEAN_DISOCCLUSION_INPUT, rtOutput.m_sparseRenderingDisocclusion.view, nullptr);
-    ctx.bindResourceView(IMPORTANCE_REDUCTION_BINDING_LEAN_LINEAR_VIEW_Z_INPUT, rtOutput.m_primaryLinearViewZ.view, nullptr);
+    ctx.bindResourceView(IMPORTANCE_REDUCTION_BINDING_LEAN_LINEAR_VIEW_Z_INPUT, rtOutput.m_downscaled.primaryLinearViewZ.view, nullptr);
     // This is last frame's guide depth. The full GBuffer writes this frame's into the other slot later in the frame.
     ctx.bindResourceView(IMPORTANCE_REDUCTION_BINDING_PREVIOUS_GUIDE_LINEAR_VIEW_Z_INPUT,
       rtOutput.getPreviousSparseRenderingGuideLinearViewZ().view, nullptr);
@@ -1250,7 +1250,7 @@ namespace dxvk {
 
     // Each thread handles a block of pixels.
     const VkExtent3D extent =
-      calculateImportanceExtent(rtOutput.m_compositeOutputExtent, rtOutput.m_raytraceArgs.sparseRenderingArgs.importanceBlockShift);
+      calculateImportanceExtent(rtOutput.m_downscaled.compositeOutputExtent, rtOutput.m_raytraceArgs.sparseRenderingArgs.importanceBlockShift);
     const VkExtent3D groupSize = { IMPORTANCE_REDUCTION_THREADGROUP_SIZE_WIDTH, IMPORTANCE_REDUCTION_THREADGROUP_SIZE_HEIGHT, 1u };
     const VkExtent3D workgroups = util::computeBlockCount(extent, groupSize);
     ctx.dispatch(workgroups.width, workgroups.height, workgroups.depth);
@@ -1277,7 +1277,7 @@ namespace dxvk {
     // The standard deviation is half the radius in pixels, whatever the radius in texels.
     // The blur writes the blurred importance even when the option has just turned to 0, because the rate passes read it while it exists.
     const uint32_t blockShift = sparseArgs.importanceBlockShift;
-    const VkExtent3D extent = calculateImportanceExtent(rtOutput.m_compositeOutputExtent, blockShift);
+    const VkExtent3D extent = calculateImportanceExtent(rtOutput.m_downscaled.compositeOutputExtent, blockShift);
     const uint32_t blockWidth = 1u << blockShift;
     const uint32_t radius = blursImportance
       ? static_cast<uint32_t>(std::clamp(Options::importanceBlurRadius(), 1, 64))
@@ -1285,7 +1285,7 @@ namespace dxvk {
 
     ImportanceBlurArgs args = {};
     args.resolution = { extent.width, extent.height };
-    args.pixelResolution = { rtOutput.m_compositeOutputExtent.width, rtOutput.m_compositeOutputExtent.height };
+    args.pixelResolution = { rtOutput.m_downscaled.compositeOutputExtent.width, rtOutput.m_downscaled.compositeOutputExtent.height };
     args.radius = std::min((radius + blockWidth - 1u) >> blockShift, static_cast<uint32_t>(IMPORTANCE_BLUR_MAX_RADIUS));
     args.exponentScale = -2.0f * static_cast<float>(blockWidth * blockWidth) / static_cast<float>(std::max(radius * radius, 1u));
     args.blockShift = blockShift;
@@ -1356,7 +1356,7 @@ namespace dxvk {
     ctx.bindResourceView(CLAMPING_SUMS_BINDING_COMBINED_IMPORTANCE_OUTPUT, rtOutput.m_sparseRenderingCombinedImportance.view, nullptr);
 
     // Each thread handles a block of pixels.
-    const VkExtent3D extent = calculateImportanceExtent(rtOutput.m_compositeOutputExtent, args.importanceBlockShift);
+    const VkExtent3D extent = calculateImportanceExtent(rtOutput.m_downscaled.compositeOutputExtent, args.importanceBlockShift);
     const VkExtent3D groupSize = { CLAMPING_SUMS_THREADGROUP_SIZE_WIDTH, CLAMPING_SUMS_THREADGROUP_SIZE_HEIGHT, 1u };
     const VkExtent3D workgroups = util::computeBlockCount(extent, groupSize);
     ctx.dispatch(workgroups.width, workgroups.height, workgroups.depth);
@@ -1389,7 +1389,7 @@ namespace dxvk {
     ctx.bindResourceView(ACTIVE_PIXEL_MASK_BINDING_ACTIVE_PIXEL_MASK_OUTPUT, rtOutput.m_sparseRenderingActivePixelMask.view, nullptr);
     ctx.bindResourceView(ACTIVE_PIXEL_MASK_BINDING_PIXEL_SAMPLING_RATE_OUTPUT, rtOutput.m_sparseRenderingPixelSamplingRate.view, nullptr);
 
-    const VkExtent3D& extent = rtOutput.m_compositeOutputExtent;
+    const VkExtent3D& extent = rtOutput.m_downscaled.compositeOutputExtent;
     const VkExtent3D groupSize = { ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_WIDTH, ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_HEIGHT, 1u };
     const VkExtent3D workgroups = util::computeBlockCount(extent, groupSize);
     ctx.dispatch(workgroups.width, workgroups.height, workgroups.depth);
@@ -1508,7 +1508,7 @@ namespace dxvk {
     ctx.bindResourceBuffer(SAMPLE_RATE_DEBUG_STATS_BINDING_BUFFER_OUTPUT,
       DxvkBufferSlice(m_sampleRateDebug.bufferGpu, 0, slotSize));
 
-    const VkExtent3D& extent = rtOutput.m_compositeOutputExtent;
+    const VkExtent3D& extent = rtOutput.m_downscaled.compositeOutputExtent;
     const VkExtent3D groupSize = {
       SAMPLE_RATE_DEBUG_STATS_THREADGROUP_SIZE_WIDTH,
       SAMPLE_RATE_DEBUG_STATS_THREADGROUP_SIZE_HEIGHT,
@@ -1558,7 +1558,7 @@ namespace dxvk {
     ctx.bindResourceBuffer(COMPACT_ACTIVE_PIXELS_BINDING_DISPATCH_ARGS_OUTPUT,
                            optionalBufferSlice(rtOutput.m_sparseRenderingDispatchIndirectArgs));
 
-    const VkExtent3D extent = rtOutput.m_compositeOutputExtent;
+    const VkExtent3D extent = rtOutput.m_downscaled.compositeOutputExtent;
     const VkExtent3D tileSize = { COMPACT_ACTIVE_PIXELS_TILE_SIZE_X, COMPACT_ACTIVE_PIXELS_TILE_SIZE_Y, 1 };
     const VkExtent3D workgroups = util::computeBlockCount(extent, tileSize);
 
@@ -1591,7 +1591,7 @@ namespace dxvk {
         !rtOutput.m_sparseRenderingVarianceAndAverage[0].isValid() ||
         !rtOutput.m_sparseRenderingVarianceAndAverage[1].isValid() ||
         !rtOutput.m_sparseRenderingSignalImportance.isValid() ||
-        rtOutput.m_sharedFlagsDense.empty() ||
+        rtOutput.m_downscaled.sharedFlagsDense.empty() ||
         !rtOutput.m_sparseRenderingFarthestLinearViewZ.isValid() ||
         !rtOutput.m_sparseRenderingPreviousPixelSamplingRate.isValid()) {
       m_resetTemporalVarianceAccumulation = true;
@@ -1602,7 +1602,7 @@ namespace dxvk {
     // The history was written on the previous frame, or the reset above restarts the accumulation and ignores it.
     const Resources::Resource& varianceAndAverage = rtOutput.getCurrentSparseRenderingVarianceAndAverage();
     const Resources::Resource& varianceAndAverageHistory = rtOutput.getPreviousSparseRenderingVarianceAndAverage();
-    const VkExtent3D& renderExtent = rtOutput.m_compositeOutputExtent;
+    const VkExtent3D& renderExtent = rtOutput.m_downscaled.compositeOutputExtent;
 
     ScopedGpuProfileZone(&ctx, "Sparse Rendering Temporal Variance Map");
 
@@ -1616,18 +1616,18 @@ namespace dxvk {
 
     ctx.bindResourceView(TEMPORAL_VARIANCE_MAP_BINDING_COLOR_INPUT, inputColor, nullptr);
     // The history follows RR's motion guide, so it restarts and reprojects where RR's own history does.
-    ctx.bindResourceView(TEMPORAL_VARIANCE_MAP_BINDING_SCREEN_SPACE_MOTION_INPUT, rtOutput.m_primaryScreenSpaceMotionVectorDLSSRR.view, nullptr);
+    ctx.bindResourceView(TEMPORAL_VARIANCE_MAP_BINDING_SCREEN_SPACE_MOTION_INPUT, rtOutput.m_downscaled.primaryScreenSpaceMotionVectorDLSSRR.view, nullptr);
     ctx.bindResourceView(TEMPORAL_VARIANCE_MAP_BINDING_VARIANCE_AND_AVERAGE_HISTORY_INPUT,
                          varianceAndAverageHistory.view, nullptr);
     ctx.bindResourceSampler(TEMPORAL_VARIANCE_MAP_BINDING_BILINEAR_SAMPLER, bilinearSampler);
     ctx.bindResourceView(TEMPORAL_VARIANCE_MAP_BINDING_PERCEPTUAL_ROUGHNESS_INPUT,
-                         rtOutput.m_primaryPerceptualRoughness.view, nullptr);
+                         rtOutput.m_downscaled.primaryPerceptualRoughness.view, nullptr);
     ctx.bindResourceView(TEMPORAL_VARIANCE_MAP_BINDING_SPECULAR_ALBEDO_INPUT,
-                         rtOutput.m_primarySpecularAlbedoDLSSRR.view, nullptr);
+                         rtOutput.m_downscaled.primarySpecularAlbedoDLSSRR.view, nullptr);
     ctx.bindResourceView(TEMPORAL_VARIANCE_MAP_BINDING_SHARED_FLAGS_INPUT,
-                         rtOutput.m_sharedFlagsDense.view(Resources::AccessType::Read), nullptr);
+                         rtOutput.m_downscaled.sharedFlagsDense.view(Resources::AccessType::Read), nullptr);
     ctx.bindResourceView(TEMPORAL_VARIANCE_MAP_BINDING_ALBEDO_INPUT,
-                         rtOutput.m_primaryAlbedoDLSSRR.view, nullptr);
+                         rtOutput.m_downscaled.primaryAlbedoDLSSRR.view, nullptr);
     ctx.bindResourceView(TEMPORAL_VARIANCE_MAP_BINDING_DISOCCLUSION_INPUT,
                          rtOutput.m_sparseRenderingDisocclusionDense.view, nullptr);
     // The history read tests last frame's depth of RR's guide surface against this frame's. See loadBilinearHistory.
@@ -1669,7 +1669,7 @@ namespace dxvk {
     ctx.bindResourceView(TEMPORAL_VARIANCE_MAP_BINDING_ACCUMULATED_DIRECT_ILLUMINANCE_OUTPUT,
                          rtOutput.getCurrentSparseRenderingDirectIlluminance().view, nullptr);
     ctx.bindResourceView(TEMPORAL_VARIANCE_MAP_BINDING_PRIMARY_WORLD_SHADING_NORMAL_INPUT,
-                         usesDirectIlluminance ? rtOutput.m_primaryWorldShadingNormalDense.view : nullptr, nullptr);
+                         usesDirectIlluminance ? rtOutput.m_downscaled.primaryWorldShadingNormalDense.view : nullptr, nullptr);
     ctx.bindResourceView(TEMPORAL_VARIANCE_MAP_BINDING_DIRECT_REFLECTED_LUMINANCE_INPUT,
                          rtOutput.m_sparseRenderingDirectReflectedLuminance.view, nullptr);
     ctx.bindResourceView(TEMPORAL_VARIANCE_MAP_BINDING_DIRECT_REFLECTED_LUMINANCE_HISTORY_INPUT,
@@ -1702,7 +1702,7 @@ namespace dxvk {
     const uint32_t frameIdx = ctx.getDevice()->getCurrentFrameId();
     const Resources::AliasedResource& previousPrimaryWorldPosition = rtOutput.getPreviousPrimaryWorldPositionWorldTriangleNormal();
     ctx.bindResourceView(TEMPORAL_VARIANCE_MAP_BINDING_PRIMARY_SCREEN_SPACE_MOTION_INPUT,
-                         rtOutput.m_primaryScreenSpaceMotionVector.view, nullptr);
+                         rtOutput.m_downscaled.primaryScreenSpaceMotionVector.view, nullptr);
     ctx.bindResourceView(TEMPORAL_VARIANCE_MAP_BINDING_PRIMARY_WORLD_POSITION_INPUT,
                          rtOutput.getCurrentPrimaryWorldPositionWorldTriangleNormal().view(Resources::AccessType::Read, directLightThroughPsr), nullptr);
     // The shadow edge term reads last frame's world positions at its taps while it tests them.
@@ -1725,7 +1725,7 @@ namespace dxvk {
 
   void SparseRendering::dispatchUnstableThinFeatures(RtxContext& ctx, const Resources::RaytracingOutput& rtOutput) {
     const Resources::Resource& hold = rtOutput.getCurrentSparseRenderingUnstableThinFeatures();
-    if (!isActive() || !hold.isValid() || rtOutput.m_sharedFlagsDense.empty() ||
+    if (!isActive() || !hold.isValid() || rtOutput.m_downscaled.sharedFlagsDense.empty() ||
         !rtOutput.m_raytraceArgs.sparseRenderingArgs.writeGuideLinearViewZ) {
       return;
     }
@@ -1746,11 +1746,11 @@ namespace dxvk {
     ctx.bindResourceView(UNSTABLE_THIN_FEATURES_BINDING_PREVIOUS_GUIDE_LINEAR_VIEW_Z_INPUT,
                          rtOutput.getPreviousSparseRenderingGuideLinearViewZ().view, nullptr);
     // The hold follows RR's motion guide, which the full GBuffer writes at every pixel.
-    ctx.bindResourceView(UNSTABLE_THIN_FEATURES_BINDING_SCREEN_SPACE_MOTION_INPUT, rtOutput.m_primaryScreenSpaceMotionVectorDLSSRR.view, nullptr);
+    ctx.bindResourceView(UNSTABLE_THIN_FEATURES_BINDING_SCREEN_SPACE_MOTION_INPUT, rtOutput.m_downscaled.primaryScreenSpaceMotionVectorDLSSRR.view, nullptr);
     ctx.bindResourceView(UNSTABLE_THIN_FEATURES_BINDING_PREVIOUS_HOLD_INPUT,
                          rtOutput.getPreviousSparseRenderingUnstableThinFeatures().view, nullptr);
     ctx.bindResourceView(UNSTABLE_THIN_FEATURES_BINDING_SHARED_FLAGS_INPUT,
-                         rtOutput.m_sharedFlagsDense.view(Resources::AccessType::Read), nullptr);
+                         rtOutput.m_downscaled.sharedFlagsDense.view(Resources::AccessType::Read), nullptr);
     ctx.bindResourceView(UNSTABLE_THIN_FEATURES_BINDING_HOLD_OUTPUT, hold.view, nullptr);
 
     const VkExtent3D groupSize = {
@@ -1811,7 +1811,7 @@ namespace dxvk {
     // The shader clamps the target the same way, so this only lets the other consumers see the real average.
     args.pixelSamplingRate = calculateTargetSamplingRate(args.pixelSamplingRate, args.mode);
 
-    const VkExtent3D& renderExtent = ctx.getResourceManager().getRaytracingOutput().m_compositeOutputExtent;
+    const VkExtent3D& renderExtent = ctx.getResourceManager().getRaytracingOutput().m_downscaled.compositeOutputExtent;
     args.renderNumPixels = static_cast<float>(renderExtent.width) * static_cast<float>(renderExtent.height);
     args.hasValidHistory = active && m_hasValidHistory;
 

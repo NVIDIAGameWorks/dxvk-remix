@@ -154,21 +154,21 @@ namespace dxvk {
     DebugView& debugView = ctx->getDevice()->getCommon()->metaDebugView();
 
     // prepare DLSS-RR inputs
-    VkExtent3D workgroups = util::computeBlockCount(rtOutput.m_compositeOutputExtent, VkExtent3D { 16, 16, 1 });
+    VkExtent3D workgroups = util::computeBlockCount(rtOutput.m_downscaled.compositeOutputExtent, VkExtent3D { 16, 16, 1 });
 
     // Use DLSS-RR surface replacement. Translucent surfaces with significant refraction are excluded 
     // from surface replacement and its surface motion vector will be used.
-    auto motionVectorInput = &rtOutput.m_primaryScreenSpaceMotionVectorDLSSRR;
-    auto depthInput = &rtOutput.m_primaryDepthDLSSRR.resource(Resources::AccessType::Read);
+    auto motionVectorInput = &rtOutput.m_downscaled.primaryScreenSpaceMotionVectorDLSSRR;
+    auto depthInput = &rtOutput.m_downscaled.primaryDepthDLSSRR.resource(Resources::AccessType::Read);
     
     // The compacted GBuffer's albedo sources are compacted, so DLSS-RR reads the dense copies instead.
     const bool compactedGBuffer = rtOutput.m_raytraceArgs.sparseRenderingArgs.mode != SparseRenderingMode::Off;
     const Resources::Resource& diffuseAlbedoGuide = compactedGBuffer
-      ? rtOutput.m_primaryAlbedoDLSSRR
-      : rtOutput.m_primaryAlbedo;
+      ? rtOutput.m_downscaled.primaryAlbedoDLSSRR
+      : rtOutput.m_downscaled.primaryAlbedo;
     const Resources::Resource& specularAlbedoGuide = compactedGBuffer
-      ? rtOutput.m_primarySpecularAlbedoDLSSRR
-      : rtOutput.m_primarySpecularAlbedo.resource(Resources::AccessType::ReadWrite);
+      ? rtOutput.m_downscaled.primarySpecularAlbedoDLSSRR
+      : rtOutput.m_downscaled.primarySpecularAlbedo.resource(Resources::AccessType::ReadWrite);
 
     // The compacted GBuffer writes the guides in their final form,
     // so this pass only has work for the disocclusion mask blur and debug views.
@@ -203,23 +203,23 @@ namespace dxvk {
       ctx->bindResourceBuffer(RAY_RECONSTRUCTION_CONSTANTS_INPUT, DxvkBufferSlice(m_constants, 0, m_constants->info().size));
 
       // Primary data
-      ctx->bindResourceView(RAY_RECONSTRUCTION_PRIMARY_ATTENUATION_INPUT, rtOutput.m_primaryAttenuation.view, nullptr);
-      ctx->bindResourceView(RAY_RECONSTRUCTION_PRIMARY_VIRTUAL_WORLD_SHADING_NORMAL_INPUT, rtOutput.m_primaryVirtualWorldShadingNormalPerceptualRoughness.view, nullptr);
-      ctx->bindResourceView(RAY_RECONSTRUCTION_PRIMARY_DISOCCLUSION_MASK_INPUT, rtOutput.m_primaryDisocclusionThresholdMix.view, nullptr);
+      ctx->bindResourceView(RAY_RECONSTRUCTION_PRIMARY_ATTENUATION_INPUT, rtOutput.m_downscaled.primaryAttenuation.view, nullptr);
+      ctx->bindResourceView(RAY_RECONSTRUCTION_PRIMARY_VIRTUAL_WORLD_SHADING_NORMAL_INPUT, rtOutput.m_downscaled.primaryVirtualWorldShadingNormalPerceptualRoughness.view, nullptr);
+      ctx->bindResourceView(RAY_RECONSTRUCTION_PRIMARY_DISOCCLUSION_MASK_INPUT, rtOutput.m_downscaled.primaryDisocclusionThresholdMix.view, nullptr);
 
       // Secondary data
-      ctx->bindResourceView(RAY_RECONSTRUCTION_SECONDARY_ALBEDO_INPUT, rtOutput.m_secondaryAlbedo.view, nullptr);
-      ctx->bindResourceView(RAY_RECONSTRUCTION_SECONDARY_SPECULAR_ALBEDO_INPUT, rtOutput.m_secondarySpecularAlbedo.view(Resources::AccessType::Read), nullptr);
-      ctx->bindResourceView(RAY_RECONSTRUCTION_SECONDARY_ATTENUATION_INPUT, rtOutput.m_secondaryAttenuation.view, nullptr);
-      ctx->bindResourceView(RAY_RECONSTRUCTION_SECONDARY_VIRTUAL_WORLD_SHADING_NORMAL_INPUT, rtOutput.m_secondaryVirtualWorldShadingNormalPerceptualRoughness.view, nullptr);
+      ctx->bindResourceView(RAY_RECONSTRUCTION_SECONDARY_ALBEDO_INPUT, rtOutput.m_downscaled.secondaryAlbedo.view, nullptr);
+      ctx->bindResourceView(RAY_RECONSTRUCTION_SECONDARY_SPECULAR_ALBEDO_INPUT, rtOutput.m_downscaled.secondarySpecularAlbedo.view(Resources::AccessType::Read), nullptr);
+      ctx->bindResourceView(RAY_RECONSTRUCTION_SECONDARY_ATTENUATION_INPUT, rtOutput.m_downscaled.secondaryAttenuation.view, nullptr);
+      ctx->bindResourceView(RAY_RECONSTRUCTION_SECONDARY_VIRTUAL_WORLD_SHADING_NORMAL_INPUT, rtOutput.m_downscaled.secondaryVirtualWorldShadingNormalPerceptualRoughness.view, nullptr);
 
-      ctx->bindResourceView(RAY_RECONSTRUCTION_SHARED_FLAGS_INPUT, rtOutput.m_sharedFlags.view, nullptr);
+      ctx->bindResourceView(RAY_RECONSTRUCTION_SHARED_FLAGS_INPUT, rtOutput.m_downscaled.sharedFlags.view, nullptr);
       // DLSSRR data
-      ctx->bindResourceView(RAY_RECONSTRUCTION_NORMALS_DLSSRR_INPUT, rtOutput.m_primaryWorldShadingNormalDLSSRR.view(Resources::AccessType::Read), nullptr);
+      ctx->bindResourceView(RAY_RECONSTRUCTION_NORMALS_DLSSRR_INPUT, rtOutput.m_downscaled.primaryWorldShadingNormalDLSSRR.view(Resources::AccessType::Read), nullptr);
       ctx->bindResourceView(RAY_RECONSTRUCTION_DEPTHS_INPUT, depthInput->view, nullptr);
       ctx->bindResourceView(RAY_RECONSTRUCTION_MOTION_VECTOR_INPUT, motionVectorInput->view, nullptr);
       // Color fed into DLSS-RR (composite output), for the input-color debug view.
-      ctx->bindResourceView(RAY_RECONSTRUCTION_INPUT_COLOR_INPUT, rtOutput.m_compositeOutput.view(Resources::AccessType::Read), nullptr);
+      ctx->bindResourceView(RAY_RECONSTRUCTION_INPUT_COLOR_INPUT, rtOutput.m_downscaled.compositeOutput.view(Resources::AccessType::Read), nullptr);
 
       // Inputs/Outputs
 
@@ -231,9 +231,9 @@ namespace dxvk {
       ctx->bindResourceView(RAY_RECONSTRUCTION_DEBUG_VIEW_OUTPUT, debugView.getDebugOutput(), nullptr);
       // The disocclusion mask is left out when Ray Reconstruction will not read it.
       // See Resources::needsDisocclusionMaskForRR.
-      const Rc<DxvkImageView> disocclusionMaskOutput = rtOutput.m_primaryDisocclusionMaskForRR.empty()
+      const Rc<DxvkImageView> disocclusionMaskOutput = rtOutput.m_downscaled.primaryDisocclusionMaskForRR.empty()
         ? nullptr
-        : rtOutput.m_primaryDisocclusionMaskForRR.view(Resources::AccessType::Write);
+        : rtOutput.m_downscaled.primaryDisocclusionMaskForRR.view(Resources::AccessType::Write);
       ctx->bindResourceView(RAY_RECONSTRUCTION_PRIMARY_DISOCCLUSION_MASK_OUTPUT, disocclusionMaskOutput, nullptr);
 
       ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, PrepareRayReconstructionShader::getShader());
@@ -251,14 +251,14 @@ namespace dxvk {
       float motionVectorScale[2] = { 1.f, 1.f };
 
       std::vector<Rc<DxvkImageView>> pInputs = {
-        rtOutput.m_compositeOutput.view(Resources::AccessType::Read),
+        rtOutput.m_downscaled.compositeOutput.view(Resources::AccessType::Read),
         motionVectorInput->view,
         depthInput->view,
         diffuseAlbedoGuide.view,
-        rtOutput.m_primaryWorldShadingNormalDLSSRR.view(Resources::AccessType::Read),
+        rtOutput.m_downscaled.primaryWorldShadingNormalDLSSRR.view(Resources::AccessType::Read),
         specularAlbedoGuide.view,
-        rtOutput.m_primaryPerceptualRoughness.view,
-        rtOutput.m_rayReconstructionHitDistance.view(Resources::AccessType::Read)
+        rtOutput.m_downscaled.primaryPerceptualRoughness.view,
+        rtOutput.m_downscaled.rayReconstructionHitDistance.view(Resources::AccessType::Read)
       };
 
       std::vector<Rc<DxvkImageView>> pOutputs = {
@@ -306,7 +306,7 @@ namespace dxvk {
 
       // Note: DLSS-RR currently uses DLSS's depth input for "linear view depth", which is what our virtual linear view Z represents (not quite depth in the
       // technical sense but this is likely what they mean).
-      auto normalsInput = &rtOutput.m_primaryWorldShadingNormalDLSSRR.resource(Resources::AccessType::Read);
+      auto normalsInput = &rtOutput.m_downscaled.primaryWorldShadingNormalDLSSRR.resource(Resources::AccessType::Read);
       // Note: Texture contains specular albedo in this case as DLSS happens after demodulation
       auto specularAlbedoInput = &specularAlbedoGuide;
       m_rayReconstructionContext->setWorldToViewMatrix(camera.getWorldToView());
@@ -314,18 +314,18 @@ namespace dxvk {
 
       // Note: Add texture inputs added here to the pInputs array above to properly access the images.
       NGXRayReconstructionContext::NGXBuffers buffers;
-      buffers.pUnresolvedColor = &rtOutput.m_compositeOutput.resource(Resources::AccessType::Read);
+      buffers.pUnresolvedColor = &rtOutput.m_downscaled.compositeOutput.resource(Resources::AccessType::Read);
       buffers.pResolvedColor = &rtOutput.m_finalOutput.resource(Resources::AccessType::Write);
       buffers.pMotionVectors = motionVectorInput;
       buffers.pDepth = depthInput;
       buffers.pDiffuseAlbedo = &diffuseAlbedoGuide;
       buffers.pSpecularAlbedo = specularAlbedoInput;
       buffers.pNormals = normalsInput;
-      buffers.pRoughness = &rtOutput.m_primaryPerceptualRoughness;
-      buffers.pHitDistance = useSpecularHitDistance() ? &rtOutput.m_rayReconstructionHitDistance.resource(Resources::AccessType::Read) : nullptr;
+      buffers.pRoughness = &rtOutput.m_downscaled.primaryPerceptualRoughness;
+      buffers.pHitDistance = useSpecularHitDistance() ? &rtOutput.m_downscaled.rayReconstructionHitDistance.resource(Resources::AccessType::Read) : nullptr;
       buffers.pDisocclusionMask = enableDisocclusionMaskBlur()
-        ? &rtOutput.m_primaryDisocclusionMaskForRR.resource(Resources::AccessType::Read)
-        : &rtOutput.m_primaryDisocclusionThresholdMix;
+        ? &rtOutput.m_downscaled.primaryDisocclusionMaskForRR.resource(Resources::AccessType::Read)
+        : &rtOutput.m_downscaled.primaryDisocclusionThresholdMix;
 
       NGXRayReconstructionContext::NGXSettings settings;
       settings.resetAccumulation = resetHistory;

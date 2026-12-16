@@ -201,8 +201,8 @@ namespace dxvk {
         VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
     }
 
-    const uint16_t width = static_cast<uint16_t>(rtOutput.m_compositeOutputExtent.width);
-    const uint16_t height = static_cast<uint16_t>(rtOutput.m_compositeOutputExtent.height);
+    const uint16_t width = static_cast<uint16_t>(rtOutput.m_downscaled.compositeOutputExtent.width);
+    const uint16_t height = static_cast<uint16_t>(rtOutput.m_downscaled.compositeOutputExtent.height);
 
     bool bCreateDenoiser = m_denoiser != m_settings.m_denoiserDesc.denoiser ||
       m_settings.m_commonSettings.resourceSize[0] != width ||
@@ -258,7 +258,7 @@ namespace dxvk {
     }
 
     if (m_settings.m_commonSettings.enableValidation && !m_validationTex.isValid()) {
-      m_validationTex = Resources::createImageResource(ctx, "nrd validation texture", rtOutput.m_compositeOutputExtent, VK_FORMAT_R32G32B32A32_SFLOAT);
+      m_validationTex = Resources::createImageResource(ctx, "nrd validation texture", rtOutput.m_downscaled.compositeOutputExtent, VK_FORMAT_R32G32B32A32_SFLOAT);
     }
   }
 
@@ -872,8 +872,8 @@ namespace dxvk {
     {
       const auto& camera = sceneManager.getCamera();
 
-      const uint16_t width = static_cast<uint16_t>(rtOutput.m_compositeOutputExtent.width);
-      const uint16_t height = static_cast<uint16_t>(rtOutput.m_compositeOutputExtent.height);
+      const uint16_t width = static_cast<uint16_t>(rtOutput.m_downscaled.compositeOutputExtent.width);
+      const uint16_t height = static_cast<uint16_t>(rtOutput.m_downscaled.compositeOutputExtent.height);
 
       m_settings.m_commonSettings.resourceSizePrev[0] = width;
       m_settings.m_commonSettings.resourceSizePrev[1] = height;

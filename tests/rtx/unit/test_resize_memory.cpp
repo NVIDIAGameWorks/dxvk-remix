@@ -231,15 +231,20 @@ namespace dxvk {
       // A live object-picking image is recreated at the new size, so the GBuffer keeps writing object IDs.
       Resources::RaytracingOutput& output = testDevice.resources().getRaytracingOutput();
       Rc<DxvkContext> pContext = testDevice.pContext.ptr();
-      output.m_primaryObjectPicking = Resources::createObjectPickingImage(pContext, kRenderExtent);
+      output.m_downscaled.primaryObjectPicking = Resources::createObjectPickingImage(pContext, kRenderExtent);
 
       const MemoryUsage initial = testDevice.measure();
       require(initial.frameBuffersUsed != 0, "The first resize allocated no frame buffers");
 
       // A DLSS mode change only changes the render resolution.
       const VkExtent3D higherRenderExtent = { 1280, 720, 1 };
+      // Frame begin allocates the UV-bounds image, so a resize must free it and leave it empty.
+      output.m_downscaled.sharedTextureCoordBounds =
+        Resources::createImageResource(pContext, "shared texture coordinate bounds", kRenderExtent, VK_FORMAT_R16G16B16A16_SFLOAT);
       resizeWithoutOverlap(testDevice, higherRenderExtent, kTargetExtent, "Render resolution change");
-      require(output.m_primaryObjectPicking.isValid() && output.m_primaryObjectPicking.image->info().extent == higherRenderExtent,
+      require(output.m_downscaled.sharedTextureCoordBounds.image == nullptr && output.m_downscaled.sharedTextureCoordBounds.view == nullptr,
+              "The UV-bounds image survived the render resolution change");
+      require(output.m_downscaled.primaryObjectPicking.isValid() && output.m_downscaled.primaryObjectPicking.image->info().extent == higherRenderExtent,
               "The object-picking image was not recreated at the new render resolution");
 
       // A window resize changes both resolutions.

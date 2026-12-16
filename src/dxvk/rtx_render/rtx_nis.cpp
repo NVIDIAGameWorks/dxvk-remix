@@ -101,7 +101,7 @@ namespace dxvk {
   }
 
   static const Resources::Resource& getInput(const dxvk::Rc<DxvkContext>& ctx, const Resources::RaytracingOutput& rtOutput) {
-    return rtOutput.m_compositeOutput.resource(Resources::AccessType::Read);
+    return rtOutput.m_downscaled.compositeOutput.resource(Resources::AccessType::Read);
   };
 
   void DxvkNIS::createTexture(DxvkNIS::Texture& texture, const dxvk::Rc<DxvkContext>& ctx, const VkFormat format, void* data) {
