@@ -32,6 +32,7 @@
 #include "dxvk_device.h"
 #include "dxvk_instance.h"
 #include "rtx_render/graph/rtx_graph_manager.h"
+#include "rtx_render/rtx_geometry_initializer.h"
 #include "rtx_render/rtx_instance_manager.h"
 #include "rtx_render/rtx_option_layer.h"
 #include "rtx_render/rtx_option_manager.h"
@@ -71,7 +72,9 @@ namespace dxvk {
     return pGraph;
   }
 
-  static void testGraphSubmission() {
+  // With the BLAS build budget off, each check needs the replacement in the same draw.
+  // With it on, the replacement waits for an admission planned at the end of a frame.
+  static void testGraphSubmission(bool budget) {
     namespace fs = std::filesystem;
     struct TempDirectory {
       fs::path path = fs::temp_directory_path() / ("replacement-graph-" + std::to_string(GetCurrentProcessId()));
@@ -85,7 +88,8 @@ namespace dxvk {
     {
       std::ofstream file(config);
       file << "rtx.enablePreservePath = True\n"
-           << "rtx.initializer.asyncShaderPrewarming = False\n";
+           << "rtx.initializer.asyncShaderPrewarming = False\n"
+           << "rtx.blasBuildBudget.enable = " << (budget ? "True" : "False") << "\n";
       require(file.good(), "Could not write the graph test configuration");
     }
     env::setEnvVar("DEFAULT_MODS_DIR", mods.string().c_str());
@@ -167,6 +171,137 @@ namespace dxvk {
       scene.garbageCollection(ctx);
       require(instances.empty(), "Tracker teardown left the graph alive");
     };
+
+    if (budget) {
+      // The original draw gets a triangle of its own, so that drawing it instead of the replacement leaves an instance.
+      const float positions[] = { 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 1.f, 0.f };
+      const uint16_t indices[] = { 0, 1, 2 };
+      const auto createBuffer = [&](VkDeviceSize size, const void* pData, const char* pName) {
+        DxvkBufferCreateInfo info {};
+        info.size = size;
+        info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        info.stages = VK_PIPELINE_STAGE_TRANSFER_BIT;
+        info.access = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+        const Rc<DxvkBuffer> buffer = pDevice->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::AppBuffer, pName);
+        ctx->writeToBuffer(buffer, 0, size, pData);
+        return buffer;
+      };
+      RasterGeometry& original = draw.modifyGeometryData();
+      original.vertexCount = 3;
+      original.indexCount = 3;
+      original.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+      original.positionBuffer = RasterBuffer(DxvkBufferSlice(createBuffer(sizeof(positions), positions, "Original vertices")),
+                                             0, 3 * sizeof(float), VK_FORMAT_R32G32B32_SFLOAT);
+      original.indexBuffer = RasterBuffer(DxvkBufferSlice(createBuffer(sizeof(indices), indices, "Original indices")),
+                                          0, sizeof(uint16_t), VK_INDEX_TYPE_UINT16);
+      ctx->emitMemoryBarrier(0, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+
+      // The draw's live instances: the original's, and the replacement meshes'.
+      using Counts = std::pair<size_t, size_t>;
+      const auto drawnPrims = [&] {
+        Counts counts {};
+        for (RtInstance* pInstance : scene.getInstanceManager().getInstanceTable()) {
+          const ReplacementInstance* pOwner = pInstance->isMarkedForGC() ? nullptr : pInstance->getPrimInstanceOwner().getReplacementInstance();
+          if (pOwner != nullptr) {
+            ++(pOwner->activeReplacements != nullptr ? counts.second : counts.first);
+          }
+        }
+        return counts;
+      };
+      const auto drawOnce = [&](const MaterialData& material) {
+        RtxOptionManager::clearDrawcallTranslationInvalid();
+        scene.submitDrawState(ctx, draw, &material);
+      };
+      const auto endFrame = [&](bool raytraced = true) {
+        scene.onFrameEnd(ctx, raytraced);
+        pDevice->incrementPresentCount();
+      };
+      const auto clearScene = [&] {
+        ctx->flushCommandList();
+        scene.clear(ctx, false);
+      };
+
+      // A ready replacement first draws its original mesh. The plan at the end of the frame admits it for the next.
+      drawOnce(visible);
+      require(instances.empty() && drawnPrims() == Counts { 1, 0 }, "A new replacement did not wait for admission behind its original mesh");
+      endFrame();
+      require(scene.getBlasBuildBudget().getStats().admitted == 1, "The plan did not admit the waiting replacement");
+      drawOnce(visible);
+      require(instances.size() == 1 && drawnPrims() == Counts { 0, 2 }, "The admitted replacement did not draw its meshes and graph");
+      const uint64_t admittedId = instances.begin()->second.getId();
+      endFrame();
+      drawOnce(visible);
+      require(instances.size() == 1 && instances.begin()->second.getId() == admittedId && drawnPrims() == Counts { 0, 2 },
+              "The admitted replacement did not keep its meshes and graph");
+      endFrame();
+
+      // A clear removes every BLAS, so the replacement waits again.
+      clearScene();
+      drawOnce(visible);
+      require(instances.empty() && drawnPrims() == Counts { 1, 0 }, "A replacement drew without admission after a clear");
+      endFrame();
+
+      // A replacement drawn every other frame gets a grant for the frame it draws in.
+      endFrame();
+      drawOnce(visible);
+      require(instances.size() == 1 && drawnPrims() == Counts { 0, 2 }, "A replacement drawn every other frame was not admitted");
+      endFrame();
+
+      // A frame without a scene pass builds no BLAS, so it admits nothing that the next scene pass would build all at once.
+      clearScene();
+      drawOnce(visible);
+      endFrame(false);
+      drawOnce(visible);
+      require(instances.empty() && drawnPrims() == Counts { 1, 0 }, "A frame that was not ray traced admitted a replacement");
+      endFrame();
+      drawOnce(visible);
+      require(instances.size() == 1 && drawnPrims() == Counts { 0, 2 }, "A replacement was not admitted after a ray-traced frame");
+      endFrame();
+
+      // A replacement whose instances outlive a pause in its draws, as an anti-culled one's do, keeps its BLASes and graph.
+      const uint64_t keptId = instances.begin()->second.getId();
+      for (uint32_t i = 0; i < RtxOptions::numFramesToKeepGeometryData() + 3; ++i) {
+        endFrame();
+      }
+      drawOnce(visible);
+      require(instances.size() == 1 && instances.begin()->second.getId() == keptId && drawnPrims() == Counts { 0, 2 },
+              "A replacement drawn again after a pause lost the meshes and graph it still had");
+      endFrame();
+
+      // A draw with an ignored material builds no BLAS, so it needs no admission, and its meshes still need one afterwards.
+      clearScene();
+      drawOnce(ignored);
+      require(instances.size() == 1 && drawnPrims() == Counts { 0, 0 }, "A draw that builds nothing waited for admission");
+      endFrame();
+      drawOnce(visible);
+      require(instances.empty() && drawnPrims() == Counts { 1, 0 }, "A draw with an ignored material marked its unbuilt meshes as having a BLAS");
+      endFrame();
+      drawOnce(visible);
+      require(instances.size() == 1 && drawnPrims() == Counts { 0, 2 }, "The visible draw was not admitted after the ignored one");
+      endFrame();
+
+      // A waiting replacement whose geometry was released, as asset garbage collection does while it is not drawn, is not planned.
+      clearScene();
+      drawOnce(visible);
+      for (const AssetReplacement& replacement : scene.getAssetReplacer()->getReplacementsForMesh(meshHash)->replacements) {
+        if (replacement.geometry == nullptr) {
+          continue;
+        }
+        // The first release only demotes the copy in video memory that the earlier builds made.
+        GeometryInitializer::releaseData(replacement.geometry);
+        GeometryInitializer::releaseData(replacement.geometry);
+        require(!GeometryInitializer::isReady(replacement.geometry), "Could not release the replacement geometry");
+      }
+      endFrame();
+      require(scene.getBlasBuildBudget().getStats().admitted == 0, "A replacement whose geometry was released was planned");
+
+      ctx->flushCommandList();
+      collect();
+      scene.clear(ctx, false);
+      return;
+    }
+
     const uint64_t originalId = submitRootless();
     pDevice->incrementPresentCount();
     require(submitRootless() == originalId, "Resubmitting the same draw recreated the graph");
@@ -216,8 +351,8 @@ namespace dxvk {
 
 int main(int argc, char** argv) try {
   using namespace dxvk;
-  if (argc == 2 && std::string_view(argv[1]) == "--submit") {
-    testGraphSubmission();
+  if (argc == 2 && (std::string_view(argv[1]) == "--submit" || std::string_view(argv[1]) == "--budget")) {
+    testGraphSubmission(std::string_view(argv[1]) == "--budget");
     return 0;
   }
 

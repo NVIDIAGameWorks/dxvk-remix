@@ -3638,6 +3638,7 @@ namespace dxvk {
       RemixGui::Checkbox("Static BLASes", &AccelManager::StaticBlasOptions::enableObject());
       RemixGui::DragInt("Min Static Frames for Static BLAS", &AccelManager::StaticBlasOptions::minStaticFramesObject(), 1.f, 1, 1000);
       RemixGui::DragInt("Static BLAS Compaction Budget (MB)", &AccelManager::StaticBlasOptions::compactionBudgetMBObject(), 1.f, 0, 4096);
+      common->getSceneManager().getBlasBuildBudget().showImguiSettings();
       RemixGui::Separator();
       RemixGui::Checkbox("Portals: Virtual Instance Matching", &RtxOptions::useRayPortalVirtualInstanceMatchingObject());
       RemixGui::Checkbox("Portals: Fade In Effect", &RtxOptions::enablePortalFadeInEffectObject());

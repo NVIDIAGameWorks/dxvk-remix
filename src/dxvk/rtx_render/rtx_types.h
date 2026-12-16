@@ -1093,6 +1093,8 @@ struct PooledBlas : public RcObject {
   // The frame of the last build, and the compacted size the GPU reported for it. The size is 0 until the report arrives.
   uint32_t frameLastBuilt = kInvalidFrameIndex;
   VkDeviceSize compactedSize = 0;
+  // Set by a build that allows compaction, until the BLAS is compacted or compaction is known not to happen.
+  bool awaitingCompaction = false;
 
   explicit PooledBlas();
   ~PooledBlas();

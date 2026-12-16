@@ -118,6 +118,13 @@ namespace dxvk {
       return replacement->deviceLocalData != nullptr;
     }
 
+    static bool isDeviceLocalBuffer(const Rc<DxvkBuffer>& buffer);
+
+    // Whether promoteToDeviceLocal returns geometry for a ready replacement, and the buffers it copies to do so:
+    // its index buffer and its vertex buffer, or its root's buffers for a submesh, unless they are device local already.
+    // It copies nothing when a copy exists, or on UMA GPUs, which read the geometry in place.
+    bool getPromotionCopies(const ReplacementHandle& replacement, std::vector<const DxvkBuffer*>& copies) const;
+
     RTX_OPTION("rtx.assetReplacement", bool, forceDeviceLocalGeometryOnUMA, false,
                "Keeps replacement geometry in device local memory on GPUs with unified memory, such as integrated GPUs, the same way as on discrete GPUs. "
                "By default such GPUs read the geometry from host memory, which saves the memory of a second copy. "

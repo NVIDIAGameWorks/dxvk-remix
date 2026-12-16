@@ -82,6 +82,7 @@ namespace dxvk {
     }
     m_compactionQueries.clear();
     m_retiredBlas.clear();
+    m_uncompactedBlasBytes = 0;
 
     // Invalidate incremental rebuild cache
     m_cachedBuckets.clear();
@@ -506,6 +507,50 @@ namespace dxvk {
     return AccelManager::StaticBlasOptions::enable() && !RtxOptions::forceMergeAllMeshes();
   }
 
+  VkAccelerationStructureBuildSizesInfoKHR AccelManager::getFirstBuildSizes(uint32_t vertexCount, uint32_t triangleCount, bool skinned) const {
+    VkAccelerationStructureGeometryKHR geometry {};
+    {
+      geometry.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
+      geometry.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+      geometry.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
+      geometry.geometry.triangles.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
+      geometry.geometry.triangles.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
+      geometry.geometry.triangles.vertexStride = sizeof(float) * 3;
+      geometry.geometry.triangles.maxVertex = vertexCount > 0 ? vertexCount - 1 : 0;
+      geometry.geometry.triangles.indexType = VK_INDEX_TYPE_UINT32;
+    }
+
+    // Matches the flags mergeInstancesIntoBlas gives a first build.
+    const bool compact = !skinned && isStaticBlasEnabled();
+    VkAccelerationStructureBuildGeometryInfoKHR buildInfo {};
+    {
+      buildInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
+      buildInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+      buildInfo.flags = (compact ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR
+                                 : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR) |
+                        additionalAccelerationStructureFlags();
+      buildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+      buildInfo.geometryCount = 1;
+      buildInfo.pGeometries = &geometry;
+    }
+
+    VkAccelerationStructureBuildSizesInfoKHR sizes {};
+    {
+      sizes.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
+    }
+    m_device->vkd()->vkGetAccelerationStructureBuildSizesKHR(m_device->handle(), VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,
+                                                             &buildInfo, &triangleCount, &sizes);
+    return sizes;
+  }
+
+  size_t AccelManager::getUncompactedBlasBytes() const {
+    size_t bytes = m_uncompactedBlasBytes;
+    for (const auto& retired : m_retiredBlas) {
+      bytes += retired.first->info().size;
+    }
+    return bytes;
+  }
+
   bool AccelManager::requestsOwnBlas(const RtInstance& instance, const BlasEntry& blasEntry) const {
     const uint32_t minPrimsInDynamicBLAS = std::max(RtxOptions::minPrimsInDynamicBLAS(), 100u);
     const uint32_t maxPrimsForMergedBLAS = RtxOptions::maxPrimsInMergedBLAS();
@@ -606,7 +651,8 @@ namespace dxvk {
     // A new build has no compacted size yet, so a build that allows compaction is queued for a size query.
     blas.frameLastBuilt = m_device->getCurrentFrameId();
     blas.compactedSize = 0;
-    if (flags & VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR) {
+    blas.awaitingCompaction = (flags & VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR) != 0;
+    if (blas.awaitingCompaction) {
       m_compactionWrites.push_back(&blas);
     }
   }
@@ -616,14 +662,18 @@ namespace dxvk {
     while (!m_compactionQueries.empty() && !m_compactionQueries.front()->isInUse()) {
       BlasCompactionQueries& queries = *m_compactionQueries.front();
       std::vector<uint64_t> sizes(queries.blases.size());
-      if (queries.vkd->vkGetQueryPoolResults(queries.vkd->device(), queries.pool, 0, uint32_t(sizes.size()), sizes.size() * sizeof(uint64_t),
-                                             sizes.data(), sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
-        for (size_t i = 0; i < sizes.size(); ++i) {
-          // A size is stale when its BLAS was rebuilt after the query.
-          if (queries.blases[i]->frameLastBuilt <= queries.frame) {
-            queries.blases[i]->compactedSize = sizes[i];
-          }
+      const bool read = queries.vkd->vkGetQueryPoolResults(queries.vkd->device(), queries.pool, 0, uint32_t(sizes.size()), sizes.size() * sizeof(uint64_t),
+                                                           sizes.data(), sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS;
+      for (size_t i = 0; i < sizes.size(); ++i) {
+        // A size is stale when its BLAS was rebuilt after the query, which queued it again.
+        PooledBlas& blas = *queries.blases[i];
+        if (blas.frameLastBuilt <= queries.frame) {
+          blas.compactedSize = read ? sizes[i] : 0;
+          // A BLAS without a size, or one that compaction would not shrink, stays as it is.
+          blas.awaitingCompaction = blas.compactedSize != 0 && blas.compactedSize < blas.accelStructure->info().size;
         }
+      }
+      if (read) {
         // Forces the next frame to process the scene even when nothing changed, so that it compacts these BLASes.
         m_lastProcessedGeneration = UINT64_MAX;
       }
@@ -648,6 +698,9 @@ namespace dxvk {
     if (result != VK_SUCCESS) {
       // The BLASes stay uncompacted, since they get no compacted size.
       ONCE(Logger::warn(str::format("Failed to create BLAS compaction query pool: ", result)));
+      for (const Rc<PooledBlas>& blas : queries->blases) {
+        blas->awaitingCompaction = false;
+      }
       return;
     }
     queries->pool = pool;
@@ -688,6 +741,7 @@ namespace dxvk {
     m_retiredBlas.emplace_back(std::move(blas.accelStructure), m_device->getCurrentFrameId());
     blas.accelStructure = compacted->accelStructure;
     blas.accelerationStructureReference = compacted->accelerationStructureReference;
+    blas.awaitingCompaction = false;
     return true;
   }
 
@@ -1143,6 +1197,8 @@ namespace dxvk {
 
     // The total size of the BLASes this frame compacted, checked against rtx.staticBlas.compactionBudgetMB.
     size_t compactedBytes = 0;
+    // The size of the BLASes of this scene that wait for compaction, which the BLAS build budget limits.
+    size_t uncompactedBytes = 0;
 
     // Build/Update the dynamic BLAS
     for (uint32_t uniqueBlasIdx = 0; uniqueBlasIdx < m_uniqueDynamicBlasCount; ++uniqueBlasIdx) {
@@ -1290,6 +1346,9 @@ namespace dxvk {
 
       // Compacts before adding the instances, so that they reference the compacted copy.
       compactBlas(ctx, *selectedBlas, compactedBytes);
+      if (selectedBlas->awaitingCompaction) {
+        uncompactedBytes += selectedBlas->accelStructure->info().size;
+      }
 
       for (RtInstance* rtInstance : uniqueBlasEntry.instances) {
         // Append an instance of this merged BLAS to the merged instance list
@@ -1309,6 +1368,7 @@ namespace dxvk {
       // Track the lifetime and states of the source geometry buffers
       trackBlasBuildResources(ctx, execBarriers, blasEntry);
     }
+    m_uncompactedBlasBytes = uncompactedBytes;
 
     // A geometry keeps a BLAS for each set of geometry flags of its instances, so one whose instances stopped using some flags
     // would keep that BLAS, and the micromaps it pins, for as long as the geometry lives. Those go to the pool.
@@ -2394,7 +2454,11 @@ namespace dxvk {
     // BLAS and opacity micromap builds can run on frames without TLAS instances.
     if (m_vkInstanceBuffer == nullptr) {
       releaseScratchMemory(ctx);
-      m_compactionWrites.clear(); // The size query below does not run, so this frame's builds are not queried.
+      // The size query below does not run, so this frame's builds are not queried and stay uncompacted.
+      for (const Rc<PooledBlas>& blas : m_compactionWrites) {
+        blas->awaitingCompaction = false;
+      }
+      m_compactionWrites.clear();
       return;
     }
 

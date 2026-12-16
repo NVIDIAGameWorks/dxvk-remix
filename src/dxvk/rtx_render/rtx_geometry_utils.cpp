@@ -703,6 +703,35 @@ namespace dxvk {
     return (vertexCount < 64 * 1024) ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
   }
 
+  RtxGeometryUtils::BlasInputLayout RtxGeometryUtils::getBlasInputLayout(const RasterGeometry& input, const RasterGeometry& vertexSource, bool forceNormals) {
+    BlasInputLayout layout {};
+    layout.verticesReadableInPlace = vertexSource.isVertexDataInterleaved() && vertexSource.areFormatsGpuFriendly() && !forceNormals;
+    layout.indicesReadableInPlace = input.isTopologyRaytraceReady();
+    // Vertices that cannot be read in place are interleaved into the optimal stride.
+    layout.vertexStride = layout.verticesReadableInPlace ? vertexSource.positionBuffer.stride() : computeOptimalVertexStride(vertexSource, forceNormals);
+    return layout;
+  }
+
+  uint32_t RtxGeometryUtils::getBlasIndexCount(const RasterGeometry& input, const BlasInputLayout& layout) {
+    return layout.indicesReadableInPlace ? input.indexCount : getOptimalTriangleListSize(input);
+  }
+
+  VkIndexType RtxGeometryUtils::getBlasIndexType(const RasterGeometry& input, const BlasInputLayout& layout) {
+    return layout.indicesReadableInPlace ? input.indexBuffer.indexType() : getOptimalIndexFormat(input.vertexCount);
+  }
+
+  size_t RtxGeometryUtils::getFirstBuildBufferBytes(const RasterGeometry& input, const BlasInputLayout& layout, bool readsPromotedGeometry) {
+    size_t bytes = 0;
+    if (firstBuildCopiesIndices(layout, readsPromotedGeometry)) {
+      const size_t indexStride = getBlasIndexType(input, layout) == VK_INDEX_TYPE_UINT16 ? 2 : 4;
+      bytes += align(size_t(getBlasIndexCount(input, layout)) * indexStride, CACHE_LINE_SIZE);
+    }
+    if (firstBuildCopiesVertices(layout, readsPromotedGeometry, false)) {
+      bytes += align(size_t(input.vertexCount) * layout.vertexStride, CACHE_LINE_SIZE);
+    }
+    return bytes;
+  }
+
   bool RtxGeometryUtils::cacheIndexDataOnGPU(const Rc<DxvkContext>& ctx, const RasterGeometry& input, RaytraceGeometry& output) {
     ScopedCpuProfileZone();
     // Handle index buffer replacement - since the BVH builder does not support legacy primitive topology

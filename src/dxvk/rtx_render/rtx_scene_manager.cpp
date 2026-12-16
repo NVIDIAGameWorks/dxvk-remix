@@ -395,6 +395,7 @@ namespace dxvk {
     verifyAndReleaseBufferCache();
 
     m_geo2replacement.clear();
+    m_blasBuildBudget.onSceneCleared();
 
     // We still need to clear caches even if the scene wasn't rendered
     m_bindlessResourceManager.releaseBufferDescriptors(ctx, needWfi);
@@ -637,13 +638,9 @@ namespace dxvk {
     const std::shared_ptr<const RasterGeometry> vramGeometry = copiesVertices ? promoteReplacement(ctx, drawCallState) : nullptr;
     const RasterGeometry& vertexSource = vramGeometry != nullptr ? *vramGeometry : input;
     const bool isSkinned = output.lastBoneHash != 0;
-    const bool isVbRaytraceFriendly = vertexSource.isVertexDataInterleaved() && vertexSource.areFormatsGpuFriendly() && !forceNormals;
-    const bool isIbRaytraceFriendly = input.isTopologyRaytraceReady();
-
-    // If vertex data is not raytrace friendly, we can't use the fast "already interleaved" path since
-    const size_t vertexStride = isVbRaytraceFriendly
-      ? vertexSource.positionBuffer.stride()
-      : RtxGeometryUtils::computeOptimalVertexStride(vertexSource, forceNormals);
+    // Shared with the BLAS build budget's estimate of a first build's memory.
+    const RtxGeometryUtils::BlasInputLayout layout = RtxGeometryUtils::getBlasInputLayout(input, vertexSource, forceNormals);
+    const size_t vertexStride = layout.vertexStride;
 
     auto memoryCategory = drawCallState.isGeometryOverriden()
       ? DxvkMemoryStats::Category::RTXReplacementGeometry
@@ -657,8 +654,8 @@ namespace dxvk {
         const size_t vertexBufferSize = output.vertexCount * vertexStride;
 
         // Set up the ideal index params
-        output.indexCount = isIbRaytraceFriendly ? input.indexCount : RtxGeometryUtils::getOptimalTriangleListSize(input);
-        const VkIndexType indexBufferType = isIbRaytraceFriendly ? input.indexBuffer.indexType() : RtxGeometryUtils::getOptimalIndexFormat(output.vertexCount);
+        output.indexCount = RtxGeometryUtils::getBlasIndexCount(input, layout);
+        const VkIndexType indexBufferType = RtxGeometryUtils::getBlasIndexType(input, layout);
         const size_t indexStride = (indexBufferType == VK_INDEX_TYPE_UINT16) ? 2 : 4;
 
         // Make sure we're not stomping something else...
@@ -669,7 +666,7 @@ namespace dxvk {
         info.stages = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR;
         info.access = VK_ACCESS_TRANSFER_WRITE_BIT;
 
-        if (vramGeometry != nullptr && isIbRaytraceFriendly) {
+        if (!RtxGeometryUtils::firstBuildCopiesIndices(layout, vramGeometry != nullptr)) {
           // The BLAS reads the promoted indices directly.
           const RasterBuffer& indices = vramGeometry->indexBuffer;
           output.indexCacheBuffer = indices.buffer();
@@ -686,7 +683,7 @@ namespace dxvk {
           output.indexBuffer = RaytraceBuffer(DxvkBufferSlice(output.indexCacheBuffer), 0, indexStride, indexBufferType);
         }
 
-        if (!isSkinned && isVbRaytraceFriendly && vramGeometry != nullptr) {
+        if (!RtxGeometryUtils::firstBuildCopiesVertices(layout, vramGeometry != nullptr, isSkinned)) {
           // The BLAS reads the promoted vertices directly.
           output.historyBuffer[0] = vramGeometry->positionBuffer.buffer();
           RtxGeometryUtils::processGeometryBuffers(*vramGeometry, output);
@@ -800,6 +797,12 @@ namespace dxvk {
       m_enqueueDelayedClear = false;
     } else if (appliedRebuild) {
       invalidateChangedReplacements(changes);
+    }
+
+    // After the clear above, so that a cleared scene plans from scratch.
+    // Only a ray-traced frame builds BLASes. Planning on other frames would grant work that the next scene pass builds all at once.
+    if (raytracedThisFrame) {
+      m_blasBuildBudget.planNextFrame(*m_device, m_accelManager, m_device->getCurrentFrameId(), m_cameraManager.getLastCameraCutFrameId());
     }
 
     m_cameraManager.onFrameEnd();
@@ -962,6 +965,29 @@ namespace dxvk {
           geometryInitializer.scheduleInitialize(replacement.geometry);
           pReplacements = nullptr;
         }
+      }
+    }
+
+    // A ready replacement keeps drawing its original mesh until the BLAS build budget admits it.
+    // Skinned draws, such as view models and characters, are not budgeted: they build or refit their BLASes every frame anyway.
+    // Only meshes that draw with a material that is not ignored build a BLAS, with the materials drawReplacements gives them.
+    // A mesh that this replacement still has an instance of, for example one kept alive by anti-culling, keeps its BLAS.
+    if (pReplacements && !pReplacements->stale && input.getSkinningState().boneHash == 0 &&
+        m_blasBuildBudget.needsAdmission(*pReplacements, currentFrameId)) {
+      const MaterialData drawMaterial = determineMaterialData(overrideMaterialData, input);
+      const MaterialData* pMaterial = &drawMaterial;
+      const bool active = replacementInstance->activeReplacements == pReplacements;
+      std::vector<bool> buildsGeometry(pReplacements->replacements.size());
+      for (size_t i = 0; i < buildsGeometry.size(); ++i) {
+        const AssetReplacement& replacement = pReplacements->replacements[i];
+        if (const MaterialData* pReplacementMaterial = getReplacementMeshMaterial(replacement)) {
+          pMaterial = pReplacementMaterial;
+        }
+        const bool instanced = active && i < replacementInstance->prims.size() && replacementInstance->prims[i].getInstance() != nullptr;
+        buildsGeometry[i] = replacement.geometry != nullptr && !pMaterial->getIgnored() && !instanced;
+      }
+      if (!m_blasBuildBudget.admit(pReplacements, buildsGeometry, input, currentFrameId)) {
+        pReplacements = nullptr;
       }
     }
 
@@ -1373,8 +1399,8 @@ namespace dxvk {
         // Note: Material Data replaced if a replacement is specified in the Mesh Replacement.
         // Only meaningful when geometry is replaced (eMesh); the includeOriginal branch keeps the
         // game's original material data.
-        if (!replacement.includeOriginal && replacement.type == AssetReplacement::eMesh && replacement.materialData != nullptr) {
-          renderMaterialData = *replacement.materialData;
+        if (const MaterialData* pReplacementMaterial = getReplacementMeshMaterial(replacement)) {
+          renderMaterialData = *pReplacementMaterial;
         }
 
         const RtxParticleSystemDesc* pParticleSystemDesc = replacement.particleSystem.has_value() ? &replacement.particleSystem.value() : nullptr;
@@ -1387,6 +1413,7 @@ namespace dxvk {
           instance->getPrimInstanceOwner().setReplacementInstance(replacementInstance, i, instance, PrimInstance::Type::Instance);
         }
         replacementInstance->promoteMeshRoot(i);
+        markReplacementGeometryResident(*instance);
       }
     }
 
@@ -1537,6 +1564,23 @@ namespace dxvk {
     }
   }
 
+  const MaterialData* SceneManager::getReplacementMeshMaterial(const AssetReplacement& replacement) {
+    return !replacement.includeOriginal && replacement.type == AssetReplacement::eMesh ? replacement.materialData.get() : nullptr;
+  }
+
+  void SceneManager::markReplacementGeometryResident(RtInstance& instance) {
+    const PrimInstanceOwner& owner = instance.getPrimInstanceOwner();
+    const ReplacementInstance* pReplacementInstance = owner.getReplacementInstance();
+    if (pReplacementInstance == nullptr || pReplacementInstance->activeReplacements == nullptr) {
+      return;
+    }
+    const std::vector<AssetReplacement>& replacements = pReplacementInstance->activeReplacements->replacements;
+    const size_t index = owner.getReplacementIndex();
+    if (index < replacements.size() && replacements[index].geometry != nullptr) {
+      m_blasBuildBudget.markResident(*replacements[index].geometry, m_device->getCurrentFrameId());
+    }
+  }
+
   void SceneManager::preserveInstance(
       RtInstance& instance,
       const DrawCallState* pInput) {
@@ -1574,6 +1618,7 @@ namespace dxvk {
     }
 
     pBlas->frameLastTouched = m_device->getCurrentFrameId();
+    markReplacementGeometryResident(instance);
 
     const uint32_t surfaceMatIdx = instance.surface.surfaceMaterialIndex;
 

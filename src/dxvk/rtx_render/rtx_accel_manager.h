@@ -226,6 +226,14 @@ public:
   // Returns the number of live BLAS objects
   static uint32_t getBlasCount();
 
+  // Returns the sizes of a first BLAS build over one triangle geometry, with the build flags it gets as a mesh with a BLAS of its own:
+  // those of a static BLAS, or of an updatable one for skinned geometry.
+  VkAccelerationStructureBuildSizesInfoKHR getFirstBuildSizes(uint32_t vertexCount, uint32_t triangleCount, bool skinned) const;
+
+  // The video memory that compaction will still release: the BLASes of the last processed scene that wait for compaction,
+  // and the originals that compaction replaced while earlier frames may still trace them. It comes back down as compaction runs.
+  size_t getUncompactedBlasBytes() const;
+
   uint32_t getSurfaceCount() const { return m_reorderedSurfaces.size(); }
   const std::vector<RtInstance*>& getOrderedInstances() const { return m_reorderedSurfaces; }
   const std::vector<PointInstancerBatch>& getPointInstancerBatches() const { return m_pointInstancerBatches; }
@@ -422,6 +430,7 @@ private:
   std::vector<Rc<PooledBlas>> m_compactionWrites;              // Holds this frame's builds for compaction until buildTlas queries their sizes.
   std::vector<Rc<BlasCompactionQueries>> m_compactionQueries;  // Holds earlier frames' queries until their command lists finish.
   std::vector<std::pair<Rc<DxvkAccelStructure>, uint32_t>> m_retiredBlas;  // Holds the originals of compacted BLASes, with the frame of the copy.
+  size_t m_uncompactedBlasBytes = 0;  // The BLASes of the last processed scene that wait for compaction, see getUncompactedBlasBytes
   void onBlasBuild(PooledBlas& blas, VkBuildAccelerationStructureFlagsKHR flags);
   void queryCompactedSizes(Rc<DxvkContext> ctx);
   bool compactBlas(Rc<DxvkContext> ctx, PooledBlas& blas, size_t& copiedBytes);

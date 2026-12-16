@@ -86,6 +86,12 @@ namespace dxvk {
 
     uint16_t vertexDeclId = UINT16_MAX;
     bool isDynamicMesh = false;
+
+    // Kept by BlasBuildBudget on the render thread: the last frame a draw built or kept a BLAS of this geometry,
+    // in scene generation blasGeneration, and the size of a first BLAS build over it (uncompacted plus build scratch, 0 until estimated).
+    uint32_t lastFrameWithBlas = kInvalidFrameIndex;
+    uint32_t blasGeneration = 0;
+    uint64_t blasBuildBytes = 0;
   };
 
   constexpr uint32_t kInvalidPointInstanceIndex = std::numeric_limits<uint32_t>::max();
