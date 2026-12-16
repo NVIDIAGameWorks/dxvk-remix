@@ -657,8 +657,11 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreateImpl<let 
     const float pomRayHeight = cb.pomMode == DisplacementMode::RaymarchPOM ? 1.0f - pomHit.z : pomHit.z;
     // The height of the march changes at the inverse of the basis z rate and that differs from the cosine of geometryNormal when that normal is interpolated
     const float pomHeightRate = dot(tangentCrossBitangent, viewDirection) / basisDeterminant;
+    // Texture coordinate bounds scale the height of the march, see pomCalculateTexcoord.
+    const float pomHeightScale =
+      surfaceInteraction.rawTangentScale * pomGetTextureCoordinateDepthScale(surfaceInteraction.textureCoordinateBounds);
     surfaceInteraction.pomRayDistance = pomHeightRate > 0.01f ?
-      sanitize((opaqueSurfaceMaterial.displaceIn - pomRayHeight * pomTotalHeight) * surfaceInteraction.rawTangentScale / pomHeightRate, 0.0f) :
+      sanitize((opaqueSurfaceMaterial.displaceIn - pomRayHeight * pomTotalHeight) * pomHeightScale / pomHeightRate, 0.0f) :
       0.0f;
 
     // WAR for REMIX-3709 - POM sometimes produces NaNs.

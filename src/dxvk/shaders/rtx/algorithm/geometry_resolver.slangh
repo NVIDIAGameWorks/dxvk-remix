@@ -3268,8 +3268,9 @@ void geometryPSRResolverVertex(
 
     if (silhouetteQuery.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
     {
-      // Just past the back face: the offset is small against the few units deep POM.
-      const float continueDistance = silhouetteQuery.CommittedTriangleFrontFace() ? 0.0f : silhouetteQuery.CommittedRayT() + 0.1f;
+      // Just past the back face: the step of 1 mm is small against the depth of the POM.
+      const float continueDistance = silhouetteQuery.CommittedTriangleFrontFace() ?
+        0.0f : silhouetteQuery.CommittedRayT() + 0.001f * cb.metersToWorldUnitScale;
 
       geometryPSRResolverState.origin = silhouetteRay.Origin + ray.direction * continueDistance;
       geometryPSRResolverState.segmentHitDistance = rayInteraction.hitDistance + continueDistance;
