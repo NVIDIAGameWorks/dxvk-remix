@@ -38,11 +38,18 @@ namespace dxvk {
     VkImageViewType       viewType;
     VkFormat              viewFormat;
     VkSampleCountFlagBits samples;
+    // NV-DXVK start: use a pipeline compatible with the mip render pass
+    VkPipelineStageFlags  mipStages = 0;
+    VkAccessFlags         mipAccess = 0;
+    bool                  preserveContents = false;
     
     bool eq(const DxvkMetaBlitPipelineKey& other) const {
       return this->viewType   == other.viewType
           && this->viewFormat == other.viewFormat
-          && this->samples    == other.samples;
+          && this->samples    == other.samples
+          && this->mipStages  == other.mipStages
+          && this->mipAccess  == other.mipAccess
+          && this->preserveContents == other.preserveContents;
     }
     
     size_t hash() const {
@@ -50,8 +57,12 @@ namespace dxvk {
       result.add(uint32_t(this->viewType));
       result.add(uint32_t(this->viewFormat));
       result.add(uint32_t(this->samples));
+      result.add(mipStages);
+      result.add(mipAccess);
+      result.add(preserveContents);
       return result;
     }
+    // NV-DXVK end
   };
   
   /**
@@ -164,18 +175,17 @@ namespace dxvk {
     DxvkMetaBlitObjects(const DxvkDevice* device);
     ~DxvkMetaBlitObjects();
     
+    // NV-DXVK start: use a pipeline compatible with the mip render pass
     /**
      * \brief Creates a blit pipeline
-     * 
-     * \param [in] viewType Source image view type
-     * \param [in] viewFormat Image view format
-     * \param [in] samples Target sample count
+     * \param [in] key Image properties and subpass dependencies
+     * \param [in] mipRenderPass Compatible pass for mip generation, or null for a regular blit
      * \returns The blit pipeline
      */
     DxvkMetaBlitPipeline getPipeline(
-            VkImageViewType       viewType,
-            VkFormat              viewFormat,
-            VkSampleCountFlagBits samples);
+      const DxvkMetaBlitPipelineKey& key,
+            VkRenderPass            mipRenderPass = VK_NULL_HANDLE);
+    // NV-DXVK end
     
     // NV-DXVK start: sampler reduction mode support for mip generation
     /**
@@ -232,8 +242,11 @@ namespace dxvk {
     VkShaderModule createShaderModule(
       const SpirvCodeBuffer&            code) const;
     
+    // NV-DXVK start: use a pipeline compatible with the mip render pass
     DxvkMetaBlitPipeline createPipeline(
-      const DxvkMetaBlitPipelineKey&    key);
+      const DxvkMetaBlitPipelineKey& key,
+            VkRenderPass            renderPass);
+    // NV-DXVK end
     
     VkRenderPass createRenderPass(
             VkFormat                    format,

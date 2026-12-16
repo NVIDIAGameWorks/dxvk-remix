@@ -39,7 +39,7 @@ namespace bridge_util {
   namespace perf {
     std::atomic<uint32_t> g_intervalFrames { 0 };
 
-    static_assert(Commands::IDirect3DQuery9_GetData < kMaxCommands, "perf::kMaxCommands is too small for the command enum");
+    static_assert(Commands::RemixApi_UpdateTextureFromMemory < kMaxCommands, "perf::kMaxCommands is too small for the command enum");
 
     namespace {
 #if defined(REMIX_BRIDGE_CLIENT)

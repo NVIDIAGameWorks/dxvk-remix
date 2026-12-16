@@ -24,6 +24,7 @@
 #include "version.h"
 #include "module_processing.h"
 #include "remix_api.h"
+#include "texture_upload.h"
 
 #include "util_bridge_assert.h"
 #include "util_circularbuffer.h"
@@ -163,6 +164,8 @@ struct PendingTextureUpload {
 };
 std::unordered_map<uint32_t, PendingTextureUpload> gPendingTextureUploads;
 
+PendingTextureBatches gPendingTextureBatches;
+
 // Mapping between client and server pointer addresses
 std::unordered_map<uint32_t, IDirect3DDevice9*> gpD3DDevices;
 std::unordered_map<uint32_t, IDirect3DResource9*> gpD3DResources; // For Textures, Buffers, and Surfaces
@@ -188,6 +191,8 @@ bool gbBridgeRunning = true;
 HANDLE hWait;
 
 namespace {
+constexpr auto readTextureData = [](auto... args) { return DeviceBridge::get_data(args...); };
+
 template<typename SerializableT>
 static void deserializeFromQueue(SerializableT& serializableT) {
   static_assert(is_serializable_v<SerializableT>, "deserializeRemixApiT(...)  may only be called with defined Serializable<T> types");
@@ -3657,24 +3662,9 @@ void ProcessDeviceCommandQueue() {
         if (partOffset == 0) {
           upload = { info, std::vector<uint8_t>(remixapi_texture::pixelDataSize(info)) };
         }
-        // A part that does not continue the received pixels, or ends past them, is read and dropped.
-        // This keeps the data queue in sync.
         std::vector<uint8_t>& pixels = upload.pixels;
         const size_t partEnd = size_t(partOffset) + partSize;
-        bool complete = partOffset == upload.receivedBytes && partEnd <= pixels.size();
-        for (size_t offset = partOffset; offset < partEnd;) {
-          void* pChunk = nullptr;
-          const size_t chunkSize = DeviceBridge::get_data(&pChunk);
-          if (pChunk == nullptr || chunkSize == 0 || chunkSize > partEnd - offset) {
-            complete = false;
-            break;
-          }
-          if (complete) {
-            memcpy(pixels.data() + offset, pChunk, chunkSize);
-          }
-          offset += chunkSize;
-        }
-        if (!complete) {
+        if (!pullTexturePart(readTextureData, partOffset, partSize, upload.receivedBytes, &pixels)) {
           Logger::err(format_string("[RemixApi_CreateTextureFromMemory] Bytes %zu to %zu of texture handle %u do not follow "
                                     "its %zu received bytes of %zu.", size_t(partOffset), partEnd, bridgeHandle,
                                     upload.receivedBytes, pixels.size()));
@@ -3695,6 +3685,12 @@ void ProcessDeviceCommandQueue() {
           Logger::err("[RemixApi_CreateTextureFromMemory] Remix API call failed!");
         }
         gPendingTextureUploads.erase(bridgeHandle);
+        break;
+      }
+
+      case RemixApi_UpdateTextureFromMemory:
+      {
+        pullTextureUpdate(readTextureData, currentUID, gPendingTextureBatches, TextureHandle::s_handleMap, remixapi::g_remix.UpdateTextureFromMemory);
         break;
       }
 

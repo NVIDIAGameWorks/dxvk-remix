@@ -461,6 +461,8 @@ namespace Commands {
     IDirect3DQuery9_GetDataSize,
     IDirect3DQuery9_Issue,
     IDirect3DQuery9_GetData,
+
+    RemixApi_UpdateTextureFromMemory,
   };
 
   // Maybe this will be useful...  
@@ -522,6 +524,7 @@ namespace Commands {
     case RemixApi_SetConfigLayerBlending: return "RemixApi_SetConfigLayerBlending";
     case RemixApi_ReleaseConfigLayer: return "RemixApi_ReleaseConfigLayer";
     case RemixApi_CreateTextureFromMemory: return "RemixApi_CreateTextureFromMemory";
+    case RemixApi_UpdateTextureFromMemory: return "RemixApi_UpdateTextureFromMemory";
 
     case Bridge_SharedHeap_AddSeg: return "SharedHeap_AddSeg";
     case Bridge_SharedHeap_Alloc: return "SharedHeap_Alloc";

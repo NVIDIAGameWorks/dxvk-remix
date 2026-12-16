@@ -210,6 +210,7 @@ namespace remix {
     Result< void >                    ReleaseConfigLayer(remixapi_ConfigLayerHandle handle);
 
     Result< remixapi_TextureHandle >  CreateTextureFromMemory(const remixapi_TextureFromMemoryInfo& info);
+    Result< void >                    UpdateTextureFromMemory(const remixapi_TexturePatchInfo& info);
     Result< remixapi_TextureHandle >  CreateTextureFromFile(remixapi_Path filePath);
     Result< void >                    DestroyTexture(remixapi_TextureHandle handle);
 
@@ -248,7 +249,7 @@ namespace remix {
         return status;
       }
 
-      static_assert(sizeof(remixapi_Interface) == 296,
+      static_assert(sizeof(remixapi_Interface) == 304,
                     "Change version, update C++ wrapper when adding new functions");
 
       remix::Interface interfaceInCpp = {};
@@ -1042,6 +1043,13 @@ namespace remix {
       return status;
     }
     return handle;
+  }
+
+  inline Result< void > Interface::UpdateTextureFromMemory(const remixapi_TexturePatchInfo& info) {
+    if (!m_CInterface.UpdateTextureFromMemory) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    return m_CInterface.UpdateTextureFromMemory(&info);
   }
 
   inline Result< remixapi_TextureHandle > Interface::CreateTextureFromFile(remixapi_Path filePath) {

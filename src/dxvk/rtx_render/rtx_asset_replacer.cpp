@@ -271,12 +271,18 @@ void AssetReplacer::destroyExternalMesh(remixapi_MeshHandle handle) {
   m_extMeshes.erase(handle);
 }
 
-void AssetReplacer::registerExternalTexture(remixapi_TextureHandle handle, TextureRef&& texture) {
+void AssetReplacer::registerExternalTexture(remixapi_TextureHandle handle, TextureRef&& texture, std::optional<remixapi_TexturePurpose> purpose) {
   ExternalTextureInfo& entry = m_extTextures[handle];
   ++entry.refCount;
   if (texture.isValid()) {
     entry.texture = std::move(texture);
+    entry.purpose = purpose;
   }
+}
+
+std::optional<remixapi_TexturePurpose> AssetReplacer::accessExternalTexturePurpose(remixapi_TextureHandle handle) const {
+  auto found = m_extTextures.find(handle);
+  return found == m_extTextures.end() ? std::nullopt : found->second.purpose;
 }
 
 TextureRef AssetReplacer::accessExternalTexture(remixapi_TextureHandle handle) const {

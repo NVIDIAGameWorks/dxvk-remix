@@ -255,22 +255,21 @@ namespace dxvk {
   }
   
   
+  // NV-DXVK start: use a pipeline compatible with the mip render pass
   DxvkMetaBlitPipeline DxvkMetaBlitObjects::getPipeline(
-          VkImageViewType       viewType,
-          VkFormat              viewFormat,
-          VkSampleCountFlagBits samples) {
+    const DxvkMetaBlitPipelineKey& key,
+          VkRenderPass            mipRenderPass) {
     std::lock_guard<dxvk::mutex> lock(m_mutex);
-    
-    DxvkMetaBlitPipelineKey key;
-    key.viewType   = viewType;
-    key.viewFormat = viewFormat;
-    key.samples    = samples;
-    
+  // NV-DXVK end
+
     auto entry = m_pipelines.find(key);
     if (entry != m_pipelines.end())
       return entry->second;
     
-    DxvkMetaBlitPipeline pipeline = this->createPipeline(key);
+    // NV-DXVK start: use a pipeline compatible with the mip render pass
+    const VkRenderPass renderPass = mipRenderPass ? mipRenderPass : this->getRenderPass(key.viewFormat, key.samples);
+    DxvkMetaBlitPipeline pipeline = this->createPipeline(key, renderPass);
+    // NV-DXVK end
     m_pipelines.insert({ key, pipeline });
     return pipeline;
   }
@@ -355,16 +354,20 @@ namespace dxvk {
   }
   
   
+  // NV-DXVK start: use a pipeline compatible with the mip render pass
   DxvkMetaBlitPipeline DxvkMetaBlitObjects::createPipeline(
-    const DxvkMetaBlitPipelineKey& key) {
+    const DxvkMetaBlitPipelineKey& key,
+          VkRenderPass            renderPass) {
+  // NV-DXVK end
     DxvkMetaBlitPipeline pipe;
     pipe.dsetLayout = this->createDescriptorSetLayout(key.viewType);
     pipe.pipeLayout = this->createPipelineLayout(pipe.dsetLayout);
     // NV-DXVK start: Metric to track shader compile times
     Metrics::ShaderCompileScope compileScope(str::format("meta blit ", key.viewType, " ", key.viewFormat, " ", uint32_t(key.samples), "x"));
     // NV-DXVK end
-    pipe.pipeHandle = this->createPipeline(key.viewType, pipe.pipeLayout,
-      this->getRenderPass(key.viewFormat, key.samples), key.samples);
+    // NV-DXVK start: use a pipeline compatible with the mip render pass
+    pipe.pipeHandle = this->createPipeline(key.viewType, pipe.pipeLayout, renderPass, key.samples);
+    // NV-DXVK end
     return pipe;
   }
   

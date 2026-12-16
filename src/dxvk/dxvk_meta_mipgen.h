@@ -17,9 +17,12 @@ namespace dxvk {
     
   public:
     
+    // NV-DXVK start: preserve untouched texels during partial mip generation
     DxvkMetaMipGenRenderPass(
       const Rc<vk::DeviceFn>&   vkd,
-      const Rc<DxvkImageView>&  view);
+      const Rc<DxvkImageView>&  view,
+            bool                preserveContents);
+    // NV-DXVK end
     
     ~DxvkMetaMipGenRenderPass();
     
@@ -84,7 +87,9 @@ namespace dxvk {
     
     std::vector<DxvkMetaBlitPass> m_passes;
     
-    VkRenderPass createRenderPass() const;
+    // NV-DXVK start: preserve untouched texels during partial mip generation
+    VkRenderPass createRenderPass(bool preserveContents) const;
+    // NV-DXVK end
     
     DxvkMetaBlitPass createFramebuffer(uint32_t pass) const;
     

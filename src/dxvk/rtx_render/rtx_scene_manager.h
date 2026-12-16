@@ -214,6 +214,11 @@ public:
   RtxSkyCompositor& getSkyCompositor() { return *m_skyCompositor; }
 
   // Scene utility functions
+  void invalidateOpacityMicromapBindings() {
+    m_accelManager.invalidateOpacityMicromapBindings();
+    m_instanceManager.notifySceneChanged();
+  }
+
   static Vector3 getSceneUp();
   static Vector3 getSceneForward();
   static Vector3 calculateSceneRight();
