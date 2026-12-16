@@ -47,6 +47,7 @@
 #include "rtx_render/rtx_utils.h"
 #include "rtx_render/rtx_camera.h"
 #include "rtx_render/rtx_context.h"
+#include "rtx_render/rtx_pathtracer_gbuffer.h"
 #include "rtx_render/rtx_options.h"
 #include "rtx_render/rtx_terrain_baker.h"
 #include "rtx_render/rtx_neural_radiance_cache.h"
@@ -3134,6 +3135,7 @@ namespace dxvk {
         RemixGui::Checkbox("Incident Transmission Approx Enabled", &RtxOptions::enablePSTRSecondaryIncidentSplitApproximationObject());
         RemixGui::DragFloat("Reflection PSR Normal Detail Threshold", &RtxOptions::psrrNormalDetailThresholdObject(), 0.001f, 0.f, 1.f);
         RemixGui::DragFloat("Transmission PSR Normal Detail Threshold", &RtxOptions::pstrNormalDetailThresholdObject(), 0.001f, 0.f, 1.f);
+        RemixGui::DragFloat("Transmission Guide Perceptual Roughness Threshold", &DxvkPathtracerGbuffer::transmissionGuidePerceptualRoughnessThresholdObject(), 0.001f, 0.f, 1.f);
 
         ImGui::Unindent();
       }

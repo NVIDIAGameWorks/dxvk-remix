@@ -303,6 +303,7 @@ struct GeometryPSRResolverState : IBasePayloadState
   float renderTargetScreenDistance;
   // A render target's camera replaces the camera's pixel spread with its own.
   float coneSpreadAngle;
+  bool rejectTransmissionGuide;
   // Note: These ray properties are passed into the function with the state of the
   // ray being cast as an input, and then set to the new state of the sampled ray
   // (if applicable) as an output.
@@ -537,6 +538,7 @@ struct GbufferPSRData
 
 // Bits 0..26 contain the medium index, portal space and dynamic object mask.
 static const uint kRenderTargetPSRData = 1u << 27;
+static const uint kRejectTransmissionGuidePSRData = kRenderTargetPSRData << 1;
 
 GbufferPSRData packRenderTargetPSRData(GbufferPSRData data, RayInteraction screenHit, vec4 screenRotation, float spreadAngle)
 {
@@ -577,6 +579,7 @@ GbufferPSRData packPSRData(Ray sampledRay, uint mediumMaterialIndex, f16vec3 att
 // Decodes the PSR data from storage formats
 void unpackPSRData(GbufferPSRData psrData, inout GeometryPSRResolverState geometryPSRResolverState)
 {
+  geometryPSRResolverState.rejectTransmissionGuide = (psrData.mediumMaterialIndexAndGeometryFlags & kRejectTransmissionGuidePSRData) != 0;
   geometryPSRResolverState.origin = uintBitsToFloat(psrData.origin);
   geometryPSRResolverState.direction = snorm2x16ToSphereDirection(psrData.encodedDirection);
   // NV-DXVK start: Decode HDR attenuation consistently with PSR storage.
@@ -648,6 +651,15 @@ void storeTransmissionPSRData(GbufferPSRData psrData, uint2 pixelCoordinate)
     psrData.encodedAccumulatedRotation, psrData.attenuation, psrData.mediumMaterialIndexAndGeometryFlags);
 
   TransmissionPSRData[transmissionPSRDataPointer(pixelCoordinate)] = packedData;
+}
+
+// Marks the stored payload without consuming it as loadTransmissionPSRData does.
+void markTransmissionPSRGuideRejected(uint2 pixelCoordinate)
+{
+  const int pointer = transmissionPSRDataPointer(pixelCoordinate);
+  RTXDI_PackedReservoir packedData = TransmissionPSRData[pointer];
+  packedData.data1.w |= kRejectTransmissionGuidePSRData;
+  TransmissionPSRData[pointer] = packedData;
 }
 
 GbufferPSRData loadTransmissionPSRData(uint2 pixelCoordinate)

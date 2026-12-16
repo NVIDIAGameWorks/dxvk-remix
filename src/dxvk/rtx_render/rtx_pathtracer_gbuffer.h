@@ -49,6 +49,11 @@ namespace dxvk {
 
     static const char* raytraceModeToString(RaytraceMode raytraceMode);
 
+    RTX_OPTION_ARGS("rtx.psr", float, transmissionGuidePerceptualRoughnessThreshold, 0.1f,
+      "Force primary surface motion vector on refractive surfaces when perceptual roughness computed from neighboring normals exceeds this threshold. "
+      "Range: 0 to 1. Set to 1 to disable. Adds a classification pass. Does not change material shading or the lean sparse-rendering pass.",
+      args.minValue = 0.0f, args.maxValue = 1.0f);
+
   private:
     // Both dispatches run the same shader compiled two ways, so they take the same descriptor set.
     void bindResources(class RtxContext* ctx, const Resources::RaytracingOutput& rtOutput);

@@ -176,4 +176,6 @@
 struct GbufferPushConstants
 {
   uint usePSRPrepare;
+  uint classifyTransmissionGuideRoughness;
+  float transmissionGuidePerceptualRoughnessThreshold;
 };
