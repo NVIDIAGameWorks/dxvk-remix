@@ -19,6 +19,7 @@
 * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 * DEALINGS IN THE SOFTWARE.
 */
+#include <algorithm>
 #include <assert.h>
 #include <atomic>
 #include <cstring>
@@ -722,6 +723,14 @@ namespace dxvk {
     eraseFromMap(m_persistentPlayerModelClones);
   }
 
+  void InstanceManager::eraseFrameListEntries(RtInstance* dying) {
+    auto eraseFromList = [dying](std::vector<RtInstance*>& list) {
+      list.erase(std::remove(list.begin(), list.end(), dying), list.end());
+    };
+    eraseFromList(m_viewModelCandidates);
+    eraseFromList(m_playerModelInstances);
+  }
+
 #ifndef NDEBUG
   void InstanceManager::releaseDestroyedInstanceQuarantine() {
     while (!m_destroyedInstanceQuarantine.empty()) {
@@ -755,6 +764,7 @@ namespace dxvk {
         // If this instance is tracked in a persistent map (as key or value),
         // remove the entry so we don't leave a dangling pointer.
         erasePersistentMapEntries(pInstance);
+        eraseFrameListEntries(pInstance);
 
         // NOTE: pInstance is now the (previously) last element
         std::swap(pInstance, m_instances.back());

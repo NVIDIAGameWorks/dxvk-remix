@@ -466,6 +466,8 @@ public:
   const std::vector<IntersectionBillboard>& getBillboards() const { return m_billboards; }
 
 private:
+  friend struct InstanceManagerTestAccess;
+
   ResourceCache* m_pResourceCache;
 
   // Start at 1 to avoid using 0 - makes it easier to detect a 0 initialized RtInstance (which is invalid)
@@ -509,6 +511,10 @@ private:
   // dying instance.  Called from garbageCollection() before the instance
   // is deleted to prevent dangling pointers.
   void erasePersistentMapEntries(RtInstance* dying);
+
+  // Removes a dying instance from the per-frame candidate lists.
+  // GC runs after draw calls register candidates and before the lists are consumed.
+  void eraseFrameListEntries(RtInstance* dying);
 
 #ifndef NDEBUG
   std::deque<void*> m_destroyedInstanceQuarantine;

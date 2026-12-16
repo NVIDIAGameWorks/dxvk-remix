@@ -387,6 +387,11 @@ exe = executable('test_particle_system_lookup', files('test_particle_system_look
 test('test_particle_system_lookup', exe, env: test_env)
 tests += exe
 
+exe = executable('test_instance_manager_gc', files('test_instance_manager_gc.cpp'),
+  include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_instance_manager_gc', exe, env: test_env)
+tests += exe
+
 exe = executable('test_visible_set_serialize', files('test_visible_set_serialize.cpp'), include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_visible_set_serialize', exe, env: test_env)
 tests += exe
