@@ -670,17 +670,24 @@ namespace dxvk {
         resetScreenResolution(targetImage->info().extent);
       }
 
-      RtxParticleSystemManager& particles = m_device->getCommon()->metaParticleSystem();
-      particles.submitDrawState(this);
+      {
+        ScopedGpuProfileZone(this, "Particle Draw State");
+        RtxParticleSystemManager& particles = m_device->getCommon()->metaParticleSystem();
+        particles.submitDrawState(this);
+      }
 
       this->spillRenderPass(false);
 
-      // GPU-resident Remix API materials register their textures here,
-      // so texture upload and bindless descriptor generation see the same texture table this frame.
-      getSceneManager().prepareSceneResources();
-      getCommonObjects()->getTextureManager().submitTexturesToDeviceLocal(this, m_execBarriers, m_execAcquires);
+      {
+        ScopedGpuProfileZone(this, "Texture Upload");
 
-      m_execBarriers.recordCommands(m_cmd);
+        // GPU-resident Remix API materials register their textures here,
+        // so texture upload and bindless descriptor generation see the same texture table this frame.
+        getSceneManager().prepareSceneResources();
+        getCommonObjects()->getTextureManager().submitTexturesToDeviceLocal(this, m_execBarriers, m_execAcquires);
+
+        m_execBarriers.recordCommands(m_cmd);
+      }
 
       ScopedGpuProfileZone(this, "InjectRTX");
 
