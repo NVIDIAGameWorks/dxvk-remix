@@ -30,6 +30,7 @@
 
 #include "../../test_utils.h"
 #include "../../../src/dxvk/dxvk_device.h"
+#include "test_device_guard.h"
 #include "../../../src/dxvk/dxvk_instance.h"
 #include "../../../src/dxvk/rtx_render/rtx_context.h"
 #include "../../../src/dxvk/rtx_render/rtx_ngx_wrapper.h"
@@ -124,6 +125,12 @@ namespace dxvk {
         if (pContext != nullptr) {
           pContext->discardRecording();
           pDevice->waitForIdle();
+          pContext = nullptr;
+        }
+
+        // Nothing else may reference the device once its common objects are destroyed.
+        if (pDevice != nullptr) {
+          DeviceGuard deviceGuard(pDevice.ptr());
         }
       }
     };

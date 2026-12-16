@@ -39,6 +39,7 @@
 #include "../../../src/dxvk/rtx_render/rtx_asset_replacer.h"
 #include "../../../src/dxvk/dxvk_instance.h"
 #include "../../../src/dxvk/dxvk_device.h"
+#include "test_device_guard.h"
 // NV-DXVK end
 
 // NV-DXVK start: Raytraced camera material packing coverage.
@@ -174,6 +175,7 @@ int main(int argc, char** argv) {
         return -1;
       }
       const auto pDevice = pAdapter->createDevice(pInstance, pAdapter->features());
+      DeviceGuard deviceGuard(pDevice.ptr());
       return testCameraMaterialIdentity(pDevice) ? 0 : -1;
     } catch (const std::exception& error) {
       std::cerr << error.what() << std::endl;

@@ -412,6 +412,15 @@ namespace dxvk {
       worker.join();
     
     m_writerThread.join();
+
+    // NV-DXVK start: Reset the compilation state that the stopped workers left behind
+    { std::lock_guard<dxvk::mutex> workerLock(m_workerLock);
+      m_workerQueue = std::queue<WorkerItem>();
+      m_workerItemsInFlight.clear();
+      m_workerBusy.store(0);
+      m_workerCompilingRemixShaders.store(0);
+    }
+    // NV-DXVK end
   }
 
 
