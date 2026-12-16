@@ -30,6 +30,7 @@
 
 #include "dxvk_context.h"
 #include "dxvk_device.h"
+#include "test_device_guard.h"
 #include "dxvk_instance.h"
 #include "rtx_render/graph/rtx_graph_manager.h"
 #include "rtx_render/rtx_geometry_initializer.h"
@@ -134,10 +135,7 @@ namespace dxvk {
     }
 
     const auto pDevice = pAdapter->createDevice(pInstance, pAdapter->features());
-    struct DeviceCleanup {
-      DxvkObjects& objects;
-      ~DeviceCleanup() { objects.onDestroy(); }
-    } cleanup { *pDevice->getCommon() };
+    DeviceGuard deviceGuard(pDevice.ptr());
     auto ctx = pDevice->createContext();
     ctx->beginRecording(pDevice->createCommandList());
     auto& scene = pDevice->getCommon()->getSceneManager();

@@ -27,6 +27,7 @@
 
 #include "../../test_utils.h"
 #include "../../../src/dxvk/dxvk_device.h"
+#include "test_device_guard.h"
 #include "../../../src/dxvk/dxvk_instance.h"
 #include "../../../src/dxvk/dxvk_memory_diagnostics.h"
 
@@ -126,6 +127,7 @@ namespace dxvk {
         return 77;
       }
       const Rc<DxvkDevice> pDevice = pAdapter->createDevice(pInstance, pAdapter->features());
+      DeviceGuard deviceGuard(pDevice.ptr());
 
       require(diagnostics().getTotalFallbackCount() == 0 && diagnostics().getFailureCount() == 0
               && diagnostics().getDriverFailureCount() == 0,
@@ -237,6 +239,7 @@ namespace dxvk {
         return 77;
       }
       const Rc<DxvkDevice> pDevice = pAdapter->createDevice(pInstance, pAdapter->features());
+      DeviceGuard deviceGuard(pDevice.ptr());
 
       require(diagnostics().getTotalFallbackCount() == 0 && diagnostics().getFailureCount() == 0,
               "Allocator regressions require a fresh process without initialization failures");

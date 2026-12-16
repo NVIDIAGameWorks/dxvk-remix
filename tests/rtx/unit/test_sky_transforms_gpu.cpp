@@ -37,6 +37,7 @@
 #include "dxvk_adapter.h"
 #include "dxvk_context.h"
 #include "dxvk_device.h"
+#include "test_device_guard.h"
 #include "dxvk_instance.h"
 #include "rtx_render/rtx_asset_replacer.h"
 #include "rtx_render/rtx_context.h"
@@ -130,6 +131,7 @@ public:
     }
 
     m_device = m_adapter->createDevice(m_instance, m_adapter->features());
+    m_deviceGuard = std::make_unique<DeviceGuard>(m_device.ptr());
     m_context = m_device->createRtxContext();
     m_context->beginRecording(m_device->createCommandList());
     createImages();
@@ -1058,6 +1060,8 @@ private:
   dxvk::Rc<dxvk::DxvkInstance> m_instance;
   dxvk::Rc<dxvk::DxvkAdapter> m_adapter;
   dxvk::Rc<dxvk::DxvkDevice> m_device;
+  // Declared after the device and before the context, so it shuts the device down once the context is released.
+  std::unique_ptr<DeviceGuard> m_deviceGuard;
   dxvk::Rc<dxvk::RtxContext> m_context;
   dxvk::Rc<dxvk::DxvkImage> m_latLongImage;
   dxvk::Rc<dxvk::DxvkImageView> m_latLongView;

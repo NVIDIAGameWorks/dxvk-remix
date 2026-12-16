@@ -43,5 +43,6 @@ cd _CompUnitTest_x64; meson compile -v; meson test --verbose <name>
 - Full branch coverage with carefully designed test data.
 - Return 0 on success, -1 on failure.
 - Include descriptive logging on failure.
+- Tests that create a `DxvkDevice` must declare a `DeviceGuard` from `tests/rtx/unit/test_device_guard.h` right after creating the device, so its workers stop before `main()` returns. `DxvkDevice` destruction is split in two parts: `DxvkObjects::onDestroy()` releases the common objects, and then the device itself is destroyed. The guard runs both parts explicitly. See `documentation/UnitTest.md`.
 
 If the above steps don't work, check `tools/ci/gitlab/unit_test.yml` for the latest commands.

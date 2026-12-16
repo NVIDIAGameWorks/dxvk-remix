@@ -25,6 +25,7 @@
 #include <cstring>
 #include <filesystem>
 #include <iostream>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <vector>
@@ -32,6 +33,7 @@
 #include "dxvk_adapter.h"
 #include "dxvk_context.h"
 #include "dxvk_device.h"
+#include "test_device_guard.h"
 #include "dxvk_instance.h"
 #include "rtx_render/rtx_camera.h"
 #include "rtx_render/rtx_context.h"
@@ -160,6 +162,7 @@ namespace {
       }
 
       m_device = m_adapter->createDevice(m_instance, m_adapter->features());
+      m_deviceGuard = std::make_unique<DeviceGuard>(m_device.ptr());
       m_context = m_device->createRtxContext();
       m_context->beginRecording(m_device->createCommandList());
     }
@@ -203,6 +206,8 @@ namespace {
     Rc<DxvkInstance> m_instance;
     Rc<DxvkAdapter> m_adapter;
     Rc<DxvkDevice> m_device;
+    // Declared after the device and before the context, so it shuts the device down once the context is released.
+    std::unique_ptr<DeviceGuard> m_deviceGuard;
     Rc<RtxContext> m_context;
   };
 

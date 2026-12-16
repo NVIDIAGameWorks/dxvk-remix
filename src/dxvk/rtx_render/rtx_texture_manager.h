@@ -57,7 +57,7 @@ namespace dxvk {
   class RtxTextureManager : public CommonDeviceObject {
   public:
     explicit RtxTextureManager(DxvkDevice* device);
-    ~RtxTextureManager();
+    ~RtxTextureManager() = default;
 
     RtxTextureManager(const RtxTextureManager&) = delete;
     RtxTextureManager(RtxTextureManager&&) noexcept = delete;
@@ -65,6 +65,9 @@ namespace dxvk {
     RtxTextureManager& operator=(RtxTextureManager&&) noexcept = delete;
 
     void startAsync();
+
+    // Joins the async runner threads, which read and write texture data and hold device resources.
+    void onDestroy() override;
 
     /**
       * \return Linearized table of textures in the texture cache.

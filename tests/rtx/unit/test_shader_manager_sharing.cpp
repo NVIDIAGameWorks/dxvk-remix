@@ -28,6 +28,7 @@
 #include "../../../src/dxvk/dxvk_device.h"
 #include "../../../src/dxvk/dxvk_instance.h"
 #include "../../../src/dxvk/rtx_render/rtx_shader_manager.h"
+#include "test_device_guard.h"
 
 namespace dxvk {
 
@@ -146,6 +147,7 @@ int main() {
       return 77;
     }
     const Rc<DxvkDevice> pDevice = pAdapter->createDevice(pInstance, pAdapter->features());
+    DeviceGuard deviceGuard(pDevice.ptr());
     ShaderManager::getInstance()->setDevice(pDevice.ptr());
 
     testIdenticalVariantsShareOneShader();

@@ -963,11 +963,14 @@ namespace dxvk {
     }
   }
 
-  RtxTextureManager::~RtxTextureManager() {
+  void RtxTextureManager::onDestroy() {
     FileWatch::get().clearTextureManager(this);
 
     delete m_asyncThread;
+    m_asyncThread = nullptr;
+
     delete m_asyncThread_rtxio;
+    m_asyncThread_rtxio = nullptr;
   }
 
   static ManagedTexture::State processManagedTextureState(ManagedTexture* tex) {
