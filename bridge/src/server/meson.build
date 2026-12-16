@@ -29,7 +29,8 @@ server_src = files([
 server_header = files([
 	'module_processing.h',
 	'server_options.h',
-	'remix_api.h'
+	'remix_api.h',
+	'texture_upload.h'
 ])
 
 thread_dep = dependency('threads')

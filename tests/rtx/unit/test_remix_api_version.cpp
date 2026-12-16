@@ -27,6 +27,8 @@
 #define REMIX_WINAPI_NO_INCLUDE
 #define REMIX_WINAPI_NO_LIBRARY_LOADER
 
+#include <remix/remix.h>
+
 #include "../../test_utils.h"
 #include "../../../src/util/util_remix_api_version.h"
 
@@ -83,6 +85,7 @@ namespace dxvk {
     constexpr size_t kCurrentInterfaceBytes = sizeof(remixapi_Interface);
     constexpr size_t kPreConfigLayerInterfaceBytes = offsetof(remixapi_Interface, AcquireConfigLayer);
     constexpr size_t kPreTextureFromMemoryInterfaceBytes = offsetof(remixapi_Interface, CreateTextureFromMemory);
+    constexpr size_t kPreUpdateInterfaceBytes = offsetof(remixapi_Interface, UpdateTextureFromMemory);
 
     void testCompatibilityRule() {
       using remixapi_version::isClientVersionCompatible;
@@ -112,6 +115,7 @@ namespace dxvk {
         const uint64_t version = REMIXAPI_VERSION_MAKE(0, 7, patch);
         const size_t expected = patch < 1 ? kPreConfigLayerInterfaceBytes
                               : patch < 2 ? kPreTextureFromMemoryInterfaceBytes
+                              : patch < 3 ? kPreUpdateInterfaceBytes
                               : kCurrentInterfaceBytes;
         require(clientInterfaceSize(version) == expected, "clientInterfaceSize matches the client's patch");
       }
@@ -125,8 +129,14 @@ namespace dxvk {
 
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(0, 7, 0), kPreConfigLayerInterfaceBytes, "0.7.0 client keeps its canary");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(0, 7, 1), kPreTextureFromMemoryInterfaceBytes, "0.7.1 client keeps its canary");
+    testClientInterfaceSize(REMIXAPI_VERSION_MAKE(0, 7, 2), kPreUpdateInterfaceBytes, "0.7.2 client keeps its canary");
     testClientInterfaceSize(kRuntimeVersion, kCurrentInterfaceBytes, "client at the runtime's version");
     testClientInterfaceSize(kRuntimeVersion + 1, kCurrentInterfaceBytes, "client with a newer patch");
+
+    remix::Interface api = {};
+    require(api.UpdateTextureFromMemory({}).status() == REMIXAPI_ERROR_CODE_NOT_INITIALIZED, "an older runtime has no update function");
+    require(initialize(kRuntimeVersion, &api.m_CInterface) == REMIXAPI_ERROR_CODE_SUCCESS, "the current C++ client initializes");
+    require(api.UpdateTextureFromMemory({}).status() == REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS, "the wrapper forwards a malformed batch");
 
     testRejectedVersion(REMIXAPI_VERSION_MAKE(0, REMIXAPI_VERSION_MINOR + 1, 0), "next minor is rejected");
     testRejectedVersion(REMIXAPI_VERSION_MAKE(0, REMIXAPI_VERSION_MINOR - 1, 0), "older minor is rejected");

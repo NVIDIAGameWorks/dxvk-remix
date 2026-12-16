@@ -43,13 +43,15 @@ PANEL_HALF_SIZE = 1.2
 
 # Each probe is (name, column, row, horizontal and vertical offset within the panel in panel half sizes, expectation).
 PROBES = [
-    ("retained instance", 0, 0, 0.0, 0.0, "green"),
+    ("retained instance, first patch upload part", 0, 0, -0.5, 0.5, "blue"),
+    ("retained instance, overlapping second patch", 0, 0, 0.5, 0.5, "green"),
+    ("retained instance, second patch upload part", 0, 0, 0.0, -0.5, "red"),
     ("instance moved by SceneInstanceUpdate", 1, 0, 0.0, 0.0, "blue"),
     ("removed instance", 2, 0, 0.0, 0.0, "dark"),
     ("material changed by UpdateMaterial", 0, 1, 0.0, 0.0, "green"),
     ("frame-local instance, left half wrapped to the blue half by UV bounds, which a config layer enables", 1, 1, -0.5, 0.0, "blue"),
     ("emissive texture from memory, first upload part, left half", 2, 1, -0.5, 0.5, "green"),
-    ("emissive texture from memory, first upload part, right half", 2, 1, 0.5, 0.5, "red"),
+    ("emissive texture from memory, second entry of the patch batch", 2, 1, 0.5, 0.5, "blue"),
     ("emissive texture from memory, second upload part", 2, 1, 0.0, -0.5, "blue"),
     ("re-created mesh and material, with a second handle of a texture after DestroyTexture of the first", 2, 2, -0.5, 0.0, "red"),
 ]

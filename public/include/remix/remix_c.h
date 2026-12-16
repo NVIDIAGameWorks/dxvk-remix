@@ -62,7 +62,7 @@
 
 #define REMIXAPI_VERSION_MAJOR 0
 #define REMIXAPI_VERSION_MINOR 7
-#define REMIXAPI_VERSION_PATCH 2
+#define REMIXAPI_VERSION_PATCH 3
 
 
 // External
@@ -142,6 +142,7 @@ extern "C" {
     REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_PARTICLE_SCREEN_SIZE_EXT = 32,
     REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_PARTICLE_SPAWN_MASK_EXT = 33,
     REMIXAPI_STRUCT_TYPE_TEXTURE_FROM_MEMORY_INFO             = 34,
+    REMIXAPI_STRUCT_TYPE_TEXTURE_PATCH_INFO                   = 35,
     // NOTE: if adding a new struct, register it in 'rtx_remix_specialization.inl'
     //       and only extend this enum by appending, never adjust the order of these 
     //       as that will break backwards compatibility.
@@ -404,6 +405,36 @@ extern "C" {
     uint32_t                 rowPitch;
     remixapi_TextureFromMemoryFlags flags;
   } remixapi_TextureFromMemoryInfo;
+
+  // Describes a rectangle in mip level zero. A zero rowPitch means tightly packed rows.
+  // The format must match the destination image.
+  typedef struct remixapi_TexturePatch {
+    uint32_t dstX;
+    uint32_t dstY;
+    uint32_t width;
+    uint32_t height;
+    const uint8_t* pixelData;
+    uint32_t rowPitch;
+    remixapi_ImageFormat format;
+  } remixapi_TexturePatch;
+
+  // Patches run in order. Remix regenerates affected mips once per entry.
+  typedef struct remixapi_TextureBatchEntry {
+    remixapi_TextureHandle        handle;
+    uint32_t                      patchCount;
+    const remixapi_TexturePatch*  patches;
+  } remixapi_TextureBatchEntry;
+
+  typedef struct remixapi_TexturePatchInfo {
+    remixapi_StructType                sType;
+    void*                              pNext;
+    uint32_t                           entryCount;
+    const remixapi_TextureBatchEntry*  entries;
+  } remixapi_TexturePatchInfo;
+
+  // Copies all pixels before returning. Only memory textures without normal map conversion accept patches.
+  typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_UpdateTextureFromMemory)(
+    const remixapi_TexturePatchInfo* info);
 
   // Copies the pixels and returns 'hash' as the texture handle. By default, Remix generates all mip levels.
   // 'pixelData' holds 'height' rows of 'width' pixels, which start 'rowPitch' bytes apart.
@@ -1087,6 +1118,7 @@ extern "C" {
     PFN_remixapi_ReleaseConfigLayer     ReleaseConfigLayer;
 
     PFN_remixapi_CreateTextureFromMemory    CreateTextureFromMemory;
+    PFN_remixapi_UpdateTextureFromMemory    UpdateTextureFromMemory;
   } remixapi_Interface;
 
   // NOTE: Zero-initialize out_result before the call. A runtime older than this header writes

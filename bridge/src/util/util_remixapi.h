@@ -26,6 +26,7 @@
 
 #include <remixapi/bridge_remix_api.h>
 
+#include <atomic>
 #include <typeinfo>
 #include <unordered_map>
 
@@ -46,13 +47,17 @@ struct Handle {
   }
 
 #ifdef REMIX_BRIDGE_CLIENT
-  static inline uint32_t nextUid = 1;
-  Handle() : uid(nextUid++) { }
+  // Handle allocation and batch validation can run concurrently before either command takes the queue lock.
+  static inline std::atomic<uint32_t> nextUid { 1 };
+  Handle() : uid(nextUid.fetch_add(1, std::memory_order_relaxed)) { }
   operator RemixApiHandleT() {
     return reinterpret_cast<RemixApiHandleT>((uintptr_t)uid);
   }
+  static bool isIssued(uint32_t id) {
+    return id > 0 && id < nextUid.load(std::memory_order_relaxed);
+  }
   bool isValid() const {
-    return (uid > 0) && (uid < nextUid);
+    return isIssued(uid);
   }
 #endif
 
@@ -85,6 +90,11 @@ using SceneInstanceHandle = Handle<remixapi_SceneInstanceHandle>;
 using SceneLightHandle = Handle<remixapi_SceneLightHandle>;
 using TextureHandle = Handle<remixapi_TextureHandle>;
 using ConfigLayerHandle = Handle<remixapi_ConfigLayerHandle>;
+
+// UpdateTextureFromMemory sends the members separately and packs each patch's rows tightly.
+static_assert(sizeof(remixapi_TexturePatch) == (sizeof(void*) == 8 ? 32 : 28), "recheck Bridge member list here");
+static_assert(sizeof(remixapi_TextureBatchEntry) == (sizeof(void*) == 8 ? 24 : 12), "recheck Bridge member list here");
+static_assert(sizeof(remixapi_TexturePatchInfo) == (sizeof(void*) == 8 ? 32 : 16), "recheck Bridge member list here");
 
 struct AnyInfoPrototype {
   remixapi_StructType sType;

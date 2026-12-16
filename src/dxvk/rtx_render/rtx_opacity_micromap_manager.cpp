@@ -1135,6 +1135,37 @@ namespace dxvk {
     addBarriersForBuiltOMMs(ctx);
   }
 
+  // Patching an image leaves the material and the OMM cache key unchanged.
+  struct OpacitySources {
+    OpacityMicromapSource* pPrimary;
+    OpacityMicromapSource* pSecondary;
+
+    bool isPatched() const {
+      return (pPrimary && pPrimary->isPatched()) || (pSecondary && pSecondary->isPatched());
+    }
+
+    void markBound() const {
+      if (pPrimary) {
+        pPrimary->markBound();
+      }
+      if (pSecondary) {
+        pSecondary->markBound();
+      }
+    }
+  };
+
+  static OpacitySources getOpacitySources(const RtInstance& instance, const std::vector<TextureRef>& textures) {
+    const auto getSource = [&](uint32_t index) -> OpacityMicromapSource* {
+      if (index >= textures.size() || textures[index].getManagedTexture().ptr()) {
+        return nullptr;
+      }
+      auto* pView = textures[index].getImageView();
+      return pView ? &pView->image()->getOpacityMicromapSource() : nullptr;
+    };
+    return { getSource(instance.getAlbedoOpacityTextureIndex()),
+             instance.getMaterialType() == MaterialDataType::RayPortal ? getSource(instance.getSecondaryOpacityTextureIndex()) : nullptr };
+  }
+
   static bool isIndexOfFullyResidentTexture(uint32_t index, const std::vector<TextureRef>& textures) {
     if (index == BINDING_INDEX_INVALID) {
       return false;
@@ -1484,6 +1515,12 @@ namespace dxvk {
         }
       }
 
+      if (getOpacitySources(*inst, textures).isPatched()) {
+        ommInstanceData.usesOMM = false;
+        m_ommCandidates.erase(inst);
+        continue;
+      }
+
       // Textures not resident yet — defer.
       if (!areInstanceTexturesResident(*inst, textures)) {
         keepCandidateForRetry(inst);
@@ -1699,6 +1736,11 @@ namespace dxvk {
       return kEmptyHash;
     }
 
+    const auto sources = getOpacitySources(instance, m_device->getCommon()->getTextureManager().getTextureTable());
+    if (sources.isPatched()) {
+      return kEmptyHash;
+    }
+
     ommCacheItem.lastUseFrameIndex = m_device->getCurrentFrameId();
 
     // Make the item most recently used
@@ -1715,6 +1757,7 @@ namespace dxvk {
     case OpacityMicromapCacheState::eStep3_Built:
     case OpacityMicromapCacheState::eStep4_Ready:
     {
+      sources.markBound();
       targetGeometry.geometry.triangles.pNext = &ommCacheItem.blasOmmBuffers->blasDesc;
       boundOMM = true;
       m_numBoundOMMs++;
@@ -1960,6 +2003,9 @@ namespace dxvk {
       return OmmResult::Failure;
     }
 
+    if (getOpacitySources(instance, textures).isPatched()) {
+      return OmmResult::Rejected;
+    }
     if (!areInstanceTexturesResident(instance, textures)) {
       return OmmResult::DependenciesUnavailable;
     }

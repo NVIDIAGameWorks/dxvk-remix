@@ -34,7 +34,7 @@
 #undef REMIX_ALLOW_X86
 #endif
 
-// Argument rules of CreateTextureFromMemory, shared by the runtime and the bridge client.
+// Texture upload rules, shared by the runtime and the bridge client.
 namespace remixapi_texture {
 
 // Returns 0 for UNDEFINED and for a value that remixapi_ImageFormat does not define.
@@ -54,24 +54,10 @@ constexpr uint32_t bytesPerPixel(remixapi_ImageFormat format) {
   return 0;
 }
 
-// Returns the size in bytes of the tightly packed rows that CreateTextureFromMemory copies.
-// Returns 0 when CreateTextureFromMemory rejects the info for a reason other than the device's limits.
-// Does not check the pixel data pointer.
-inline size_t pixelDataSize(const remixapi_TextureFromMemoryInfo& info) {
-  if (info.sType != REMIXAPI_STRUCT_TYPE_TEXTURE_FROM_MEMORY_INFO || info.hash == 0 || info.width == 0 || info.height == 0) {
-    return 0;
-  }
-  if (static_cast<uint32_t>(info.purpose) > static_cast<uint32_t>(REMIXAPI_TEXTURE_PURPOSE_HEIGHTMAP)) {
-    return 0;
-  }
-  // The normal map conversion reads bytes 0 to 2 of each pixel as X, Y and Z.
-  if ((info.purpose == REMIXAPI_TEXTURE_PURPOSE_NORMAL_DX || info.purpose == REMIXAPI_TEXTURE_PURPOSE_NORMAL_OGL) &&
-      info.format != REMIXAPI_IMAGE_FORMAT_RGBA8_UNORM && info.format != REMIXAPI_IMAGE_FORMAT_RGBA8_SRGB) {
-    return 0;
-  }
-  // The material shaders read an octahedral normal from the red and green channels.
-  if (info.purpose == REMIXAPI_TEXTURE_PURPOSE_NORMAL_OTH &&
-      (info.format == REMIXAPI_IMAGE_FORMAT_R8_UNORM || info.format == REMIXAPI_IMAGE_FORMAT_R32_SFLOAT)) {
+// Returns zero for invalid dimensions, format, row pitch or source span.
+template<typename T>
+inline size_t packedSize(const T& info) {
+  if (!info.width || !info.height) {
     return 0;
   }
   const uint64_t bytes = bytesPerPixel(info.format);
@@ -88,9 +74,61 @@ inline size_t pixelDataSize(const remixapi_TextureFromMemoryInfo& info) {
   return static_cast<size_t>(pixelCount * bytes);
 }
 
+// Returns the size in bytes of the tightly packed rows that CreateTextureFromMemory copies.
+// Returns 0 when CreateTextureFromMemory rejects the info for a reason other than the device's limits.
+// Does not check the pixel data pointer.
+inline size_t pixelDataSize(const remixapi_TextureFromMemoryInfo& info) {
+  if (info.sType != REMIXAPI_STRUCT_TYPE_TEXTURE_FROM_MEMORY_INFO || info.hash == 0) {
+    return 0;
+  }
+  if (static_cast<uint32_t>(info.purpose) > static_cast<uint32_t>(REMIXAPI_TEXTURE_PURPOSE_HEIGHTMAP)) {
+    return 0;
+  }
+  // The normal map conversion reads bytes 0 to 2 of each pixel as X, Y and Z.
+  if ((info.purpose == REMIXAPI_TEXTURE_PURPOSE_NORMAL_DX || info.purpose == REMIXAPI_TEXTURE_PURPOSE_NORMAL_OGL) &&
+      info.format != REMIXAPI_IMAGE_FORMAT_RGBA8_UNORM && info.format != REMIXAPI_IMAGE_FORMAT_RGBA8_SRGB) {
+    return 0;
+  }
+  // The material shaders read an octahedral normal from the red and green channels.
+  if (info.purpose == REMIXAPI_TEXTURE_PURPOSE_NORMAL_OTH &&
+      (info.format == REMIXAPI_IMAGE_FORMAT_R8_UNORM || info.format == REMIXAPI_IMAGE_FORMAT_R32_SFLOAT)) {
+    return 0;
+  }
+  return packedSize(info);
+}
+
+inline size_t pixelDataSize(const remixapi_TexturePatch& patch) {
+  // The destination offsets must fit VkOffset3D and the packed copy must fit the runtime's vector.
+  if (uint64_t(patch.dstX) + patch.width > INT32_MAX || uint64_t(patch.dstY) + patch.height > INT32_MAX) {
+    return 0;
+  }
+  const size_t size = packedSize(patch);
+  return size <= INT64_MAX ? size : 0;
+}
+
+inline bool validateBatch(const remixapi_TexturePatchInfo* pInfo) {
+  if (!pInfo || pInfo->sType != REMIXAPI_STRUCT_TYPE_TEXTURE_PATCH_INFO || !pInfo->entryCount || !pInfo->entries) {
+    return false;
+  }
+  for (uint32_t i = 0; i < pInfo->entryCount; i++) {
+    const auto& entry = pInfo->entries[i];
+    if (!entry.handle || !entry.patchCount || !entry.patches) {
+      return false;
+    }
+    for (uint32_t j = 0; j < entry.patchCount; j++) {
+      const auto& patch = entry.patches[j];
+      if (!patch.pixelData || !pixelDataSize(patch)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 // Copies 'size' bytes of the tightly packed pixels, starting at 'packedOffset', from the rows of 'pixelData'.
 // The info must pass pixelDataSize, and the range must lie within its result.
-inline void copyPackedPixels(const remixapi_TextureFromMemoryInfo& info, size_t packedOffset, size_t size, uint8_t* pDst) {
+template<typename T>
+inline void copyPackedPixels(const T& info, size_t packedOffset, size_t size, uint8_t* pDst) {
   const size_t rowBytes = static_cast<size_t>(info.width) * bytesPerPixel(info.format);
   if (info.rowPitch == 0 || info.rowPitch == rowBytes) {
     memcpy(pDst, info.pixelData + packedOffset, size);

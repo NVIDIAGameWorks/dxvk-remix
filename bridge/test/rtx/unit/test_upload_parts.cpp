@@ -23,10 +23,13 @@
 #include <deque>
 #include <iostream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "util_circularbuffer.h"
 #include "util_uploadparts.h"
+#include "../../../src/server/texture_upload.h"
+#include "../../../../src/util/util_remix_api_texture.h"
 
 using namespace bridge_util;
 
@@ -35,6 +38,103 @@ namespace {
     if (!condition) {
       throw message;
     }
+  }
+
+  // Both cases fit in the server's address space but must fail on the 32-bit client.
+  void testPatchSize() {
+    remixapi_TexturePatch patch = {};
+    patch.format = REMIXAPI_IMAGE_FORMAT_RGBA8_UNORM;
+    patch.width = 32768;
+    patch.height = patch.width + 1;
+    const uint64_t packedBytes = uint64_t(patch.width) * patch.height * 4;
+    check(remixapi_texture::pixelDataSize(patch) == (sizeof(size_t) == 4 ? 0 : packedBytes),
+          "The packed size must fit in size_t.");
+    patch.width = 1;
+    patch.height = 2;
+    patch.rowPitch = UINT32_MAX;
+    check(remixapi_texture::pixelDataSize(patch) == (sizeof(size_t) == 4 ? 0 : 8),
+          "The source span must fit in size_t.");
+  }
+
+  void testInterleavedTextureBatches() {
+    struct Batch {
+      uint32_t id;
+      uint32_t handle;
+      uint8_t pixels[4];
+    };
+    static constexpr Batch kA = { 10, 31, { 1, 2, 3, 4 } };
+    static constexpr Batch kB = { 11, 42, { 5, 6, 7, 8 } };
+    static constexpr Batch kFailed = { 12, kA.handle, {} };
+    static constexpr Batch kUnmapped = { kA.id, 58, {} };
+    static constexpr uint32_t kHandleOffset = 100;
+    static uint32_t submissions = 0;
+    const std::unordered_map<uint32_t, remixapi_TextureHandle> handles = {
+      { kA.handle, reinterpret_cast<remixapi_TextureHandle>(uintptr_t(kA.handle) + kHandleOffset) },
+      { kB.handle, reinterpret_cast<remixapi_TextureHandle>(uintptr_t(kB.handle) + kHandleOffset) }
+    };
+    const auto submit = [](const remixapi_TexturePatchInfo* pInfo) {
+      const auto& expected = submissions == 0 ? kB : kA;
+      check(remixapi_texture::validateBatch(pInfo), "The submitted batch is invalid.");
+      check(pInfo->entryCount == 1, "A submission mixed entries from different batches.");
+      const auto& entry = pInfo->entries[0];
+      check(reinterpret_cast<uintptr_t>(entry.handle) == expected.handle + kHandleOffset, "Wrong handle or submission order.");
+      check(entry.patchCount == 2, "A submission lost or mixed patches.");
+      const auto& first = entry.patches[0];
+      const auto& last = entry.patches[1];
+      check(first.dstX == 0 && first.width == 1 && first.pixelData[0] == expected.pixels[0], "Wrong first patch.");
+      check(last.dstX == 1 && last.width == 3 && std::memcmp(last.pixelData, expected.pixels + 1, 3) == 0, "Wrong multipart patch.");
+      ++submissions;
+      return REMIXAPI_ERROR_CODE_SUCCESS;
+    };
+
+    uint32_t memory[128] = {};
+    DataQueue writer("Texture", Accessor::Writer, memory, sizeof(memory), 4);
+    DataQueue reader("Texture", Accessor::Reader, memory, sizeof(memory), 4);
+    const auto read = [&](auto... args) { return reader.pull(args...); };
+    PendingTextureBatches pending;
+    uint32_t commandId = kA.id;
+    const auto sendPart = [&](const Batch& batch, uint32_t patch, uint32_t offset, uint32_t size) {
+      writer.push_many(batch.id, patch == 0, patch == 1, batch.handle, patch, 0, patch == 0 ? 1 : 3, 1,
+                       REMIXAPI_IMAGE_FORMAT_R8_UNORM, offset, size);
+      writer.push(size, batch.pixels + patch + offset);
+      pullTextureUpdate(read, commandId++, pending, handles, submit);
+    };
+
+    // Skipped entries must not shift the patch data of the remaining entry in A.
+    sendPart(kUnmapped, 0, 0, 1);
+    sendPart(kB, 0, 0, 1);
+    sendPart(kFailed, 0, 0, 1);
+
+    // The size fits in size_t but exceeds the Windows address space on x64 and vector::max_size on x86.
+    constexpr uint32_t kHeight = sizeof(size_t) == 8 ? INT32_MAX : 2;
+    const auto sendOversizedPart = [&](uint32_t offset) {
+      writer.push_many(kFailed.id, false, false, kFailed.handle, 0, 0, INT32_MAX, kHeight,
+                       REMIXAPI_IMAGE_FORMAT_R8_UNORM, offset, 2);
+      writer.push(1, kFailed.pixels + offset);
+      writer.push(1, kFailed.pixels + offset + 1);
+      pullTextureUpdate(read, commandId++, pending, handles, submit);
+    };
+    sendOversizedPart(0);
+    check(pending.size() == 2 && !pending.count(kFailed.id), "Allocation failure must discard only the failed batch.");
+
+    // Neither a continuation nor the next entry can restart the failed batch.
+    sendOversizedPart(2);
+    sendPart(kFailed, 0, 0, 1);
+    check(reader.get_abs_pos() == writer.get_abs_pos(), "Discarded parts left unread blobs in the queue.");
+    check(!pending.count(kFailed.id), "A later entry restarted a discarded batch.");
+
+    sendPart(kUnmapped, 0, 0, 1);
+    sendPart(kA, 0, 0, 1);
+    check(submissions == 0 && pending.size() == 2, "The receiver must keep both batches pending.");
+
+    // Split the final patches at different offsets to check the per-batch byte counts.
+    sendPart(kA, 1, 0, 1);
+    sendPart(kB, 1, 0, 2);
+    check(submissions == 0 && pending.size() == 2, "A batch was submitted before its last byte.");
+    sendPart(kB, 1, 2, 1);
+    check(submissions == 1 && pending.size() == 1 && pending.count(kA.id) == 1, "Completing B disturbed A.");
+    sendPart(kA, 1, 1, 2);
+    check(submissions == 2 && pending.empty(), "Both batches must complete exactly once.");
   }
 
   // The parts and blobs of an upload cover every row once, in order, and stay within their caps.
@@ -179,6 +279,8 @@ namespace {
 
 int main() {
   try {
+    testPatchSize();
+    testInterleavedTextureBatches();
     testPartPlan();
     testAbsPosPrediction();
     testUploadLargerThanQueue();

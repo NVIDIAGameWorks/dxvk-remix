@@ -600,6 +600,29 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_DestroyTexture(remixapi_TextureHandle 
   return REMIXAPI_ERROR_CODE_SUCCESS;
 }
 
+// Each part repeats the header and names its byte range in the tightly packed rows.
+template<typename Image, typename SendHeader>
+bool sendTexturePixels(Commands::D3D9Command command, const Image& image, size_t size, SendHeader sendHeader) {
+  for (size_t partOffset = 0; partOffset < size;) {
+    const size_t partSize = std::min(bridge_util::kMaxUploadPartBytes, size - partOffset);
+    ClientMessage c(command);
+    sendHeader(c, partOffset);
+    c.send_many(partOffset, partSize);
+    for (size_t blobOffset = partOffset; blobOffset < partOffset + partSize;) {
+      const size_t blobSize = std::min(bridge_util::kMaxUploadBlobBytes, partOffset + partSize - blobOffset);
+      uint8_t* pBlob = c.begin_data_blob(blobSize);
+      if (pBlob == nullptr) {
+        return false;
+      }
+      remixapi_texture::copyPackedPixels(image, blobOffset, blobSize, pBlob);
+      c.end_data_blob();
+      blobOffset += blobSize;
+    }
+    partOffset += partSize;
+  }
+  return true;
+}
+
 // The client sends the members of remixapi_TextureFromMemoryInfo one by one.
 // It packs the rows tightly, so the server does not need rowPitch.
 static_assert(sizeof(void*) != 8 || sizeof remixapi_TextureFromMemoryInfo == 56, "recheck Bridge member list here");
@@ -620,32 +643,52 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateTextureFromMemory(
   }
 
   TextureHandle newHandle;
-  // The pixels travel in parts like surface uploads, see util_uploadparts.h.
-  // Each part repeats the info and names its byte range, and the server creates the texture after the last one.
-  size_t partOffset = 0;
-  do {
-    const size_t partSize = std::min(bridge_util::kMaxUploadPartBytes, pixelDataSize - partOffset);
-    {
-      ClientMessage c(Commands::RemixApi_CreateTextureFromMemory);
-      sendHandle(c, newHandle);
-      send(c, info->hash);
-      c.send_many(info->width, info->height, info->format, info->purpose, info->flags, partOffset, partSize);
-      for (size_t blobOffset = partOffset; blobOffset < partOffset + partSize;) {
-        const size_t blobSize = std::min(bridge_util::kMaxUploadBlobBytes, partOffset + partSize - blobOffset);
-        uint8_t* pBlob = c.begin_data_blob(blobSize);
-        if (pBlob == nullptr) {
-          break;
-        }
-        remixapi_texture::copyPackedPixels(*info, blobOffset, blobSize, pBlob);
-        c.end_data_blob();
-        blobOffset += blobSize;
-      }
-    }
-    partOffset += partSize;
-  } while (partOffset < pixelDataSize && gbBridgeRunning);
+  const auto sendHeader = [&](ClientMessage& c, size_t) {
+    sendHandle(c, newHandle);
+    send(c, info->hash);
+    c.send_many(info->width, info->height, info->format, info->purpose, info->flags);
+  };
+  if (!sendTexturePixels(Commands::RemixApi_CreateTextureFromMemory, *info, pixelDataSize, sendHeader)) {
+    return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+  }
 
   *out_handle = newHandle;
 
+  return REMIXAPI_ERROR_CODE_SUCCESS;
+}
+
+remixapi_ErrorCode REMIXAPI_CALL remixapi_UpdateTextureFromMemory(const remixapi_TexturePatchInfo* pInfo) {
+  ASSERT_REMIXAPI_PFN_TYPE(remixapi_UpdateTextureFromMemory);
+  if (!remixapi_texture::validateBatch(pInfo)) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+
+  // Check all IDs before sending any pixels. The handle constructor asserts on unissued IDs.
+  for (uint32_t i = 0; i < pInfo->entryCount; ++i) {
+    if (!TextureHandle::isIssued(reinterpret_cast<uintptr_t>(pInfo->entries[i].handle))) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+  }
+
+  // Parts of concurrent batches can interleave. The first command's UID identifies the whole batch.
+  UID batchId = 0;
+  for (uint32_t i = 0; i < pInfo->entryCount; ++i) {
+    const auto& entry = pInfo->entries[i];
+    const TextureHandle handle(entry.handle);
+    for (uint32_t j = 0; j < entry.patchCount; ++j) {
+      const auto& patch = entry.patches[j];
+      const auto sendHeader = [&](ClientMessage& c, size_t partOffset) {
+        if (i == 0 && j == 0 && partOffset == 0) {
+          batchId = c.get_uid();
+        }
+        const bool lastPatch = i + 1 == pInfo->entryCount && j + 1 == entry.patchCount;
+        c.send_many(batchId, j == 0, lastPatch, handle.uid, patch.dstX, patch.dstY, patch.width, patch.height, patch.format);
+      };
+      if (!sendTexturePixels(Commands::RemixApi_UpdateTextureFromMemory, patch, remixapi_texture::pixelDataSize(patch), sendHeader)) {
+        return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+      }
+    }
+  }
   return REMIXAPI_ERROR_CODE_SUCCESS;
 }
 
@@ -864,6 +907,7 @@ extern "C" {
       interf.SetConfigLayerBlending = remixapi_SetConfigLayerBlending;
       interf.ReleaseConfigLayer = remixapi_ReleaseConfigLayer;
       interf.CreateTextureFromMemory = remixapi_CreateTextureFromMemory;
+      interf.UpdateTextureFromMemory = remixapi_UpdateTextureFromMemory;
       interf.dxvk_CreateD3D9 = remixapi_dxvk_CreateD3D9;
       interf.dxvk_RegisterD3D9Device = remixapi_dxvk_RegisterD3D9Device;
       // interf.dxvk_GetExternalSwapchain = remixapi_dxvk_GetExternalSwapchain;

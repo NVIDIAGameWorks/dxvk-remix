@@ -23,9 +23,11 @@
 
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 
+#include "../../../public/include/remix/remix_c.h"
 #include "rtx_types.h"
 #include "graph/rtx_graph_types.h"
 #include "rtx_lights.h"
@@ -652,7 +654,8 @@ namespace dxvk {
 
     // Adds a reference to the handle. A valid texture replaces the one registered before.
     // An invalid texture only adds a reference, so a failed load still needs its destroy.
-    void registerExternalTexture(remixapi_TextureHandle handle, TextureRef&& texture);
+    void registerExternalTexture(remixapi_TextureHandle handle, TextureRef&& texture, std::optional<remixapi_TexturePurpose> purpose = std::nullopt);
+    [[nodiscard]] std::optional<remixapi_TexturePurpose> accessExternalTexturePurpose(remixapi_TextureHandle handle) const;
     // Returns an empty texture when the handle has no texture.
     [[nodiscard]] TextureRef accessExternalTexture(remixapi_TextureHandle handle) const;
     // Removes a reference, and removes the texture with its last reference.
@@ -678,6 +681,7 @@ namespace dxvk {
 
     struct ExternalTextureInfo {
       TextureRef texture;
+      std::optional<remixapi_TexturePurpose> purpose;
       uint32_t refCount = 0;
     };
     std::unordered_map<remixapi_TextureHandle, ExternalTextureInfo> m_extTextures {};

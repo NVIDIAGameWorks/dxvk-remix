@@ -79,12 +79,37 @@ namespace dxvk {
       assets.destroyExternalTexture(handle);
       require(keyOf(assets, handle) == 0, "The last destroy must remove the repaired texture.");
     }
+
+    void testPurpose() {
+      AssetReplacer assets;
+      const auto handle = reinterpret_cast<remixapi_TextureHandle>(static_cast<uintptr_t>(9));
+      constexpr auto kHeightmap = REMIXAPI_TEXTURE_PURPOSE_HEIGHTMAP;
+
+      assets.registerExternalTexture(handle, makeTexture(1), kHeightmap);
+      require(assets.accessExternalTexturePurpose(handle) == kHeightmap, "A texture from memory must keep its purpose.");
+
+      assets.registerExternalTexture(handle, {});
+      require(assets.accessExternalTexturePurpose(handle) == kHeightmap,
+              "A failed load must keep the purpose of the texture it keeps.");
+
+      assets.registerExternalTexture(handle, makeTexture(2));
+      require(!assets.accessExternalTexturePurpose(handle).has_value(), "A file texture under the same handle must have no purpose.");
+
+      assets.registerExternalTexture(handle, makeTexture(3), REMIXAPI_TEXTURE_PURPOSE_COLOR);
+      for (int i = 0; i < 3; ++i) {
+        assets.destroyExternalTexture(handle);
+      }
+      require(assets.accessExternalTexturePurpose(handle) == REMIXAPI_TEXTURE_PURPOSE_COLOR, "The last reference retains the new purpose.");
+      assets.destroyExternalTexture(handle);
+      require(!assets.accessExternalTexturePurpose(handle).has_value(), "The last destroy must remove the purpose.");
+    }
   }
 }
 
 int main() {
   try {
     dxvk::testReferenceCount();
+    dxvk::testPurpose();
   } catch (const dxvk::DxvkError& error) {
     std::cerr << "TEST FAILED: " << error.message() << std::endl;
     return -1;

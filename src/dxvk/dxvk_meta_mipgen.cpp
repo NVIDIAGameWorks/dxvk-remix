@@ -2,10 +2,13 @@
 
 namespace dxvk {
 
+  // NV-DXVK start: preserve untouched texels during partial mip generation
   DxvkMetaMipGenRenderPass::DxvkMetaMipGenRenderPass(
     const Rc<vk::DeviceFn>&   vkd,
-    const Rc<DxvkImageView>&  view)
-  : m_vkd(vkd), m_view(view), m_renderPass(createRenderPass()) {
+    const Rc<DxvkImageView>&  view,
+          bool                preserveContents)
+  : m_vkd(vkd), m_view(view), m_renderPass(createRenderPass(preserveContents)) {
+  // NV-DXVK end
     // Determine view type based on image type
     const std::array<std::pair<VkImageViewType, VkImageViewType>, 3> viewTypes = {{
       { VK_IMAGE_VIEW_TYPE_1D_ARRAY, VK_IMAGE_VIEW_TYPE_1D_ARRAY },
@@ -45,7 +48,9 @@ namespace dxvk {
   }
   
   
-  VkRenderPass DxvkMetaMipGenRenderPass::createRenderPass() const {
+  // NV-DXVK start: preserve untouched texels during partial mip generation
+  VkRenderPass DxvkMetaMipGenRenderPass::createRenderPass(bool preserveContents) const {
+  // NV-DXVK end
     std::array<VkSubpassDependency, 2> subpassDeps = {{
       { VK_SUBPASS_EXTERNAL, 0,
         m_view->imageInfo().stages,
@@ -68,6 +73,15 @@ namespace dxvk {
     attachment.stencilStoreOp   = VK_ATTACHMENT_STORE_OP_DONT_CARE;
     attachment.initialLayout    = VK_IMAGE_LAYOUT_UNDEFINED;
     attachment.finalLayout      = m_view->imageInfo().layout;
+
+    // NV-DXVK start: preserve untouched texels during partial mip generation
+    if (preserveContents) {
+      attachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+      attachment.initialLayout = m_view->imageInfo().layout;
+      subpassDeps[0].srcAccessMask = m_view->imageInfo().access;
+      subpassDeps[0].dstAccessMask |= VK_ACCESS_COLOR_ATTACHMENT_READ_BIT;
+    }
+    // NV-DXVK end
     
     VkAttachmentReference attachmentRef;
     attachmentRef.attachment    = 0;

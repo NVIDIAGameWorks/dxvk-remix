@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "../../test_utils.h"
+#include "../../../src/dxvk/dxvk_image.h"
 #include "../../../src/util/util_pack.h"
 #include "../../../src/util/util_remix_api_texture.h"
 
@@ -144,6 +145,59 @@ namespace dxvk {
     require(copy == packed, "rows without padding are copied as they are");
   }
 
+  void testPatchBatch() {
+    using remixapi_texture::validateBatch;
+
+    const uint8_t pixels[] = { 1, 2, 0xff, 3, 4 };
+    remixapi_TexturePatch patch = { 2, 3, 2, 2, pixels, 3, REMIXAPI_IMAGE_FORMAT_R8_UNORM };
+    const auto handle = reinterpret_cast<remixapi_TextureHandle>(uintptr_t(1));
+    remixapi_TextureBatchEntry entries[] = { { handle, 1, &patch }, { handle, 1, &patch } };
+    remixapi_TexturePatchInfo info = { REMIXAPI_STRUCT_TYPE_TEXTURE_PATCH_INFO, nullptr, 2, entries };
+    require(validateBatch(&info), "a handle can appear in several entries");
+    uint8_t packed[3] = {};
+    remixapi_texture::copyPackedPixels(patch, 1, sizeof(packed), packed);
+    require(packed[0] == 2 && packed[1] == 3 && packed[2] == 4, "a patch part crosses padding");
+
+    info.sType = REMIXAPI_STRUCT_TYPE_TEXTURE_FROM_MEMORY_INFO;
+    require(!validateBatch(&info), "a patch batch needs its own type");
+    info.sType = REMIXAPI_STRUCT_TYPE_TEXTURE_PATCH_INFO;
+    entries[1].handle = nullptr;
+    require(!validateBatch(&info), "an invalid last entry rejects the batch");
+    entries[1].handle = handle;
+    entries[1].patchCount = 0;
+    require(!validateBatch(&info), "an entry needs at least one patch");
+    entries[1].patchCount = 1;
+    patch.rowPitch = 0;
+    require(validateBatch(&info), "a zero pitch means tightly packed");
+    patch.rowPitch = 1;
+    require(!validateBatch(&info), "a nonzero pitch must hold a row");
+    patch.rowPitch = 0;
+    patch.dstX = UINT32_MAX;
+    require(!validateBatch(&info), "the destination must not wrap");
+    patch.dstX = 0;
+    patch.pixelData = nullptr;
+    require(!validateBatch(&info), "a patch needs pixels");
+    patch.pixelData = pixels;
+    patch.format = static_cast<remixapi_ImageFormat>(REMIXAPI_IMAGE_FORMAT_RGBA32_SFLOAT + 1);
+    require(!validateBatch(&info), "a patch needs a known format");
+    patch = { 0, 0, INT32_MAX, INT32_MAX, pixels, 0, REMIXAPI_IMAGE_FORMAT_RGBA32_SFLOAT };
+    require(!validateBatch(&info), "the packed patch size must not overflow");
+  }
+
+  void testOpacityMicromapUpdates() {
+    OpacityMicromapSource unused;
+    require(!unused.markPatched(), "patching an unused image leaves geometry alone");
+    require(unused.isPatched(), "an image patched before its first bake is ineligible");
+
+    OpacityMicromapSource bound;
+    bound.markBound();
+    bound.markBound();
+    require(!bound.isPatched(), "unchanged images can share a micromap");
+    require(bound.markPatched(), "the first patch must invalidate existing bindings");
+    require(bound.isPatched(), "an old micromap cannot be rebound after an update");
+    require(!bound.markPatched(), "later patches need no further geometry refresh");
+  }
+
   void testNormalEncoding() {
     const Vector3 normals[] = {
       Vector3(0.0f, 0.0f, 1.0f),
@@ -180,6 +234,8 @@ int main() {
   try {
     dxvk::testPixelDataSize();
     dxvk::testCopyPackedPixels();
+    dxvk::testPatchBatch();
+    dxvk::testOpacityMicromapUpdates();
     dxvk::testNormalEncoding();
   } catch (const dxvk::DxvkError& error) {
     std::cerr << "TEST FAILED: " << error.message() << std::endl;

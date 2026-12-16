@@ -2921,8 +2921,7 @@ namespace dxvk {
         Logger::info("[RTX] Opacity Micromap: enabled");
       }
     } else if (m_opacityMicromapManager.get()) {
-      m_accelManager.invalidateOpacityMicromapBindings();
-      m_instanceManager.notifySceneChanged();
+      invalidateOpacityMicromapBindings();
       m_instanceManager.removeEventHandler(m_opacityMicromapManager.get());
       m_opacityMicromapManager = nullptr;
       Logger::info("[RTX] Opacity Micromap: disabled");
