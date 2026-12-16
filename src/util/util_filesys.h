@@ -39,6 +39,9 @@ namespace dxvk::util {
 bool createDirectories(const std::filesystem::path& path);
 std::optional<std::ofstream> createDirectoriesAndOpenFile(const std::filesystem::path& filePath);
 
+// Checks that a new file in the folder accepts data.
+bool isDirWritable(const std::filesystem::path& dir);
+
 class RtxFileSys {
 public:
   enum Id {

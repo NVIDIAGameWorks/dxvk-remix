@@ -130,6 +130,10 @@ namespace dxvk {
     env::createDirectory(BASE_DIR);
     env::createDirectory(BASE_DIR + lss::commonDirName::texDir);
     env::createDirectory(BASE_DIR + lss::commonDirName::matDir);
+    m_captureDirWritable = util::isDirWritable(BASE_DIR);
+    if (!m_captureDirWritable) {
+      Logger::err(str::format("[GameCapturer] Capture is disabled because the capture folder is not writable: ", BASE_DIR));
+    }
     lss::GameExporter::setMultiThreadSafety(true);
   }
 
@@ -209,6 +213,8 @@ namespace dxvk {
       Logger::warn("[GameCapturer] Cannot begin new capture, one currently in progress.");
     } else if (RtxOptions::getEnableAnyReplacements()) {
       Logger::warn("[GameCapturer] Cannot begin capture while replacement assets are enabled.");
+    } else if (!m_captureDirWritable) {
+      Logger::warn("[GameCapturer] Cannot begin capture because the capture folder is not writable.");
     } else {
       m_state.set<State::Initializing, true>();
     }
