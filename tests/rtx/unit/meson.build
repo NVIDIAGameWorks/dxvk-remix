@@ -114,6 +114,10 @@ exe = executable('test_pending_slot_queues',  files('test_pending_slot_queues.cp
 test('test_pending_slot_queues', exe, env: test_env)
 tests += exe
 
+exe = executable('test_blas_build_budget',  files('test_blas_build_budget.cpp'), include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_blas_build_budget', exe, env: test_env)
+tests += exe
+
 exe = executable('test_capture_termination_guard',  files('test_capture_termination_guard.cpp'), include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_capture_termination_guard', exe, env: test_env)
 tests += exe
@@ -194,6 +198,7 @@ exe = executable('test_replacement_graph_lifetime', files('test_replacement_grap
   include_directories : test_include_path, dependencies : [ test_unit_deps, d3d9_dep ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options : ['cpp_std='+dxvk_cpp_std])
 test('test_replacement_graph_lifetime', exe, env: test_env)
 test('test_replacement_graph_submission', exe, args : ['--submit'], env : test_env, suite : 'gpu')
+test('test_replacement_graph_budget', exe, args : ['--budget'], env : test_env, suite : 'gpu')
 tests += exe
 
 exe = executable('test_hot_reload', files('test_hot_reload.cpp'),

@@ -47,6 +47,7 @@
 #include "rtx_light_manager.h"
 #include "rtx_instance_manager.h"
 #include "rtx_accel_manager.h"
+#include "rtx_blas_build_budget.h"
 #include "rtx_ray_portal_manager.h"
 #include "rtx_bindless_resource_manager.h"
 #include "rtx_objectpicking.h"
@@ -200,6 +201,7 @@ public:
   
   const InstanceManager& getInstanceManager() const { return m_instanceManager; }
   const AccelManager& getAccelManager() const { return m_accelManager; }
+  const BlasBuildBudget& getBlasBuildBudget() const { return m_blasBuildBudget; }
   const LightManager& getLightManager() const { return m_lightManager; }
   const GraphManager& getGraphManager() const { return m_graphManager; }
   const RayPortalManager& getRayPortalManager() const { return m_rayPortalManager; }
@@ -377,6 +379,12 @@ private:
 
   void drawReplacements(Rc<DxvkContext> ctx, const DrawCallState* input, const std::shared_ptr<const ReplacementBucket>& pReplacements, MaterialData& renderMaterialData, ReplacementInstance* replacementInstance);
 
+  // The material that drawReplacements gives a replacement mesh, or nullptr if it keeps the one the previous meshes drew with.
+  static const MaterialData* getReplacementMeshMaterial(const AssetReplacement& replacement);
+
+  // Records with the BLAS build budget that the replacement geometry an instance draws has a BLAS in this frame.
+  void markReplacementGeometryResident(RtInstance& instance);
+
   // Build the per-replacement DrawCallState used by both the dynamic (drawReplacements) and
   // preserve (syncPreservedReplacementMeshesState) paths so they always feed the same input
   // into the BlasEntry / processDrawCallState. Returns std::nullopt for replacement types
@@ -439,6 +447,7 @@ private:
   // Hash/Cache's
   InstanceManager m_instanceManager;
   AccelManager m_accelManager;
+  BlasBuildBudget m_blasBuildBudget {};
   LightManager m_lightManager;
   GraphManager m_graphManager;
   RayPortalManager m_rayPortalManager;

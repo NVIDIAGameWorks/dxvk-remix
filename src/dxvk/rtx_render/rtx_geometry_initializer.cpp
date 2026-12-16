@@ -117,8 +117,31 @@ namespace dxvk {
     return replacement->isDynamicMesh && !RtxOptions::skinnedReplacementsInHostMemory();
   }
 
-  static bool isDeviceLocalBuffer(const Rc<DxvkBuffer>& buffer) {
+  bool GeometryInitializer::isDeviceLocalBuffer(const Rc<DxvkBuffer>& buffer) {
     return (buffer->getBufferHandle().memory.propertyFlags() & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
+  }
+
+  bool GeometryInitializer::getPromotionCopies(const ReplacementHandle& replacement, std::vector<const DxvkBuffer*>& copies) const {
+    // Follows promoteToDeviceLocal.
+    const Rc<DxvkBuffer>& vb = replacement->data.positionBuffer.buffer();
+    const Rc<DxvkBuffer>& ib = replacement->data.indexBuffer.buffer();
+    if (vb == nullptr || ib == nullptr) {
+      return false;
+    }
+    if (!shouldUseDeviceLocal() || replacement->deviceLocalData != nullptr) {
+      return true;
+    }
+    if (replacement->root != nullptr) {
+      if (!getPromotionCopies(replacement->root, copies)) {
+        return false;
+      }
+    } else if (!isDeviceLocalBuffer(vb)) {
+      copies.push_back(vb.ptr());
+    }
+    if (!isDeviceLocalBuffer(ib)) {
+      copies.push_back(ib.ptr());
+    }
+    return true;
   }
 
   Rc<DxvkBuffer> GeometryInitializer::createDeviceLocalCopy(const Rc<DxvkContext>& context, const Rc<DxvkBuffer>& source) {
