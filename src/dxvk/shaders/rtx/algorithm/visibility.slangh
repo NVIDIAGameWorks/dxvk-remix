@@ -128,7 +128,7 @@ vec3 handleVisibilityVertex<let VisibilityMode : uint>(
       }
 
       const OpaqueSurfaceMaterialInteraction opacityMaterialInteraction =
-        opaqueSurfaceMaterialInteractionCreateImpl<false>(opacityMaterial, opacitySurface, opacityInteraction, rayInteraction);
+        opaqueSurfaceMaterialInteractionCreate(opacityMaterial, opacitySurface, opacityInteraction, rayInteraction, false);
 
       return vec3(1.0f - opacityMaterialInteraction.opacity);
     }
@@ -160,7 +160,7 @@ vec3 handleVisibilityVertex<let VisibilityMode : uint>(
 
     // Note: Parallax displacement of the hit surface is not needed to evaluate its opacity for visibility.
     const OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction =
-      opaqueSurfaceMaterialInteractionCreateImpl<false>(opaqueSurfaceMaterial, surface, surfaceInteraction, rayInteraction);
+      opaqueSurfaceMaterialInteractionCreate(opaqueSurfaceMaterial, surface, surfaceInteraction, rayInteraction, false);
 
     const bool isThinOpaqueSubsurface =
       allowThinOpaqueSecondaryRays &&
