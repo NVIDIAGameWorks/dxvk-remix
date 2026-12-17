@@ -3354,11 +3354,7 @@ void geometryPSRResolverVertex(
     }
 
     // Output Miss
-    if (!GBUFFER_FEATURE_LEAN)
-    {
-      SharedRadianceRG[geometryPSRResolverState.pixelCoordinate] += geometryPSRResolverState.radiance.rg;
-      SharedRadianceB[geometryPSRResolverState.pixelCoordinate] += geometryPSRResolverState.radiance.b;
-    }
+    geometryResolverOutputSharedRadiance(geometryPSRResolverState.pixelCoordinate, geometryPSRResolverState.radiance);
 
     geometryResolverOutputMissDynamic(
       geometryPSRResolverState.primarySurface, geometryPSRResolverState.selectedIntegrationSurface,
