@@ -705,6 +705,45 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_SetConfigVariable(const char* var, con
   return REMIXAPI_ERROR_CODE_SUCCESS;
 }
 
+remixapi_ErrorCode REMIXAPI_CALL remixapi_GetConfigVariableResolved(remixapi_ConfigVariableResolvedInfo* pInfo) {
+  ASSERT_REMIXAPI_PFN_TYPE(remixapi_GetConfigVariableResolved);
+  if (!pInfo || pInfo->sType != REMIXAPI_STRUCT_TYPE_CONFIG_VARIABLE_RESOLVED_INFO || !pInfo->key || pInfo->key[0] == '\0') {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  const size_t keySize = std::strlen(pInfo->key) + 1;
+  if (keySize > getMaxConfigStringSize(DeviceBridge::getWriterChannel().data->get_total_size())) {
+    return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+  }
+
+  UID currentUID = 0;
+  {
+    ClientMessage c(Commands::RemixApi_GetConfigVariableResolved);
+    currentUID = c.get_uid();
+    c.send_data(static_cast<uint32_t>(keySize), pInfo->key);
+    c.send_many(pInfo->value != nullptr, pInfo->value ? pInfo->valueSize : 0);
+  }
+  if (Result::Success != DeviceBridge::waitForCommand(Commands::Bridge_Response, 0, nullptr, true, currentUID)) {
+    Logger::err("[remixapi_GetConfigVariableResolved] No response from server.");
+    return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+  }
+
+  auto status = static_cast<remixapi_ErrorCode>(DeviceBridge::get_data());
+  if (status == REMIXAPI_ERROR_CODE_SUCCESS && pInfo->value) {
+    void* pValue = nullptr;
+    const uint32_t size = DeviceBridge::get_data(&pValue);
+    if (!pValue || !size || size > pInfo->valueSize || static_cast<const char*>(pValue)[size - 1] != '\0') {
+      status = REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+    } else {
+      std::memcpy(pInfo->value, pValue, size);
+      pInfo->valueSize = size;
+    }
+  } else if (status == REMIXAPI_ERROR_CODE_SUCCESS || status == REMIXAPI_ERROR_CODE_BUFFER_TOO_SMALL) {
+    pInfo->valueSize = DeviceBridge::get_data();
+  }
+  DeviceBridge::consumeResponse();
+  return status;
+}
+
 remixapi_ErrorCode REMIXAPI_CALL remixapi_AcquireConfigLayer(
   const char*                 path,
   float                       priority,
@@ -908,6 +947,7 @@ extern "C" {
       interf.ReleaseConfigLayer = remixapi_ReleaseConfigLayer;
       interf.CreateTextureFromMemory = remixapi_CreateTextureFromMemory;
       interf.UpdateTextureFromMemory = remixapi_UpdateTextureFromMemory;
+      interf.GetConfigVariableResolved = remixapi_GetConfigVariableResolved;
       interf.dxvk_CreateD3D9 = remixapi_dxvk_CreateD3D9;
       interf.dxvk_RegisterD3D9Device = remixapi_dxvk_RegisterD3D9Device;
       // interf.dxvk_GetExternalSwapchain = remixapi_dxvk_GetExternalSwapchain;

@@ -463,6 +463,7 @@ namespace Commands {
     IDirect3DQuery9_GetData,
 
     RemixApi_UpdateTextureFromMemory,
+    RemixApi_GetConfigVariableResolved,
   };
 
   // Maybe this will be useful...  
@@ -506,6 +507,7 @@ namespace Commands {
     case RemixApi_DestroyLight: return "RemixApi_DestroyLight";
     case RemixApi_DrawLightInstance: return "DrawLightInstance";
     case RemixApi_SetConfigVariable: return "RemixApi_SetConfigVariable";
+    case RemixApi_GetConfigVariableResolved: return "RemixApi_GetConfigVariableResolved";
     case RemixApi_CreateD3D9: return "RemixApi_CreateD3D9";
     case RemixApi_RegisterDevice: return "RemixApi_RegisterDevice";
     case RemixApi_GetInitializationStatus: return "RemixApi_GetInitializationStatus";

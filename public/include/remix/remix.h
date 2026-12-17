@@ -29,6 +29,7 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <string>
 
 #ifndef REMIXAPI_ASSERT
 #include <cassert>
@@ -205,6 +206,7 @@ namespace remix {
     Result< void >                    SceneLightUpdate(remixapi_SceneLightHandle handle, const remixapi_LightInfo& info);
     Result< void >                    SceneLightRemove(remixapi_SceneLightHandle handle);
     Result< void >                    SetConfigVariable(const char* key, const char* value);
+    Result< std::string >             GetConfigVariableResolved(const char* key);
     Result< remixapi_ConfigLayerHandle > AcquireConfigLayer(const char* path, float priority, float blendThreshold);
     Result< void >                    SetConfigLayerBlending(remixapi_ConfigLayerHandle handle, float strength, float blendThreshold);
     Result< void >                    ReleaseConfigLayer(remixapi_ConfigLayerHandle handle);
@@ -249,7 +251,7 @@ namespace remix {
         return status;
       }
 
-      static_assert(sizeof(remixapi_Interface) == 304,
+      static_assert(sizeof(remixapi_Interface) == 39 * sizeof(void*),
                     "Change version, update C++ wrapper when adding new functions");
 
       remix::Interface interfaceInCpp = {};
@@ -291,6 +293,29 @@ namespace remix {
       return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
     }
     return m_CInterface.SetConfigVariable(key, value);
+  }
+
+  inline Result< std::string > Interface::GetConfigVariableResolved(const char* key) {
+    if (!m_CInterface.GetConfigVariableResolved) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    std::string value(64, '\0');
+    while (true) {
+      remixapi_ConfigVariableResolvedInfo info = remixapi_ConfigVariableResolvedInfo_init();
+      info.key = key;
+      info.value = value.data();
+      info.valueSize = static_cast< uint32_t >(value.size());
+      const remixapi_ErrorCode status = m_CInterface.GetConfigVariableResolved(&info);
+      if (status == REMIXAPI_ERROR_CODE_BUFFER_TOO_SMALL) {
+        value.resize(info.valueSize);
+        continue;
+      }
+      if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
+        return status;
+      }
+      value.resize(info.valueSize - 1);
+      return value;
+    }
   }
 
   inline Result< remixapi_ConfigLayerHandle > Interface::AcquireConfigLayer(const char* path, float priority, float blendThreshold) {

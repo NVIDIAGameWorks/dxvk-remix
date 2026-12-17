@@ -173,7 +173,7 @@ Push a camera, mesh instances and lights to define a scene for the *current* fra
 
 * Call `remixapi_Interface::Present` to render a frame and present to the window
 
-*Note: to set `rtx.conf` options at runtime, use `remixapi_Interface::SetConfigVariable`. For keys in dynamic option namespaces, see [Dynamic Option Namespaces](RemixConfig.md#dynamic-option-namespaces).*
+Use `SetConfigVariable` to write an option and `GetConfigVariableResolved` (0.7.4) to read the value after layer blending. Check the getter pointer when loading an older runtime. The C++ getter returns `remix::Result<std::string>`. A write takes effect at the next option update, so an immediate read can still return the old value. The 32-bit bridge waits for reads and sends writes one way. See [Writing Option Values](RemixConfig.md#writing-option-values) and [Reading Option Values](RemixConfig.md#reading-option-values).
 
 *Note: to load a conf file as an option layer and blend it in at runtime, see [Runtime Control Through the Remix API](RemixConfig.md#runtime-control-through-the-remix-api).*
 

@@ -154,6 +154,14 @@ namespace dxvk {
       return parseDynamicValue(ns.type, ns.defaultValue, value);
     }
 
+    // Returns a value the caller releases. Namespace defaults are validated at registration.
+    GenericValue createNamespaceDefault(const DynamicOptionNamespace& ns) {
+      GenericValue value = createGenericValue(ns.type);
+      [[maybe_unused]] const bool parsed = parseNamespaceDefault(ns, value);
+      assert(parsed && "Namespace defaults are validated at registration");
+      return value;
+    }
+
     DynamicOptionValue toDynamicValue(OptionType type, const GenericValue& value) {
       switch (type) {
       case OptionType::Bool: return value.b;
@@ -204,10 +212,11 @@ namespace dxvk {
       uint64_t generation;
     };
 
-    struct DynamicValueRequest {
+    struct ValueRequest {
       std::string key;
       std::string value;
-      std::optional<OwnedLayerKey> layer;  // nullopt: the user layer, resolved when the request is applied
+      // Is nullopt for a request queued before the layers existed, whose layer is chosen when it is applied.
+      std::optional<OwnedLayerKey> layer;
       bool clear = false;
     };
 
@@ -216,18 +225,21 @@ namespace dxvk {
       return { key.priority, std::string(key.name), layer.getGeneration() };
     }
 
-    struct DynamicValueRequestQueue {
+    // The API write mutex keeps startup writes in order until the first update publishes the system layers.
+    bool s_initialResolvePending = true;
+
+    struct ValueRequestQueue {
       std::mutex mutex;
-      std::vector<DynamicValueRequest> requests;
+      std::vector<ValueRequest> requests;
     };
 
-    DynamicValueRequestQueue& getDynamicValueRequestQueue() {
-      static DynamicValueRequestQueue queue;
+    ValueRequestQueue& getValueRequestQueue() {
+      static ValueRequestQueue queue;
       return queue;
     }
 
-    void pushDynamicValueRequest(DynamicValueRequest request) {
-      DynamicValueRequestQueue& queue = getDynamicValueRequestQueue();
+    void pushValueRequest(ValueRequest request) {
+      ValueRequestQueue& queue = getValueRequestQueue();
       std::lock_guard<std::mutex> lock(queue.mutex);
       queue.requests.push_back(std::move(request));
     }
@@ -251,12 +263,17 @@ namespace dxvk {
       return DynamicOptionResult::Success;
     }
 
-    bool validateDynamicValueText(const DynamicOptionNamespace& ns, const std::string& key, const std::string& value) {
-      GenericValue parsedValue = createGenericValue(ns.type);
-      const bool parsed = parseDynamicValue(ns.type, value, parsedValue);
-      releaseGenericValue(parsedValue, ns.type);
+    // Dynamic options parse strictly, as documentation/RemixConfig.md describes.
+    bool parseValueText(OptionType type, bool isDynamic, const std::string& text, GenericValue& value) {
+      return isDynamic ? parseDynamicValue(type, text, value) : RtxOptionImpl::parseValue(type, text, value);
+    }
+
+    bool validateValueText(OptionType type, bool isDynamic, const std::string& key, const std::string& text) {
+      GenericValue parsedValue = createGenericValue(type);
+      const bool parsed = parseValueText(type, isDynamic, text, parsedValue);
+      releaseGenericValue(parsedValue, type);
       if (!parsed) {
-        Logger::warn(str::format("[RTX Option]: Invalid value '", value, "' for dynamic option '", key, "'."));
+        Logger::warn(str::format("[RTX Option]: Invalid value '", text, "' for option '", key, "'."));
       }
       return parsed;
     }
@@ -353,9 +370,7 @@ namespace dxvk {
       return nullptr;
     }
 
-    GenericValue defaultValue = createGenericValue(ns.type);
-    [[maybe_unused]] const bool parsed = parseNamespaceDefault(ns, defaultValue);
-    assert(parsed && "Namespace defaults are validated at registration");
+    GenericValue defaultValue = createNamespaceDefault(ns);
     RtxOptionImpl* option = new DynamicRtxOption(ns, key, defaultValue);
     releaseGenericValue(defaultValue, ns.type);
     created.push_back(option);
@@ -454,35 +469,13 @@ namespace dxvk {
     return true;
   }
 
-  DynamicOptionResult RtxOptionManager::queueDynamicValue(const std::string& key, const std::string& value) {
-    std::optional<DynamicOptionNamespace> ns;
-    const DynamicOptionResult result = validateDynamicKey(key, ns);
-    if (result != DynamicOptionResult::Success) {
-      return result;
-    }
-    if (!validateDynamicValueText(*ns, key, value)) {
-      return DynamicOptionResult::InvalidArgument;
-    }
-    std::optional<OwnedLayerKey> layer;
-    {
-      std::lock_guard<std::mutex> layerLock(s_layerMutex);
-      std::lock_guard<std::mutex> updateLock(RtxOptionImpl::getUpdateMutex());
-      // Before initialization the user layer is resolved when the request is applied.
-      if (const RtxOptionLayer* userLayer = RtxOptionLayer::getUserLayer()) {
-        layer = makeOwnedLayerKey(*userLayer);
-      }
-    }
-    pushDynamicValueRequest({ key, value, std::move(layer), false });
-    return DynamicOptionResult::Success;
-  }
-
   DynamicOptionResult RtxOptionManager::queueDynamicRequest(const std::string& key, const std::string* value, const RtxOptionLayer* layer) {
     std::optional<DynamicOptionNamespace> ns;
     const DynamicOptionResult result = validateDynamicKey(key, ns);
     if (result != DynamicOptionResult::Success) {
       return result;
     }
-    if (value != nullptr && !validateDynamicValueText(*ns, key, *value)) {
+    if (value != nullptr && !validateValueText(ns->type, true, key, *value)) {
       return DynamicOptionResult::InvalidArgument;
     }
 
@@ -501,7 +494,7 @@ namespace dxvk {
       return DynamicOptionResult::NoTargetLayer;
     }
 
-    pushDynamicValueRequest({ key, value ? *value : std::string(), std::move(targetKey), value == nullptr });
+    pushValueRequest({ key, value ? *value : std::string(), std::move(targetKey), value == nullptr });
     return DynamicOptionResult::Success;
   }
 
@@ -513,15 +506,16 @@ namespace dxvk {
     return queueDynamicRequest(key, nullptr, layer);
   }
 
-  void RtxOptionManager::applyDynamicValueRequests() {
+  void RtxOptionManager::applyValueRequests() {
     const RtxOptionLayer* userLayer = RtxOptionLayer::getUserLayer();
     if (userLayer == nullptr) {
       return;
     }
 
-    std::vector<DynamicValueRequest> requests;
+    s_initialResolvePending = false;
+    std::vector<ValueRequest> requests;
     {
-      DynamicValueRequestQueue& queue = getDynamicValueRequestQueue();
+      ValueRequestQueue& queue = getValueRequestQueue();
       std::lock_guard<std::mutex> lock(queue.mutex);
       requests.swap(queue.requests);
     }
@@ -531,20 +525,24 @@ namespace dxvk {
 
     std::lock_guard<std::mutex> writeLock(RtxOptionImpl::getRegistryWriteMutex());
     std::vector<RtxOptionImpl*> created;
-    for (const DynamicValueRequest& request : requests) {
+    for (const ValueRequest& request : requests) {
+      RtxOptionImpl* option = RtxOptionImpl::getOptionByFullName(request.key);
+      std::optional<DynamicOptionNamespace> ns;
+      if (option == nullptr || option->isDynamic()) {
+        ns = findOwningNamespace(request.key);
+        if (!ns) {
+          continue;
+        }
+      }
       const RtxOptionLayer* layer = request.layer
         ? getLayer(RtxOptionLayerKey { request.layer->priority, request.layer->name })
-        : userLayer;
+        : RtxOptionImpl::getTargetLayerForFlags(ns ? ns->flags : option->getFlags(), userLayer);
       if (layer == nullptr || !layer->isEnabled()) {
         Logger::warn(str::format("[RTX Option]: Dropping change to '", request.key, "'; its layer no longer exists or is disabled."));
         continue;
       }
       if (request.layer && request.layer->generation != layer->getGeneration()) {
         Logger::warn(str::format("[RTX Option]: Dropping change to '", request.key, "'; its layer was reloaded, cleared or replaced."));
-        continue;
-      }
-      const std::optional<DynamicOptionNamespace> ns = findOwningNamespace(request.key);
-      if (!ns) {
         continue;
       }
 
@@ -554,9 +552,9 @@ namespace dxvk {
         auto createdIt = std::find_if(created.begin(), created.end(), [hash](const RtxOptionImpl* option) {
           return option->m_hash == hash;
         });
-        RtxOptionImpl* option = createdIt != created.end() ? *createdIt : RtxOptionImpl::getOptionByFullName(request.key);
-        if (option != nullptr && option->isDynamic()) {
-          option->disableLayerValue(layer);
+        RtxOptionImpl* clearedOption = createdIt != created.end() ? *createdIt : option;
+        if (clearedOption != nullptr && clearedOption->isDynamic()) {
+          clearedOption->disableLayerValue(layer);
         }
         // Clearing also discards a rejected line, so the next save removes it.
         layer->setKeyRejected(request.key, false);
@@ -564,23 +562,37 @@ namespace dxvk {
         continue;
       }
 
-      RtxOptionImpl* option = findOrCreateDynamicOptionLocked(*ns, request.key, created);
+      if (ns) {
+        option = findOrCreateDynamicOptionLocked(*ns, request.key, created);
+      }
       if (option == nullptr) {
         continue;
       }
-      GenericValue parsedValue = createGenericValue(option->m_type);
-      if (parseDynamicValue(option->m_type, request.value, parsedValue)) {
-        auto [layerValue, isNew] = option->getOrCreateGenericValue(layer);
-        if (layerValue) {
-          option->copyValue(parsedValue, *layerValue);
-          layer->setKeyRejected(request.key, false);
-          layer->onLayerValueChanged();
-          option->markDirty();
-        }
-      }
-      releaseGenericValue(parsedValue, option->m_type);
+      applyValueText(*option, *layer, request.key, request.value);
     }
     RtxOptionImpl::publishOptionsLocked(created);
+  }
+
+  void RtxOptionManager::applyValueText(RtxOptionImpl& option, const RtxOptionLayer& layer, const std::string& key, const std::string& text) {
+    GenericValue parsedValue = createGenericValue(option.m_type);
+
+    // Hash parsers append to the target layer and can fail partway through a list.
+    if (option.m_type == OptionType::HashSet || option.m_type == OptionType::HashVector) {
+      if (const GenericValue* pPrevious = option.getGenericValue(&layer)) {
+        option.copyValue(*pPrevious, parsedValue);
+      }
+    }
+
+    if (parseValueText(option.m_type, option.isDynamic(), text, parsedValue)) {
+      auto [layerValue, isNew] = option.getOrCreateGenericValue(&layer);
+      if (layerValue) {
+        option.copyValue(parsedValue, *layerValue);
+        layer.setKeyRejected(key, false);
+        layer.onLayerValueChanged();
+        option.markDirty();
+      }
+    }
+    releaseGenericValue(parsedValue, option.m_type);
   }
 
   bool RtxOptionManager::hasOpinion(const RtxOptionImpl& option) {
@@ -616,6 +628,56 @@ namespace dxvk {
     }
     option->tagInvalidationScope();
     return toDynamicValue(option->m_type, option->m_resolvedValue);
+  }
+
+  DynamicOptionResult RtxOptionManager::getResolvedValueAsString(const std::string& key, std::string& outValue) {
+    // Registration adds the namespace before it publishes the configured options under this lock.
+    std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+    if (const RtxOptionImpl* pOption = RtxOptionImpl::getOptionByFullName(key)) {
+      outValue = pOption->getResolvedValueAsString();
+      return DynamicOptionResult::Success;
+    }
+
+    const std::optional<DynamicOptionNamespace> ns = findOwningNamespace(key);
+    if (!ns) {
+      return DynamicOptionResult::NotOwned;
+    }
+    if (!isValidDynamicSuffix(std::string_view(key).substr(ns->prefix.size()))) {
+      return DynamicOptionResult::InvalidArgument;
+    }
+    GenericValue defaultValue = createNamespaceDefault(*ns);
+    outValue = RtxOptionImpl::genericValueToString(ns->type, defaultValue);
+    releaseGenericValue(defaultValue, ns->type);
+    return DynamicOptionResult::Success;
+  }
+
+  DynamicOptionResult RtxOptionManager::setValueFromString(const std::string& key, const std::string& value) {
+    RtxOptionImpl* option = RtxOptionImpl::getOptionByFullName(key);
+    std::optional<DynamicOptionNamespace> ns;
+    if (option == nullptr || option->isDynamic()) {
+      const DynamicOptionResult result = validateDynamicKey(key, ns);
+      if (result != DynamicOptionResult::Success) {
+        return result;
+      }
+    }
+    if (!validateValueText(ns ? ns->type : option->getType(), ns.has_value(), key, value)) {
+      return DynamicOptionResult::InvalidArgument;
+    }
+
+    std::lock_guard<std::mutex> apiWriteLock(s_apiWriteMutex);
+    std::optional<OwnedLayerKey> layer;
+    if (!s_initialResolvePending) {
+      std::lock_guard<std::mutex> layerLock(s_layerMutex);
+      std::lock_guard<std::mutex> updateLock(RtxOptionImpl::getUpdateMutex());
+      const RtxOptionLayer* pTarget = RtxOptionImpl::getTargetLayerForFlags(ns ? ns->flags : option->getFlags(), RtxOptionLayer::getUserLayer());
+      if (!ns) {
+        applyValueText(*option, *pTarget, key, value);
+        return DynamicOptionResult::Success;
+      }
+      layer = makeOwnedLayerKey(*pTarget);
+    }
+    pushValueRequest({ key, value, std::move(layer), false });
+    return DynamicOptionResult::Success;
   }
 
   std::vector<DynamicOptionEntry> RtxOptionManager::enumerateDynamicOptions(const std::string& prefix, bool withOpinionsOnly) {

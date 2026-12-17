@@ -23,6 +23,7 @@
 #ifndef REMIX_C_H_
 #define REMIX_C_H_
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifndef REMIX_WINAPI_NO_INCLUDE
@@ -43,6 +44,18 @@
 #endif
 #define REMIXAPI_PTR  REMIXAPI_CALL
 
+#ifdef __cplusplus
+#define REMIXAPI_INLINE inline
+#else
+#define REMIXAPI_INLINE static inline
+#endif
+
+#if (defined(__cplusplus) && __cplusplus >= 201402L) || (defined(_MSVC_LANG) && _MSVC_LANG >= 201402L)
+#define REMIXAPI_HELPER constexpr
+#else
+#define REMIXAPI_HELPER REMIXAPI_INLINE
+#endif
+
 #ifndef REMIXAPI
   #ifdef REMIX_LIBRARY_EXPORTS
     #define REMIXAPI __declspec(dllexport)
@@ -62,7 +75,7 @@
 
 #define REMIXAPI_VERSION_MAJOR 0
 #define REMIXAPI_VERSION_MINOR 7
-#define REMIXAPI_VERSION_PATCH 3
+#define REMIXAPI_VERSION_PATCH 4
 
 
 // External
@@ -143,6 +156,7 @@ extern "C" {
     REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_PARTICLE_SPAWN_MASK_EXT = 33,
     REMIXAPI_STRUCT_TYPE_TEXTURE_FROM_MEMORY_INFO             = 34,
     REMIXAPI_STRUCT_TYPE_TEXTURE_PATCH_INFO                   = 35,
+    REMIXAPI_STRUCT_TYPE_CONFIG_VARIABLE_RESOLVED_INFO        = 36,
     // NOTE: if adding a new struct, register it in 'rtx_remix_specialization.inl'
     //       and only extend this enum by appending, never adjust the order of these 
     //       as that will break backwards compatibility.
@@ -169,6 +183,8 @@ extern "C" {
     // WinAPI's GetFullPathName has failed
     REMIXAPI_ERROR_CODE_GET_FULL_PATH_NAME_FAILURE        = 10,
     REMIXAPI_ERROR_CODE_NOT_INITIALIZED                   = 11,
+    // An output buffer is too small. The call reports the size it needs.
+    REMIXAPI_ERROR_CODE_BUFFER_TOO_SMALL                  = 12,
     // Error codes that are encoded as HRESULT, i.e. returned from D3D9 functions.
     // Look MAKE_D3DHRESULT, but with _FACD3D=0x896, instead of D3D9's 0x876
     REMIXAPI_ERROR_CODE_HRESULT_NO_REQUIRED_GPU_FEATURES      = 0x88960001,
@@ -967,12 +983,55 @@ extern "C" {
     remixapi_SceneLightHandle     handle);
 
 
-  // Writes an RtxOption value to the user layer. Keys in a registered dynamic option namespace are
-  // validated immediately and applied at the next frame's option update. Returns INVALID_ARGUMENTS for an
-  // invalid key or value, GENERAL_FAILURE for an unknown key. See documentation/RemixConfig.md.
+  // Writes an RtxOption value to the User Settings layer.
+  // Options the runtime never saves, such as rtx.showUI, go to Derived Settings so later menu changes take effect.
+  // The value takes effect at the next option update, including the first update after Startup for earlier writes.
+  // The call can wait while the runtime resolves options or updates its menus.
+  // Returns INVALID_ARGUMENTS for an invalid key or value.
+  // Returns GENERAL_FAILURE for an unknown key.
+  // The 32-bit bridge rejects NULL arguments locally and forwards other writes without waiting for a result.
+  // See documentation/RemixConfig.md.
   typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_SetConfigVariable)(
     const char*               key,
     const char*               value);
+
+  // Reads the value the renderer uses after combining all option layers.
+  // Accepts the same keys as SetConfigVariable. An unset key in a registered dynamic namespace
+  // reads as the namespace default.
+  //
+  // The text uses .conf syntax. The getter can return an empty string as the default value.
+  // The runtime rejects empty writes to string options and leaves their values unchanged.
+  // Booleans read as True or False, enums as integers, and vectors as comma-separated components.
+  // Floats use six significant digits, so writing them back can lose precision.
+  //
+  // Most changes resolve on the render thread at the end of a frame.
+  // A read right after SetConfigVariable can return either the previous or the new value.
+  // An update can run between calls, so several reads need not describe the same frame.
+  //
+  // On input, valueSize is the capacity of value in bytes. On output, it includes the NUL terminator.
+  // Pass a NULL value to query the required size. If the buffer is too small, the call updates valueSize
+  // and returns BUFFER_TOO_SMALL without writing to the buffer. Retry if the value grows between calls.
+  //
+  // Returns INVALID_ARGUMENTS for a NULL info, a wrong sType, a NULL or empty key,
+  // or a malformed key in a dynamic namespace.
+  // Returns GENERAL_FAILURE for a key that no option or namespace owns.
+  // Returns NOT_INITIALIZED until the runtime loads its configuration.
+  // May be called from any application thread. See documentation/RemixConfig.md.
+  typedef struct remixapi_ConfigVariableResolvedInfo {
+    remixapi_StructType       sType;
+    void*                     pNext;
+    const char*               key;
+    char*                     value;
+    uint32_t                  valueSize;
+  } remixapi_ConfigVariableResolvedInfo;
+
+  REMIXAPI_HELPER remixapi_ConfigVariableResolvedInfo remixapi_ConfigVariableResolvedInfo_init(void) {
+    remixapi_ConfigVariableResolvedInfo info = { REMIXAPI_STRUCT_TYPE_CONFIG_VARIABLE_RESOLVED_INFO, NULL, NULL, NULL, 0 };
+    return info;
+  }
+
+  typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_GetConfigVariableResolved)(
+    remixapi_ConfigVariableResolvedInfo* inout_info);
 
 
   // Loads a conf file as an option layer and returns its handle. Each successful call needs one ReleaseConfigLayer call.
@@ -1119,6 +1178,8 @@ extern "C" {
 
     PFN_remixapi_CreateTextureFromMemory    CreateTextureFromMemory;
     PFN_remixapi_UpdateTextureFromMemory    UpdateTextureFromMemory;
+
+    PFN_remixapi_GetConfigVariableResolved  GetConfigVariableResolved;
   } remixapi_Interface;
 
   // NOTE: Zero-initialize out_result before the call. A runtime older than this header writes
@@ -1132,7 +1193,7 @@ extern "C" {
     remixapi_Interface*                   out_result);
 
 #ifndef REMIX_WINAPI_NO_LIBRARY_LOADER
-  inline remixapi_ErrorCode REMIXAPI_CALL remixapi_lib_loadRemixDllAndInitialize(
+  REMIXAPI_INLINE remixapi_ErrorCode REMIXAPI_CALL remixapi_lib_loadRemixDllAndInitialize(
     const wchar_t*      remixD3D9DllPath,
     remixapi_Interface* out_remixInterface,
     remixapi_HMODULE*   out_remixDll
@@ -1282,7 +1343,7 @@ extern "C" {
     return status;
   }
 
-  inline remixapi_ErrorCode REMIXAPI_CALL remixapi_lib_shutdownAndUnloadRemixDll(
+  REMIXAPI_INLINE remixapi_ErrorCode REMIXAPI_CALL remixapi_lib_shutdownAndUnloadRemixDll(
     remixapi_Interface* remixInterface,
     remixapi_HMODULE    remixDll
   ) {

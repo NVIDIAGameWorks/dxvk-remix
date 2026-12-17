@@ -1483,13 +1483,16 @@ namespace dxvk {
     }
 
     static bool getRayPortalTextureIndex(const XXH64_hash_t& h, std::size_t& index) {
-      const auto findResult = std::find(rayPortalModelTextureHashes().begin(), rayPortalModelTextureHashes().end(), h);
+      // A stronger layer can override the trimmed list from the change callback.
+      const auto& hashes = rayPortalModelTextureHashes();
+      const auto end = hashes.begin() + std::min<std::size_t>(hashes.size(), maxRayPortalCount);
+      const auto findResult = std::find(hashes.begin(), end, h);
 
-      if (findResult == rayPortalModelTextureHashes().end()) {
+      if (findResult == end) {
         return false;
       }
 
-      index = std::distance(rayPortalModelTextureHashes().begin(), findResult);
+      index = std::distance(hashes.begin(), findResult);
 
       return true;
     }

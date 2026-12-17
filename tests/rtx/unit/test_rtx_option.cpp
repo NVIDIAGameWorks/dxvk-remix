@@ -340,6 +340,10 @@ namespace rtx_option_test {
   // ============================================================================
   
   void initializeTestEnvironment() {
+    constexpr const char* kKey = "rtx.test.testIntNoSave";
+    TEST_ASSERT(RtxOptionManager::setValueFromString(kKey, "1") == DynamicOptionResult::Success,
+                "A NoSave write should succeed before the layers exist");
+
     // Initialize system layers just like the real runtime does
     // This creates all the standard layers (Derived, Environment, Quality, User, etc.)
     // and makes RtxOptionLayerTarget work correctly for onChange callbacks
@@ -347,6 +351,8 @@ namespace rtx_option_test {
     
     // Set the initialized flag so options can be accessed
     RtxOptionImpl::setInitialized(true);
+    TEST_ASSERT(RtxOptionManager::setValueFromString(kKey, "2") == DynamicOptionResult::Success,
+                "A second NoSave write should succeed during startup");
     
     // Mark all options with callbacks as dirty so they get invoked during startup
     // This mimics what happens during real application initialization
@@ -354,6 +360,8 @@ namespace rtx_option_test {
     
     // Apply pending values to resolve defaults and invoke callbacks
     RtxOptionManager::applyPendingValues(nullptr, true);
+    TEST_ASSERT(TestOptions::testIntNoSave() == 2, "The first update should apply startup writes in order");
+    TestOptions::testIntNoSave.clearImmediately(RtxOptionLayer::getDerivedLayer());
   }
   
   // ============================================================================
@@ -1824,20 +1832,16 @@ namespace rtx_option_test {
     savedConfig = Config::getOptionLayerConfig(tempConfigPath);
     TEST_ASSERT(savedConfig.getOption<int>("rtx.test.testIntNoSave", 0) == 7, "Second save should keep the NoSave value");
 
-    // remixapi_SetConfigVariable writes compile-time options straight into the user layer with readOption,
-    // bypassing NoSave routing. Such values must not be saved, whether or not the file has the key.
-    Config apiConfig;
-    apiConfig.setOption("rtx.test.testIntNoSave", 11);
-    apiConfig.setOption("rtx.test.testIntEnvAndFlags", 12);
-    noSaveOption.readOption(apiConfig, fileLayer);
-    TestOptions::testIntEnvAndFlagsObject().readOption(apiConfig, fileLayer);
-    TEST_ASSERT(noSaveOption.getGenericValue(fileLayer)->i == 11, "Direct layer write should change the file layer value");
-    TEST_ASSERT(fileLayer->save(), "Save after direct layer write should succeed");
+    // A migration can move runtime values into a file layer even when the options have NoSave.
+    TestOptions::testIntEnvAndFlags.setDeferred(12);
+    noSaveOption.moveLayerValue(derivedLayer, fileLayer);
+    TestOptions::testIntEnvAndFlagsObject().moveLayerValue(derivedLayer, fileLayer);
+    TEST_ASSERT(noSaveOption.getGenericValue(fileLayer)->i == 9, "Migration should replace the file layer value");
+    TEST_ASSERT(TestOptions::testIntEnvAndFlagsObject().hasValueInLayer(fileLayer), "Migration should add the second NoSave value");
+    TEST_ASSERT(fileLayer->save(), "Save after migration should succeed");
     savedConfig = Config::getOptionLayerConfig(tempConfigPath);
-    TEST_ASSERT(savedConfig.getOption<int>("rtx.test.testIntNoSave", 0) == 7,
-                "Save should keep the file's NoSave value, not a value written directly into the layer");
-    TEST_ASSERT(!savedConfig.findOption("rtx.test.testIntEnvAndFlags"),
-                "Save should not write a NoSave value that is not in the file");
+    TEST_ASSERT(savedConfig.getOption<int>("rtx.test.testIntNoSave", 0) == 7, "Save should keep the original NoSave value");
+    TEST_ASSERT(!savedConfig.findOption("rtx.test.testIntEnvAndFlags"), "Save should omit a new NoSave value");
 
     // A NoSave value that was removed from the layer stays removed on save.
     noSaveOption.disableLayerValue(fileLayer);

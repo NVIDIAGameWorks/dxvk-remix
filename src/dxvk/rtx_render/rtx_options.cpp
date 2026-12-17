@@ -67,6 +67,9 @@ namespace dxvk {
       const RtxOptionLayer* userLayer = RtxOptionLayer::getUserLayer();
       
       if (qualityLayer && userLayer) {
+        // Callbacks run without the update mutex, which other threads hold while they write layer values.
+        std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+
         // Migrate ALL options from Quality layer to User layer (not just those with the flag)
         const auto globalRtxOptions = RtxOptionImpl::getGlobalOptionMap();
         for (auto& [hash, optionPtr] : *globalRtxOptions) {
