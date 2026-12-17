@@ -3364,6 +3364,14 @@ void geometryPSRResolverVertex(
       geometryPSRResolverState.primarySurface, geometryPSRResolverState.selectedIntegrationSurface,
       geometryPSRResolverState.pixelCoordinate, geometryPSRResolverState.compactedCoordinate);
 
+    // A traced hit that resolved to a miss was discarded, and composite still fades it into the sky.
+    // The flag is set after the miss output, because that output clears the primary surface flags.
+    if (!GBUFFER_FEATURE_LEAN && geometryPSRResolverState.primarySurface && rayHitInfo.hasHit &&
+        cb.viewDistanceArgs.distanceMode == viewDistanceModeCoherentNoiseSmoothPrimary)
+    {
+      PrimarySurfaceFlags[geometryPSRResolverState.pixelCoordinate] = kPrimarySurfaceFlagDiscardedPSRHit;
+    }
+
     if (GBUFFER_FEATURE_RAYTRACED_RENDER_TARGET)
     {
       outputRenderTargetMotion(geometryPSRResolverState, float3(0.0f), true);
