@@ -22,7 +22,8 @@
 
 test_unit_deps = [ dxvk_deps, dxvk_extradep, util_dep, tracy_dep ]
 
-test_env = environment({'MALLOC_PERTURB_': '0'})
+# No unit test needs the RTX shader prewarm, and with a cold driver cache it slows device shutdown.
+test_env = environment({'MALLOC_PERTURB_': '0', 'RTX_ASYNC_SHADER_PREWARMING': '0'})
 
 # include remix deps on the search path
 foreach external_dll : external_dll_paths
