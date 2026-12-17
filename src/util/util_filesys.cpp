@@ -151,6 +151,7 @@ void RtxFileSys::init(const std::string rootPath) {
 }
 
 void RtxFileSys::print() {
+  Logger::debug(format("[RtxFileSys] Remix dir:   ", s_paths[Remix]));
   Logger::debug(format("[RtxFileSys] Mods dir:    ", s_paths[Mods]));
   Logger::debug(format("[RtxFileSys] Capture dir: ", s_paths[Captures]));
   Logger::debug(format("[RtxFileSys] Logs dir:    ", s_paths[Logs]));

@@ -134,6 +134,7 @@ Alternatively, Remix API can be used to programmatically pass the game data to t
 - [Remix API](/documentation/RemixSDK.md)
 - [Remix Runtime Binaries](/documentation/RemixRuntimeBinaries.md)
 - [Rtx Options](/RtxOptions.md)
+- [Shader Packaging](/documentation/ShaderPackaging.md)
 - [Terrain System](/documentation/TerrainSystem.md)
 - [Unit Test](/documentation/UnitTest.md)
 - [Agentic Remix](/documentation/AgenticRemix.md)

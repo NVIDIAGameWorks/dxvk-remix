@@ -33,6 +33,17 @@ test_env.append('PATH', nrc_dll_path, nrd_lib_path, join_paths(usd_lib_path, 'bi
 
 tests = []
 
+# Tests that link dxvk statically look for the shader package next to their executable.
+# An embedded package lives only inside the d3d9 DLL, so the package file is copied for every packaged build.
+if package_shaders
+  shader_package_copy = custom_target('unit_tests_shader_package',
+    input : rtx_shaders[0],
+    output : fs.name(rtx_shaders[0].full_path()),
+    command : [join_paths(global_src_root_norm, 'scripts-common/install_file_in_dir.bat'), '@INPUT@', '@OUTDIR@'],
+    build_by_default : true)
+  tests += shader_package_copy
+endif
+
 # Compile the production Slang projection helper to CPU code for numerical regression tests.
 render_target_motion_cpu = custom_target('render_target_motion_cpu',
   input : 'test_render_target_motion.slang',
@@ -265,6 +276,7 @@ camera_reprojection_test_header = custom_target('camera_reprojection_test_header
   output : 'camera_reprojection_test_spv.h',
   command : [python_interpreter, files('../../../scripts-common/shader_xxd.py'), '-i', '@INPUT@', '-o', '@OUTPUT@'])
 exe = executable('test_camera_reprojection_gpu', files('test_camera_reprojection_gpu.cpp'), camera_reprojection_test_header,
+  cpp_args : ['-DRTX_TEST_SHADER_SOURCE_FORCE_EMBED'],
   include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_camera_reprojection_gpu', exe, env: test_env, suite: 'gpu', timeout: 60)
 tests += exe
@@ -352,7 +364,7 @@ add_test_setup('ngx_memory')
 
 exe = executable('test_shader_manager_sharing', files('test_shader_manager_sharing.cpp'),
   include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
-test('test_shader_manager_sharing', exe, env: test_env, suite : 'gpu')
+test('test_shader_manager_sharing', exe, env: test_env, suite : 'gpu', timeout : 60)
 tests += exe
 
 if dxvk_is_x64 and get_option('remix_with_shim')

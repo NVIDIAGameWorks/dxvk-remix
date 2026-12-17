@@ -120,12 +120,15 @@ namespace dxvk {
     explicit AssetPackage(const std::string& filename)
       : m_baseFilename { filename } { }
 
+    explicit AssetPackage(const uint8_t* data, int64_t size)
+      : m_data { data }, m_size { size } { m_baseFilename = "placed_package"; }
+
     ~AssetPackage() {
       closeAllFiles();
     }
 
     bool initialize(const char* filename = nullptr) {
-      if (m_baseFilename.empty() && nullptr == filename)
+      if (nullptr == m_data && m_baseFilename.empty() && nullptr == filename)
         return false;
 
       closeAllFiles();
@@ -134,10 +137,8 @@ namespace dxvk {
         m_baseFilename = filename;
 
       if (openFile()) {
-        auto handle = m_handle[0];
-
         Header header { 0 };
-        if (sizeof(header) != fread(&header, 1, sizeof(header), handle)) {
+        if (sizeof(header) != read(0, &header, sizeof(header))) {
           Logger::err(str::format("Malformed asset package ", m_baseFilename));
           return false;
         }
@@ -153,43 +154,43 @@ namespace dxvk {
           return false;
         }
 
-        if (0 != fseek64(handle, header.dictOffset, SEEK_SET)) {
+        if (0 != seek(0, header.dictOffset, SEEK_SET)) {
           Logger::err(str::format("Malformed asset package ", m_baseFilename));
           return false;
         }
 
         uint16_t assetCount;
-        if (1 != fread(&assetCount, 2, 1, handle)) {
+        if (sizeof(assetCount) != read(0, &assetCount, sizeof(assetCount))) {
           Logger::err(str::format("Malformed asset package ", m_baseFilename));
           return false;
         }
 
         uint16_t blobCount;
-        if (1 != fread(&blobCount, 2, 1, handle)) {
+        if (sizeof(blobCount) != read(0, &blobCount, sizeof(blobCount))) {
           Logger::err(str::format("Malformed asset package ", m_baseFilename));
           return false;
         }
 
         m_assetDescs.resize(assetCount);
-        if (assetCount != fread(m_assetDescs.data(), sizeof(AssetDesc), assetCount, handle)) {
+        if (sizeof(AssetDesc) * assetCount != read(0, m_assetDescs.data(), sizeof(AssetDesc) * assetCount)) {
           Logger::err(str::format("Malformed asset package ", m_baseFilename));
           return false;
         }
 
         m_blobDescs.resize(blobCount);
-        if (blobCount != fread(m_blobDescs.data(), sizeof(BlobDesc), blobCount, handle)) {
+        if (sizeof(BlobDesc) * blobCount != read(0, m_blobDescs.data(), sizeof(BlobDesc) * blobCount)) {
           Logger::err(str::format("Malformed asset package ", m_baseFilename));
           return false;
         }
 
-        size_t nameTableOffset = ftell64(handle);
-        fseek64(handle, 0, SEEK_END);
-        size_t nameTableSize = ftell64(handle) - nameTableOffset;
-        fseek64(handle, nameTableOffset, SEEK_SET);
+        int64_t nameTableOffset = tell(0);
+        seek(0, 0, SEEK_END);
+        int64_t nameTableSize = tell(0) - nameTableOffset;
+        seek(0, nameTableOffset, SEEK_SET);
 
         std::unique_ptr<char[]> names(new char[nameTableSize]);
 
-        if (1 != fread(names.get(), nameTableSize, 1, handle)) {
+        if (nameTableSize != read(0, names.get(), nameTableSize)) {
           Logger::err(str::format("Malformed asset package ", m_baseFilename));
           return false;
         }
@@ -220,6 +221,11 @@ namespace dxvk {
     }
 
     bool openFile(uint32_t volume=0) {
+      if (m_data) {
+        // Placed package always available
+        return true;
+      }
+
       assert(volume < kMaxVolumes);
 
       auto& handle = m_handle[volume];
@@ -234,6 +240,11 @@ namespace dxvk {
     }
 
     bool createFile(uint32_t volume=0) {
+      if (m_data) {
+        // Nothing to create for a placed package
+        return false;
+      }
+
       assert(volume < kMaxVolumes);
 
       auto& handle = m_handle[volume];
@@ -248,6 +259,11 @@ namespace dxvk {
     }
 
     void closeFile(uint32_t volume=0) {
+      if (m_data) {
+        // Nothing to close for a placed package
+        return;
+      }
+
       if (m_handle[volume]) {
         fclose(m_handle[volume]);
         m_handle[volume] = nullptr;
@@ -308,10 +324,8 @@ namespace dxvk {
         if (!openFile(blobDesc->volume))
           return 0;
 
-        auto handle = m_handle[blobDesc->volume];
-
-        if (0 == fseek64(handle, blobDesc->offset, SEEK_SET))
-          return fread(out, 1, blobDesc->size, handle);
+        if (0 == seek(blobDesc->volume, blobDesc->offset, SEEK_SET))
+          return read(blobDesc->volume, out, blobDesc->size);
       }
 
       return 0;
@@ -323,11 +337,9 @@ namespace dxvk {
       if (!openFile())
         return 0;
 
-      auto handle = m_handle[0];
-
-      if (handle && 0 == fseek64(handle, 0, SEEK_SET)) {
+      if (0 == seek(0, 0, SEEK_SET)) {
         Header header { 0 };
-        if (0 == fread(&header, 1, sizeof(header), handle))
+        if (sizeof(header) != read(0, &header, sizeof(header)))
           return 0;
 
         return header.dictOffset;
@@ -400,11 +412,54 @@ namespace dxvk {
       return false;
     }
 
+    size_t read(uint32_t volume, void* out, size_t size) {
+      if (nullptr != m_data) {
+        const size_t readSize = std::min<size_t>(m_size - m_pos, size);
+        memcpy(out, m_data + m_pos, readSize);
+        m_pos += readSize;
+        return readSize;
+      }
+
+      return fread(out, 1, size, getVolumeHandle(volume));
+    }
+
+    int seek(uint32_t volume, int64_t pos, int mode) {
+      if (nullptr != m_data) {
+        switch(mode) {
+        case SEEK_SET:
+          m_pos = std::min(m_size, pos);
+          break;
+        case SEEK_END:
+          m_pos = std::max<int64_t>(0, m_size - pos);
+          break;
+        case SEEK_CUR:
+          m_pos = std::max<int64_t>(0, std::min(m_size, m_pos + pos));
+          break;
+        }
+        return 0;
+      }
+
+      return fseek64(getVolumeHandle(volume), pos, mode);
+    }
+
+    int64_t tell(uint32_t volume) const {
+      if (nullptr != m_data) {
+        return m_pos;
+      }
+
+      return ftell64(getVolumeHandle(volume));
+    }
+
     std::string m_baseFilename;
 
     std::string m_volumeFilename[kMaxVolumes];
     FILE* m_handle[kMaxVolumes] = { nullptr };
     std::mutex m_readMutex;
+
+    // Placed package data
+    const uint8_t* m_data = nullptr;
+    int64_t m_size = 0;
+    int64_t m_pos = 0;
 
     std::vector<AssetDesc> m_assetDescs;
     std::vector<BlobDesc> m_blobDescs;

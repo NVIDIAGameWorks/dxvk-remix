@@ -359,6 +359,8 @@ dxvk_src = files([
   'rtx_render/rtx_semaphore.h',
   'rtx_render/rtx_shader_manager.cpp',
   'rtx_render/rtx_shader_manager.h',
+  'rtx_render/rtx_shader_package.cpp',
+  'rtx_render/rtx_shader_package.h',
   'rtx_render/rtx_skipping_writer.h',
   'rtx_render/rtx_sky_compositor.cpp',
   'rtx_render/rtx_sky_compositor.h',
@@ -538,13 +540,45 @@ if get_option('enable_shader_debug_info')
   )
 endif
 
+if package_shaders
+  rtx_shaders_output = [ 'rtx_shaders.dat', 'rtx_shaders.h' ]
+else
+  rtx_shaders_output = [ '_built_shaders.txt' ]
+endif
+
 rtx_shaders = custom_target(
   'rtx_shaders',
   build_by_default: true,
-  output: ['_built_shaders.txt'],
+  build_always_stale: true,
+  output: rtx_shaders_output,
   command: [ python_interpreter ] + rtx_shaders_command_arguments,
   depends: rtx_shaders_depends
 )
+
+# Win32 resource holding the shader package. It is linked into the DLLs that include this list.
+rtx_shaders_resource = []
+if embed_shader_package
+  rtx_shaders_rc = configure_file(
+    input         : 'rtx_shaders.rc.in',
+    output        : 'rtx_shaders.rc',
+    configuration : {
+      'SHADER_PACKAGE_NAME' : fs.name(rtx_shaders[0].full_path()).to_upper(),
+      'SHADER_PACKAGE_PATH' : fs.as_posix(rtx_shaders[0].full_path())
+    })
+
+  # Note: The package is an input so that the resource is rebuilt whenever the package changes.
+  if dxvk_is_msvc
+    rtx_shaders_resource_args = [ '/fo', '@OUTPUT@', '@INPUT0@' ]
+  else
+    rtx_shaders_resource_args = [ '-i', '@INPUT0@', '-o', '@OUTPUT@' ]
+  endif
+
+  rtx_shaders_resource = custom_target(
+    'rtx_shaders_resource',
+    input   : [ rtx_shaders_rc, rtx_shaders[0] ],
+    output  : 'rtx_shaders' + res_ext,
+    command : [ wrc ] + rtx_shaders_resource_args)
+endif
 
 dxvk_embedded_data_files = files([
   '../../external/fonts/NVIDIASans/NVIDIASansMd.ttf',
@@ -576,7 +610,7 @@ dxvk_deps += delayimp_dep
 
 dxvk_lib = static_library('dxvk', dxvk_src, dxvk_version, [generated_dxvk_shaders, rtx_shaders, dxvk_generated_embedded_files],
   link_with           : [ util_lib, spirv_lib, usd_plugins ], 
-  dependencies        : [ dxvk_deps ],
+  dependencies        : [ dxvk_deps, lzma_dep ],
   include_directories : [ dxvk_include_path, dxvk_shader_include_path, remix_api_include_path, rtxcr_include_path, submodules_include_path ],
   override_options    : ['cpp_std='+dxvk_cpp_std],
   # Force switch statements over enums to either cover all cases or have a default case.

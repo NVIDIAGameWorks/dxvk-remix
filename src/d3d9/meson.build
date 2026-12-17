@@ -100,7 +100,7 @@ if remix_with_shim
   d3d9_arch_str = dxvk_is_woa_ec ? '_a64ec' : d3d9_arch_str
 endif
 
-d3d9_impl_dll = shared_library('d3d9' + d3d9_arch_str, d3d9_src, dxvk_version, glsl_generator.process(d3d9_shaders), d3d9_res,
+d3d9_impl_dll = shared_library('d3d9' + d3d9_arch_str, d3d9_src, dxvk_version, glsl_generator.process(d3d9_shaders), d3d9_res, rtx_shaders_resource,
   name_prefix         : '',
 
   link_with           : [ util_lib ],

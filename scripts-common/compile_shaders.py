@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 import threading
+import zlib
 import ctypes
 import depfile
 
@@ -25,7 +26,7 @@ signal.signal(signal.SIGINT, sigint_handler)
 parser = argparse.ArgumentParser(description='Compiles DXVK-RT shaders.')
 parser.add_argument('-glslang', required=True, type=str, dest='glslang')
 parser.add_argument('-slangc', required=True, type=str, dest='slangc')
-parser.add_argument('-spirvval', required=True, type=str, dest='spirvval')
+parser.add_argument('-spirvtools', required=True, type=str, dest='spirvtools')
 parser.add_argument('-input', required=False, type=str, dest='input', default='.')
 parser.add_argument('-I', '-include', action='append', type=str, dest='includes', default=[])
 parser.add_argument('-output', required=True, type=str, dest='output')
@@ -34,7 +35,30 @@ parser.add_argument('-parallel', action='store_true', dest='parallel')
 parser.add_argument('-binary', action='store_true', dest='binary')
 parser.add_argument('-debug', action='store_true', dest='debug')
 parser.add_argument('-debuginfo', action='store_true', dest='debuginfo')
+parser.add_argument('-minify', nargs='?', const=0, default=None, type=int, choices=[0, 1], dest='minify',
+                    help='Run spirv-opt on compiled shaders. 0: strips the debug info and optimizes ids for compression (default), 1: additionally applies -O optimization passes.')
+parser.add_argument('-package', required=False, type=str, dest='package', default=None,
+                    help='Packs all compiled .spv shaders and compresses the result into a package at this path.')
+parser.add_argument('-blobcompress', required=False, type=str, dest='blobcompress', default=None,
+                    help='Path to shader_blob_compress tool, used to compress the package.')
+parser.add_argument('-packageheader', required=False, type=str, dest='packageheader', default=None,
+                    help='Path of the generated header describing the package. Defaults to rtx_shaders.h in the output directory.')
 args = parser.parse_args()
+
+# The build declares this header as an output of the shader compile target, so it has to be written exactly where the
+# build expects it. Without a path the header lands next to the compiled shaders, which is only useful for manual runs.
+packageHeaderPath = os.path.abspath(args.packageheader if args.packageheader else os.path.join(args.output, 'rtx_shaders.h'))
+
+# Minification strips debug info, so it is disabled for debug builds.
+if args.debug:
+    args.minify = None
+
+# Debug info is a separate additional compilation pass. Disable packaged shaders.
+if args.debuginfo:
+    args.minify = None
+    args.package = None
+    args.blobcompress = None
+    args.packageheader = None
 
 # Set to True to generate Slang repro file when compiling shaders
 generateSlangRepro = False
@@ -42,7 +66,24 @@ generateSlangRepro = False
 includePaths = ' '.join([f'-I{path}' for path in args.includes])
 slangDll = os.path.join(os.path.dirname(args.slangc), 'slang.dll')
 
+spirvOpt = os.path.join(args.spirvtools, 'spirv-opt')
+
+# Flags for spirv-opt, which shrinks the SPIR-V produced by glslang or slang before it is written to the final output.
+# The optimization pass list lives in spirv-opt.cfg next to this script. This list is collected from -O passes with some
+# passes removed to make the final result stable on all supported architectures.
+spirvOptConfig = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'spirv-opt.cfg')
+useOptConfig = args.minify == 1
+if useOptConfig and not os.path.isfile(spirvOptConfig):
+    sys.exit(f'Error: spirv-opt config not found at {spirvOptConfig}')
+
+spirvOptConfigFlag = f'-Oconfig="{spirvOptConfig}"' if useOptConfig else ''
+spirvOptFlags = f' --target-env=vulkan1.2 --scalar-block-layout {spirvOptConfigFlag} --cfg-cleanup --unify-const --remove-duplicates --eliminate-dead-const --canonicalize-ids --strip-nonsemantic'
+
 tools = [args.glslang, args.slangc, slangDll, __file__]
+if args.minify is not None:
+    if useOptConfig:
+        tools.append(spirvOptConfig)
+    tools.append(spirvOpt + ('.exe' if os.name == 'nt' else ''))
 newestTool = max([os.path.getmtime(x) for x in tools])
 
 # Note: -Os (Optimize Size) used here as while one might typically expect optimizing for size to comprimise speed optimizations,
@@ -63,6 +104,34 @@ slangDebugFlags = '-g3 ' if args.debuginfo else ''
 
 os.makedirs(args.output, exist_ok = True)
 
+# The generated headers are empty with a package and hold the SPIR-V arrays without one,
+# so they are discarded when package mode changes.
+# Binary-only runs without a package do not generate headers and share the output directory,
+# so they neither read nor update the mode.
+def invalidateGeneratedHeaders():
+    if args.binary and not args.package:
+        return
+
+    mode = 'package' if args.package else 'headers'
+    modePath = os.path.join(args.output, '.header_mode')
+    previousMode = None
+    if os.path.exists(modePath):
+        with open(modePath, 'r') as file:
+            previousMode = file.read().strip()
+    if previousMode == mode:
+        return
+
+    for name in os.listdir(args.output):
+        stem, extension = os.path.splitext(name)
+        isShaderHeader = extension == '.h' and os.path.exists(os.path.join(args.output, stem + '.spv'))
+        if isShaderHeader or name == 'rtx_shaders.h':
+            os.remove(os.path.join(args.output, name))
+    if os.path.exists(packageHeaderPath):
+        os.remove(packageHeaderPath)
+    with open(modePath, 'w') as file:
+        file.write(mode + '\n')
+
+invalidateGeneratedHeaders()
 
 def printFromThread(what):
     report_lock.acquire()
@@ -118,23 +187,28 @@ class Task:
             #print(command)
             timeStart = time.time()
 
-            process = subprocess.Popen(command, shell = True, stdout = subprocess.PIPE, stderr = subprocess.PIPE)
-            out, err = process.communicate()
+            if callable(command):
+                # In-process steps return (exit code, output) and are named after the function.
+                returnCode, combinedOutput = command()
+                commandName = command.__name__
+            else:
+                process = subprocess.Popen(command, shell = True, stdout = subprocess.PIPE, stderr = subprocess.PIPE)
+                out, err = process.communicate()
+                returnCode = process.returncode
+                commandName = os.path.basename(command.split(' ')[0])
+                combinedOutput = (out + err).decode("utf-8").strip()
 
             duration = time.time() - timeStart
-
-            commandName = os.path.basename(command.split(' ')[0])
             printFromThread(f'[{duration:5.2f}s] {commandName}: {self.getName()}')
 
-            combinedOutput = (out + err).decode("utf-8").strip()
             if len(combinedOutput):
                 if len(allCommandOutputs):
                     allCommandOutputs += '\n'
                 allCommandOutputs += combinedOutput
 
-            if process.returncode != 0:
+            if returnCode != 0:
                 # Convert the process exit code from uint32 to int32
-                exitCode = ctypes.c_long(process.returncode).value
+                exitCode = ctypes.c_long(returnCode).value
                 return (exitCode, allCommandOutputs, commandName)
 
         return (0, allCommandOutputs, commandName)
@@ -166,7 +240,11 @@ def runTasks(tasks):
 
         if task is None:
             break
-            
+
+        # Inputs of dependent tasks may be produced by earlier ones, so the check happens here.
+        if not task.needsBuild():
+            continue
+
         # Workaround for occasional crashes of slangc.exe on the build farm
         # Not necessary anymore
         maxAttempts = 1
@@ -208,13 +286,34 @@ def createGlslangTask(inputFile):
     shaderName = getShaderName(inputFile)
     destExtension = '.spv' if args.binary else '.h'
     destFile = os.path.join(args.output, shaderName + destExtension)
+    headerFile = os.path.join(args.output, shaderName + '.h')
     depFile = os.path.join(args.output, shaderName + ".d")
-    task = createBasicTask(inputFile, destFile, destFile, depFile)
-    variableName = '' if args.binary else f'--vn {shaderName}'
+    spvFile = os.path.join(args.output, shaderName + '.spv')
 
-    command = f'{args.glslang} {glslangFlags} {includePaths} -V {variableName} -o {destFile} ' \
-            + f'--depfile {depFile} {inputFile}'
-    task.commands = [command]
+    task = createBasicTask(inputFile, destFile, spvFile, depFile)
+
+    # NOTE: rebuild shader if its SPV file or header is missing
+    for output in [spvFile, headerFile]:
+        if (output != headerFile or not args.binary or args.package) and output not in task.outputs:
+            task.outputs.append(output)
+
+    task.commands = [
+        f'{args.glslang} {glslangFlags} {includePaths} -V -o {spvFile} --depfile {depFile} {inputFile}'
+    ]
+
+    if args.minify is not None:
+        task.commands.append(f'{spirvOpt} {spirvOptFlags} {spvFile} -o {spvFile}')
+
+    # With a package the shaders are loaded from it, so the headers are left empty.
+    if args.package:
+        script_dir = os.path.dirname(os.path.realpath(__file__))
+        shader_xxd = os.path.join(script_dir, 'shader_xxd.py')
+        task.commands.append(f'"{sys.executable}" {shader_xxd} --empty -i {spvFile} -o {headerFile}')
+    elif not args.binary:
+        script_dir = os.path.dirname(os.path.realpath(__file__))
+        shader_xxd = os.path.join(script_dir, 'shader_xxd.py')
+        task.commands.append(f'"{sys.executable}" {shader_xxd} -i {spvFile} -o {headerFile}')
+
     return task
 
 def createSlangTask(inputFile, variantSpec):
@@ -254,19 +353,21 @@ def createSlangTask(inputFile, variantSpec):
 
     command1 += f'-o {destFile}'
 
-    # -binary switch just writes the SPV binary
-    if args.binary:
-        task.commands = [command1]
-    else:
+    task.commands = [command1]
+
+    if args.minify is not None:
+        task.commands.append(f'{spirvOpt} {spirvOptFlags} {destFile} -o {destFile}')
+
+    # -binary switch just writes the SPV binary, unless a package is requested, which needs (empty) headers.
+    if not args.binary or args.package:
         # NOTE: rebuild shader if its generated header is missing
         task.outputs.append(headerFile)
 
-        # Command to convert SPV into c array header
+        # Command to convert SPV into c array header, or into an empty header when packaging
         script_dir = os.path.dirname(os.path.realpath(__file__))
         shader_xxd = os.path.join(script_dir, 'shader_xxd.py')
-        command2 = f'"{sys.executable}" {shader_xxd} -i {destFile} -o {headerFile}'
-
-        task.commands = [command1, command2]
+        emptyFlag = '--empty ' if args.package else ''
+        task.commands.append(f'"{sys.executable}" {shader_xxd} {emptyFlag}-i {destFile} -o {headerFile}')
 
     return task
 
@@ -653,3 +754,129 @@ if len(tasks):
 
 if terminate:
     sys.exit(1)
+
+def packShaders(packagePath, listFile, spvFiles, packager):
+    def packShadersStep():
+        os.makedirs(os.path.dirname(packagePath), exist_ok = True)
+        with open(listFile, 'w') as file:
+            file.write('\n'.join(spvFiles) + '\n')
+
+        command = [packager, '-l', listFile, '-o', packagePath, '-b', os.path.abspath(args.output), '-c', '0']
+        process = subprocess.run(command, stdout = subprocess.PIPE, stderr = subprocess.PIPE)
+        output = (process.stdout + process.stderr).decode('utf-8', errors = 'replace').strip()
+        if process.returncode == 0:
+            os.remove(listFile)
+        return (process.returncode, output)
+    return packShadersStep
+
+# The header is left untouched when its contents would not change, so that a rebuild which produces an identical package
+# does not force the sources including it to recompile.
+def writePackageHeader(name, size, crc32):
+    content = '#pragma once\n\n#include <cstdint>\n\n' \
+        f'static constexpr const char* kShaderPackageName = "{name}";\n' \
+        f'static constexpr uint32_t kShaderPackageSize = {size};\n' \
+        f'static constexpr uint32_t kShaderPackageCrc32 = {crc32};\n'
+    if os.path.exists(packageHeaderPath):
+        with open(packageHeaderPath, 'r') as file:
+            if file.read() == content:
+                return
+    os.makedirs(os.path.dirname(packageHeaderPath), exist_ok = True)
+    with open(packageHeaderPath, 'w') as file:
+        file.write(content)
+
+def compressShaderPackage(packagePath, compressedPath):
+    def compressShadersStep():
+        process = subprocess.run([args.blobcompress, packagePath, compressedPath], stdout = subprocess.PIPE, stderr = subprocess.PIPE)
+        output = (process.stdout + process.stderr).decode('utf-8', errors = 'replace').strip()
+        return (process.returncode, output)
+    return compressShadersStep
+
+# Writes the header with the uncompressed package size and the CRC32 of the final package file.
+def writePackageHeaderStep(packagePath, uncompressedPath):
+    def writeHeaderStep():
+        crc32 = 0
+        with open(packagePath, 'rb') as file:
+            while True:
+                chunk = file.read(1 << 20)
+                if not chunk:
+                    break
+                crc32 = zlib.crc32(chunk, crc32)
+        size = os.path.getsize(uncompressedPath)
+        writePackageHeader(os.path.basename(packagePath), size, f'0x{crc32 & 0xffffffff:08x}')
+        return (0, '')
+    return writeHeaderStep
+
+# Creates the tasks that turn the compiled .spv shaders into the final package.
+# The returned list is ordered by dependency: .spv files -> uncompressed package -> optional compressed package -> header.
+def createPackageTasks(packagePath):
+    scriptDir = os.path.dirname(os.path.realpath(__file__))
+    packager = os.path.normpath(os.path.join(scriptDir, '..', 'external', 'rtxio', 'bin', 'x64', 'RtxIoResourcePackager.exe'))
+    if not os.path.exists(packager):
+        print(f'RTX IO packager not found: {packager}')
+        return None
+
+    outputDir = os.path.abspath(args.output)
+    spvFiles = sorted(os.path.join(outputDir, x) for x in os.listdir(outputDir) if x.endswith('.spv'))
+    if len(spvFiles) == 0:
+        print(f'No .spv shaders found in {outputDir} to package.')
+        return None
+
+    finalPath = os.path.abspath(packagePath)
+
+    # Compression is optional and is skipped when shader_blob_compress is not available.
+    compress = bool(args.blobcompress) and os.path.exists(args.blobcompress)
+    if args.blobcompress and not compress:
+        print(f'shader_blob_compress not found: {args.blobcompress}, skipping package compression.')
+
+    # Without compression the packager writes straight to the final path,
+    # which is equivalent to renaming the intermediate package to packagePath.
+    pkgPath = finalPath + '.pkg' if compress else finalPath
+
+    # The artifacts are not interchangeable between compression modes, so switching discards them.
+    modePath = finalPath + '.mode'
+    mode = 'compressed' if compress else 'uncompressed'
+    previousMode = None
+    if os.path.exists(modePath):
+        with open(modePath, 'r') as file:
+            previousMode = file.read().strip()
+    if previousMode != mode:
+        for stale in [finalPath, finalPath + '.pkg', packageHeaderPath]:
+            if os.path.exists(stale):
+                os.remove(stale)
+        os.makedirs(os.path.dirname(finalPath), exist_ok = True)
+        with open(modePath, 'w') as file:
+            file.write(mode + '\n')
+
+    packTask = Task()
+    packTask.customName = f'{os.path.basename(pkgPath)} ({len(spvFiles)} shaders)'
+    packTask.inputs = spvFiles + [packager]
+    packTask.outputs = [pkgPath]
+    packTask.commands = [packShaders(pkgPath, pkgPath + '.list.txt', spvFiles, packager)]
+    tasks = [packTask]
+
+    if compress:
+        compressTask = Task()
+        compressTask.customName = os.path.basename(finalPath)
+        compressTask.inputs = [pkgPath, args.blobcompress]
+        compressTask.outputs = [finalPath]
+        compressTask.commands = [compressShaderPackage(pkgPath, finalPath)]
+        tasks.append(compressTask)
+
+    headerTask = Task()
+    headerTask.customName = os.path.basename(packageHeaderPath)
+    headerTask.inputs = [finalPath, pkgPath]
+    headerTask.outputs = [packageHeaderPath]
+    headerTask.commands = [writePackageHeaderStep(finalPath, pkgPath)]
+    tasks.append(headerTask)
+
+    return tasks
+
+if args.package:
+    packageTasks = createPackageTasks(args.package)
+    if packageTasks is None:
+        sys.exit(1)
+
+    runTasks(packageTasks)
+
+    if terminate:
+        sys.exit(1)
