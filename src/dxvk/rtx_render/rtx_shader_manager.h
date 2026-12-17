@@ -32,15 +32,30 @@
 #include "../spirv/spirv_code_buffer.h"
 #include "../spirv/spirv_compression.h"
 
+#if defined(RTX_USE_PACKAGED_SHADERS)
+#include "rtx_shader_package.h"
+#endif
+
 // Note: Define Shader Classes within an unnamed namespace to avoid violating One Definition Rule 
 //  where multiple Shader Classes with same names could be defined across different cpp causing
 //  definition aliasing.
 
 // Helper macros for managed shader
+// Defining RTX_TEST_SHADER_SOURCE_FORCE_EMBED embeds the shader code even in packaged builds.
+// It is meant for unit test shaders, which are not part of the shader package.
+#if defined(RTX_USE_PACKAGED_SHADERS) && !defined(RTX_TEST_SHADER_SOURCE_FORCE_EMBED)
+#define PLACE_SHADER_CODE(code) \
+  static const uint32_t* getStaticCodeData() { return nullptr; } \
+  static size_t getStaticCodeSize() { return 0; }
+#else
+#define PLACE_SHADER_CODE(code) \
+  static const uint32_t* getStaticCodeData() { return code; } \
+  static size_t getStaticCodeSize() { return sizeof(code); }
+#endif
+
 #define SHADER_SOURCE(className, stage, code) \
 public: \
-  static const uint32_t* getStaticCodeData() { return code; } \
-  static size_t getStaticCodeSize() { return sizeof(code); } \
+  PLACE_SHADER_CODE(code) \
   static const char* getName() { return #code; } \
   static const VkShaderStageFlagBits getStage() { return stage; } \
   static Rc<DxvkShader> getShader() { \
@@ -52,9 +67,13 @@ public: \
 #define PREWARM_SHADER_PIPELINE(className) \
   className::Ctor className::ctor
 
+#if defined(RTX_USE_PACKAGED_SHADERS) && !defined(RTX_TEST_SHADER_SOURCE_FORCE_EMBED)
+#define GET_SHADER_VARIANT(stage, className, code) \
+  ShaderManager::getInstance()->getShaderVariant<className>(stage, 0, nullptr, #code)
+#else
 #define GET_SHADER_VARIANT(stage, className, code) \
   ShaderManager::getInstance()->getShaderVariant<className>(stage, sizeof(code), code, #code)
-
+#endif
 
 #define BINDLESS_ENABLED() static const bool requiresGlobalExtraLayout() { return true; }
 
@@ -259,7 +278,7 @@ namespace dxvk {
         info.m_pushBufferSize = T::getPushBufferSize();
         info.m_requiresExtraLayout = T::requiresGlobalExtraLayout();
         info.m_slots = T::getResourceSlots();
-        info.m_staticCode = SpirvCodeBuffer(uint32_t(codeSize / sizeof(uint32_t)), staticCode);
+        info.m_staticCode = getSpirvCode(name, codeSize, staticCode);
         info.m_interfaceInputs = T::getInterfaceInputSlots();
         info.m_interfaceOutputs = T::getInterfaceOutputSlots();
 
@@ -333,6 +352,11 @@ namespace dxvk {
 
     ShaderManager();
     ~ShaderManager();
+
+    // Returns the static code when it is available.
+    // Returns the code of the shader with the given name from rtx_shaders.pkg when the static code is a nullptr.
+    // Returns an empty buffer when the package or the shader is missing.
+    SpirvCodeBuffer getSpirvCode(const char* name, size_t codeSize, const uint32_t* staticCode);
 
     // Must be called with m_shaderMapLock held.
     // Returns the shared shader with the given key and the same layout as info.
@@ -447,6 +471,10 @@ namespace dxvk {
     // Maps shader key hashes to shared shaders. Access it only with m_shaderMapLock held.
     std::unordered_multimap<size_t, SharedShader> m_sharedShaders;
     dxvk::mutex m_shaderMapLock;
+
+#if defined(RTX_USE_PACKAGED_SHADERS)
+    ShaderPackage m_shaderPackage;
+#endif
 
     // Runtime Shader Recompilation State
 

@@ -263,6 +263,25 @@ OpenPackage(
 }
 
 USDG_API
+bool
+OpenPlacedPackage(
+    const uint8_t* data,
+    int64_t size,
+    PackageHandle* handle)
+{
+    auto* package = new dxvk::AssetPackage(data, size);
+
+    if (package->initialize()) {
+        *handle = castToApi<PackageHandle>(package);
+        return true;
+    }
+
+    delete package;
+
+    return false;
+}
+
+USDG_API
 void
 ClosePackage(PackageHandle handle)
 {

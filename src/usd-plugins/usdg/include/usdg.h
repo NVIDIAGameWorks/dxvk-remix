@@ -759,6 +759,7 @@ static_assert(sizeof(BlobDesc) == 16, "Blob description structure size overrun!"
 #endif
 
 USDG_API bool OpenPackage(const char* path, PackageHandle* handle);
+USDG_API bool OpenPlacedPackage(const uint8_t* data, int64_t size, PackageHandle* handle);
 USDG_API void ClosePackage(PackageHandle handle);
 
 USDG_API const char* GetVolumeFilename(PackageHandle handle, uint32_t volume);

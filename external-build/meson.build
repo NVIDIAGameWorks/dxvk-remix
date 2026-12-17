@@ -206,3 +206,23 @@ nvapi_dep = declare_dependency(
   dependencies : [ nvapi_lib ],
   include_directories : nvapi_include_paths
 )
+
+# ============================================================================
+# xz-utils (liblzma)
+# ============================================================================
+# Prebuilt static liblzma is located in external/xz-utils/ (downloaded via packman).
+
+if dxvk_is_woa_ec
+  lzma_platform = 'arm64ec'
+elif dxvk_is_woa
+  lzma_platform = 'arm64'
+else
+  lzma_platform = 'x64'
+endif
+
+lzma_lib = dxvk_compiler.find_library('lzma', dirs : join_paths(global_src_root_norm, 'external/xz-utils/lib/' + lzma_platform), static : true)
+
+lzma_dep = declare_dependency(
+  dependencies : [ lzma_lib ],
+  include_directories : include_directories('../external/xz-utils/include')
+)

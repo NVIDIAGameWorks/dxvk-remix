@@ -4,6 +4,7 @@ import os
 parser = argparse.ArgumentParser(description = 'Convert SPV to C header')
 parser.add_argument('--input', '-i', help = "Input SPV", required=True)
 parser.add_argument('--output', '-o', help = "Output header", required=True)
+parser.add_argument('--empty', action = 'store_true', help = "Write an empty header")
 args = parser.parse_args()
 
 def xxd_c_array(data, output_filename):
@@ -31,6 +32,10 @@ def xxd_c_array(data, output_filename):
 if not os.path.exists(args.input):
     print(args.input + " file not found.")
     exit(1)
+
+if args.empty:
+    open(args.output, 'w').close()
+    exit(0)
 
 f = open(args.input, 'rb')
 xxd_c_array(f.read(), args.output)

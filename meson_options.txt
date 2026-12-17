@@ -61,3 +61,8 @@ option('download_apics', type : 'boolean', value : true, description : 'Download
 option('remix_sentry_environment', type : 'string', value : '', description : 'Sentry environment tag baked in at compile time (e.g. github-production, gitlab-production). When empty or not set, the C++ code uses "development". CI should pass -Dremix_sentry_environment=$env:BUILD_SENTRY_ENVIRONMENT.')
 
 option('remix_with_shim', type : 'boolean', value : false, description : 'Enable d3d9 shim build for Windows-on-Arm. The Remix implementation will be named d3d9_x64.dll and d3d9_a64ec.dll and the d3d9.dll shim will pick the best suitable implementation for the target machine.')
+
+option('package_shaders', type : 'boolean', value : true, description : 'Keep shaders in a package instead of embedding them into the binary. Has no effect in debug builds.')
+option('minify_shaders', type : 'combo', choices : ['off', 'basic', 'full'], value : 'basic', description : 'Run spirv-opt to minify shaders. off: do not minify, basic: run basic stripping and ids optimization, full: run full minification. Has no effect in debug builds.')
+option('embed_shader_package', type : 'boolean', value : true, description : 'Embed the shader package into the d3d9 DLL as a Win32 resource instead of shipping it as a separate file. Requires package_shaders.')
+option('compress_packaged_shaders', type : 'boolean', value : true, description : 'Compress packaged shaders.')

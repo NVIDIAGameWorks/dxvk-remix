@@ -38,20 +38,28 @@ namespace dxvk {
     explicit AssetPackage(const std::string& filename)
       : m_filename { filename } { }
 
+    explicit AssetPackage(const uint8_t* data, int64_t size)
+      : m_data { data }, m_size { size } { m_filename = "placed_package"; }
+
     ~AssetPackage() {
       close();
     }
 
     bool initialize(const char* filename = nullptr) {
       if (m_filename.empty()) {
-        if (nullptr == filename) {
+        if (nullptr == filename && nullptr == m_data) {
           return false;
         }
-
-        m_filename = filename;
+        if (nullptr != filename) {
+          m_filename = filename;
+        }
       }
 
       close();
+
+      if (m_data) {
+        return usdg::OpenPlacedPackage(m_data, m_size, &m_handle);
+      }
 
       return usdg::OpenPackage(m_filename.c_str(), &m_handle);
     }
@@ -95,6 +103,10 @@ namespace dxvk {
     std::string m_filename;
 
     mutable std::mutex m_ioMutex;
+    // Placed package data
+    const uint8_t* m_data = nullptr;
+    int64_t m_size = 0;
+
     usdg::PackageHandle m_handle = nullptr;
   };
 

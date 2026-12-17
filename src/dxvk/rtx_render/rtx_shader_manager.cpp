@@ -67,7 +67,13 @@ namespace dxvk {
 #ifdef REMIX_DEVELOPMENT
     m_recompileShadersOnLaunch{ RtxOptions::Shader::recompileOnLaunch() },
 #endif
-    m_device{ nullptr } { }
+    m_device{ nullptr } {
+#if defined(RTX_USE_PACKAGED_SHADERS)
+    if (!m_shaderPackage.init()) {
+      Logger::err("Fatal: shader package initialization failed.");
+    }
+#endif
+  }
 
   ShaderManager::~ShaderManager() {
 #ifdef REMIX_DEVELOPMENT
@@ -78,6 +84,18 @@ namespace dxvk {
     if (getShaderReloadPhase() == ShaderReloadPhase::SPIRVRecompilation) {
       terminateSpirVRecompilation();
     }
+#endif
+  }
+
+  SpirvCodeBuffer ShaderManager::getSpirvCode(const char* name, size_t codeSize, const uint32_t* staticCode) {
+#if !defined(RTX_USE_PACKAGED_SHADERS)
+    return SpirvCodeBuffer(uint32_t(codeSize / sizeof(uint32_t)), staticCode);
+#else
+    if (staticCode != nullptr) {
+      return SpirvCodeBuffer(uint32_t(codeSize / sizeof(uint32_t)), staticCode);
+    }
+
+    return m_shaderPackage.getSpirvCode(name);
 #endif
   }
 

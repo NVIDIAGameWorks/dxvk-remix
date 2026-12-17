@@ -39,7 +39,7 @@
 	    <package name="rtx-remix-nrd" version="4.13" />
 	</dependency>
     <dependency name="spirv_tools" linkPath="external/spirv_tools">
-        <package name="rtx-remix-spirv_tools" version="spirv_tools-vulkan-sdk-1.4.313" />
+        <package name="rtx-remix-spirv_tools" version="spirv_tools-vulkan-sdk-1.4.363" />
     </dependency>
     <dependency name="sentry-native" linkPath="external/sentry-native">
         <package name="rtx-remix-sentry-native" version="0.15.3" />
@@ -65,5 +65,11 @@
     </dependency>
     <dependency name="sentry-native_arm64" linkPath="external/sentry-native_arm64">
         <package name="rtx-remix-sentry-native_arm64" version="0.15.3" />
+    </dependency>
+    <dependency name="shader_blob_compress" linkPath="external/shader_blob_compress">
+        <package name="rtx-remix-shader_blob_compress" version="1" />
+    </dependency>
+    <dependency name="xz-utils" linkPath="external/xz-utils">
+        <package name="rtx-remix-xz" version="5.8.5" />
     </dependency>
 </project>

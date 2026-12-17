@@ -49,6 +49,9 @@ util_src = files([
   'util_filesys.h',
   'util_filesys.cpp',
 
+  'util_file_view.h',
+  'util_file_view.cpp',
+
   'util_local_data.h',
   'util_local_data.cpp',
 

@@ -27,6 +27,7 @@
 #include "rtx_file_watch.h"
 #include "rtx_io.h"
 #include "dxvk_scoped_annotation.h"
+#include "../../util/util_file_view.h"
 #include <gli/gli.hpp>
 #ifdef WITH_RTXIO
 #include <rtxio/rtxioCompression.h>
@@ -266,9 +267,7 @@ namespace dxvk {
   };
 
   class DdsTextureData : public DdsFileParser, public AssetData {
-    HANDLE m_hFile{};
-    HANDLE m_hMapping{};
-    const uint8_t* m_lpBaseAddress{};
+    util::FileView m_fileView;
 
   private:
     AssetType type() const {
@@ -296,56 +295,21 @@ namespace dxvk {
         Logger::warn(str::format("Corrupted DDS file discovered: ", m_filename));
         return nullptr;
       }
-      if (!m_hFile) {
-        // NOTE: relaxing the share mode from 0 (no sharing) to FILE_SHARE_READ,
-        //       so that other CreateFile calls in this process and other processes can still open it for reading;
-        //       see the table in https://learn.microsoft.com/en-us/windows/win32/fileio/creating-and-opening-files
-        HANDLE hFile = CreateFile(m_filename.c_str(),
-                                  GENERIC_READ, FILE_SHARE_READ, NULL,
-                                  OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-        if (hFile == INVALID_HANDLE_VALUE) {
-          ONCE(Logger::warn(str::format("CreateFile fail (error=", GetLastError(), "): ", m_filename)));
+      if (!m_fileView.isOpen()) {
+        if (!m_fileView.open(m_filename)) {
           return nullptr;
         }
-        assert(GetFileSize(hFile, NULL) == m_fileSize);
-
-        HANDLE hMapping = CreateFileMapping(hFile, NULL,
-                                            PAGE_READONLY, 0, 0, NULL);
-        if (hMapping == NULL) {
-          ONCE(Logger::warn(str::format("CreateFileMapping fail (error=", GetLastError(), "): ", m_filename)));
-          CloseHandle(hFile);
-          return nullptr;
-        }
-
-        LPVOID lpBaseAddress = MapViewOfFile(hMapping, 
-                                             FILE_MAP_READ, 0, 0, 0);
-        if (lpBaseAddress == NULL) {
-          ONCE(Logger::warn(str::format("MapViewOfFile fail (error=", GetLastError(), "): ", m_filename)));
-          CloseHandle(hMapping);
-          CloseHandle(hFile);
-          return nullptr;
-        }
-
-        m_hFile = hFile;
-        m_hMapping = hMapping;
-        m_lpBaseAddress = (const uint8_t*)lpBaseAddress;
+        assert(m_fileView.size() == static_cast<size_t>(m_fileSize));
       }
 
-      return m_lpBaseAddress + dataOffset;
+      return m_fileView.data() + dataOffset;
     }
 
     void evictCache(int layer, int level) override {
     }
 
     void releaseSource() override {
-      if (m_hFile) {
-        UnmapViewOfFile(m_lpBaseAddress);
-        CloseHandle(m_hMapping);
-        CloseHandle(m_hFile);
-        m_hFile = nullptr;
-        m_hMapping = nullptr;
-        m_lpBaseAddress = nullptr;
-      }
+      m_fileView.close();
 
       closeHandle();
     }

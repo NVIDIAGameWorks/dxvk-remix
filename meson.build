@@ -306,6 +306,7 @@ endif
 glsl_compiler = find_program('external/glslangvalidator/glslangValidator')
 slang_compiler = find_program('external/slang/slangc')
 spirv_val = find_program('external/spirv_tools/spirv-val')
+shader_blob_compress = find_program('external/shader_blob_compress/bin/shader_blob_compress')
 python_interpreter = find_program('python3', 'python')
 shader_compile_script = join_paths(global_src_root_norm, 'scripts-common/compile_shaders.py')
 
@@ -360,7 +361,7 @@ rtx_shaders_command_arguments = [
   # See this for more info: https://mesonbuild.com/Reference-manual_returned_external_program.html#external_programfull_path
   '-glslang', fs.as_posix(glsl_compiler.full_path()),
   '-slangc', fs.as_posix(slang_compiler.full_path()),
-  '-spirvval', fs.as_posix(spirv_val.full_path()),
+  '-spirvtools', fs.as_posix(fs.parent(spirv_val.full_path())),
   '-input', rtx_shader_source_directory,
   '-include', shader_directory,
   '-include', rtxdi_include_path_string,
@@ -374,6 +375,12 @@ rtx_shaders_command_arguments = [
 if get_option('buildtype').startswith('debug')
   # Note: Append -debug to the argument list for debug-esque builds
   rtx_shaders_command_arguments += [ '-debug' ]
+else
+  if get_option('minify_shaders') == 'basic'
+    rtx_shaders_command_arguments += [ '-minify', '0' ]
+  elif get_option('minify_shaders') == 'full'
+    rtx_shaders_command_arguments += [ '-minify', '1' ]
+  endif
 endif
 
 # Note: Make a copy of the command arguments up to this point for the runtime shader recompilation system as it requires a slightly
@@ -394,6 +401,22 @@ if get_option('enable_shader_debug_info')
 
   add_global_arguments('/DREMIX_SHADER_DEBUG_INFO_PATH="' + rtx_shader_debug_output_directory + '"', language : 'cpp')
   vs_project_defines += 'REMIX_SHADER_DEBUG_INFO_PATH="' + rtx_shader_debug_output_directory + '";'
+endif
+
+package_shaders = get_option('package_shaders') and not get_option('buildtype').startswith('debug')
+compress_packaged_shaders = package_shaders and get_option('compress_packaged_shaders')
+embed_shader_package = package_shaders and get_option('embed_shader_package')
+
+if package_shaders
+  # Note: The package header has to be written to the custom target's declared output path rather than next to the compiled
+  # shaders, otherwise Ninja has no edge producing it and the sources including it rebuild one build later than they should.
+  rtx_shaders_command_arguments += [ '-package', '@OUTPUT0@', '-packageheader', '@OUTPUT1@' ]
+  if compress_packaged_shaders
+    rtx_shaders_command_arguments += [ '-blobcompress', fs.as_posix(shader_blob_compress.full_path()) ]
+  endif
+
+  add_global_arguments('/DRTX_USE_PACKAGED_SHADERS', language : 'cpp')
+  vs_project_defines += 'RTX_USE_PACKAGED_SHADERS;'
 endif
 
 # Runtime Shader Recompilation Definitions
@@ -802,6 +825,14 @@ if dxvk_is_ninja or dxvk_is_woa_ec
     if enable_sentry == true
       install_data(join_paths(sentry_bin_path, 'crashpad_handler.exe'), install_dir : output_path, install_tag: target_suffix)
       install_data(join_paths(sentry_bin_path, 'crashpad_wer.dll'), install_dir : output_path, install_tag: target_suffix)
+    endif
+
+    # Note: An embedded package lives inside the DLL, so there is no file to install.
+    if package_shaders and not embed_shader_package
+      meson.add_install_script(
+        join_paths(global_src_root_norm, 'scripts-common/install_file_in_dir.bat'),
+        rtx_shaders[0].full_path(), output_path,
+        install_tag : target_suffix)
     endif
 
     if src_exe != ''

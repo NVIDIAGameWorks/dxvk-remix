@@ -48,6 +48,7 @@ public:
     Mods,
     Captures,
     Logs,
+    Remix,
     kNumIds
   };
 private:
@@ -65,7 +66,8 @@ private:
   static inline const std::array<PathSpec,kNumIds> s_pathSpecs = {
     PathSpec{ Mods,     join(".", "rtx-remix", "mods"),     "DEFAULT_MODS_DIR"  },
     PathSpec{ Captures, join(".", "rtx-remix", "captures"), "DXVK_CAPTURE_PATH" },
-    PathSpec{ Logs,     join(".", "rtx-remix", "logs"),     "DXVK_LOG_PATH"     }
+    PathSpec{ Logs,     join(".", "rtx-remix", "logs"),     "DXVK_LOG_PATH"     },
+    PathSpec{ Remix,    join(".", "rtx-remix"), "" }
   };
 
   static bool s_bInit;
