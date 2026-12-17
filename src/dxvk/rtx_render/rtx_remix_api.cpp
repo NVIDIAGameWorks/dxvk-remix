@@ -37,6 +37,7 @@
 #include "rtx_texture_manager.h"
 
 #include <remix/remix_c.h>
+#include "rtx_remix_api_buffer.h"
 #include "rtx_remix_pnext.h"
 
 #include "../dxvk_image.h"
@@ -2164,36 +2165,41 @@ namespace {
   remixapi_ErrorCode REMIXAPI_CALL remixapi_SetConfigVariable(
     const char* key,
     const char* value) {
-    std::lock_guard lock { s_mutex };
-
     if (!key || key[0] == '\0' || !value) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
 
-    std::string strKey = std::string{ key };
+    switch (dxvk::RtxOptionManager::setValueFromString(std::string{ key }, std::string{ value })) {
+    case dxvk::DynamicOptionResult::Success:
+      return REMIXAPI_ERROR_CODE_SUCCESS;
+    case dxvk::DynamicOptionResult::InvalidArgument:
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    default:
+      return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+    }
+  }
 
-    dxvk::RtxOptionImpl* option = dxvk::RtxOptionImpl::getOptionByFullName(strKey);
-    if (!option || option->isDynamic()) {
-      switch (dxvk::RtxOptionManager::queueDynamicValue(strKey, value)) {
-      case dxvk::DynamicOptionResult::Success:
-        return REMIXAPI_ERROR_CODE_SUCCESS;
-      case dxvk::DynamicOptionResult::InvalidArgument:
-        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
-      default:
-        return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
-      }
+  remixapi_ErrorCode REMIXAPI_CALL remixapi_GetConfigVariableResolved(
+    remixapi_ConfigVariableResolvedInfo* inout_info) {
+    if (!inout_info || inout_info->sType != REMIXAPI_STRUCT_TYPE_CONFIG_VARIABLE_RESOLVED_INFO ||
+        !inout_info->key || inout_info->key[0] == '\0') {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    if (!dxvk::RtxOptionImpl::isInitialized()) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
     }
 
-    dxvk::Config newSetting;
-    newSetting.setOptionMove(std::move(strKey), std::string{ value });
-    {
-      // readOption() writes the option's layer values and the global dirty-option map, which the CS thread
-      // reads and clears under this mutex in RtxOptionManager::applyPendingValues(). Lock order: s_mutex first.
-      std::lock_guard<std::mutex> optionLock(dxvk::RtxOptionImpl::getUpdateMutex());
-      option->readOption(newSetting, dxvk::RtxOptionLayer::getUserLayer());
+    std::string value;
+    switch (dxvk::RtxOptionManager::getResolvedValueAsString(inout_info->key, value)) {
+    case dxvk::DynamicOptionResult::Success:
+      break;
+    case dxvk::DynamicOptionResult::InvalidArgument:
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    default:
+      return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
     }
 
-    return REMIXAPI_ERROR_CODE_SUCCESS;
+    return dxvk::copyTextToBuffer(value, inout_info->value, &inout_info->valueSize);
   }
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_AcquireConfigLayer(
@@ -2931,8 +2937,9 @@ extern "C"
       interf.ReleaseConfigLayer = remixapi_ReleaseConfigLayer;
       interf.CreateTextureFromMemory = remixapi_CreateTextureFromMemory;
       interf.UpdateTextureFromMemory = remixapi_UpdateTextureFromMemory;
+      interf.GetConfigVariableResolved = remixapi_GetConfigVariableResolved;
     }
-    static_assert(sizeof(interf) == 304, "Add/remove function registration");
+    static_assert(sizeof(interf) == 39 * sizeof(void*), "Add/remove function registration");
 
     remixapi_version::writeClientInterface(interf, info->version, out_result);
     return REMIXAPI_ERROR_CODE_SUCCESS;

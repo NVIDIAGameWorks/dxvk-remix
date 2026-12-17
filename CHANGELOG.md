@@ -11,9 +11,11 @@
 - Add Remix API UV bounds, which wrap texture coordinates inside a per-vertex atlas region, enabled with `rtx.materials.enableUvBoundsLooping`.
 - Add Remix API sky layers: dome lights and `Sky`-category instances are composited into the sky as layers, with per-dome `opacity` and `blendType`.
 - Add Remix API config layers: `AcquireConfigLayer` loads a conf file as an option layer, `SetConfigLayerBlending` blends it in, and `ReleaseConfigLayer` removes it, including through the 32-bit bridge.
+- Add `GetConfigVariableResolved` to read the current value of an option after layer blending, including through the 32-bit bridge.
 
 ### Changed
 
+- `SetConfigVariable` keeps writes made before startup, rejects values that fail to parse and lets the menus change runtime-only options after an API write. The bridge still sends writes one way.
 - Raise the Remix API to 0.7.0, a breaking change. Material and dome texture fields take texture handles instead of paths, `CreateMesh` generates the mesh handle and ignores `MeshInfo::hash`, and dome lights need `opacity` set to 1 to stay visible. See `documentation/RemixApiChangelog.md` for migration steps.
 
 ### Fixed

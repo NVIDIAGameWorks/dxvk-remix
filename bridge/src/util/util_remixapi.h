@@ -96,6 +96,15 @@ static_assert(sizeof(remixapi_TexturePatch) == (sizeof(void*) == 8 ? 32 : 28), "
 static_assert(sizeof(remixapi_TextureBatchEntry) == (sizeof(void*) == 8 ? 24 : 12), "recheck Bridge member list here");
 static_assert(sizeof(remixapi_TexturePatchInfo) == (sizeof(void*) == 8 ? 32 : 16), "recheck Bridge member list here");
 
+static_assert(sizeof(void*) != 8 || sizeof(remixapi_ConfigVariableResolvedInfo) == 40, "recheck Bridge member list here");
+static_assert(sizeof(void*) != 4 || sizeof(remixapi_ConfigVariableResolvedInfo) == 20, "recheck Bridge member list here");
+
+// Reserve four words for the request's UID, key length, buffer flag and capacity.
+// A contiguous string can skip up to its own size when the ring wraps.
+constexpr size_t getMaxConfigStringSize(size_t ringWords) {
+  return ringWords > 4 ? (ringWords - 4) / 2 * sizeof(uint32_t) : 0;
+}
+
 struct AnyInfoPrototype {
   remixapi_StructType sType;
   void* pNext;

@@ -118,8 +118,8 @@ namespace rtx_option_dynamic_test {
   }
 
   void expectQueue(const std::string& key, const std::string& value, DynamicOptionResult expected) {
-    const DynamicOptionResult result = RtxOptionManager::queueDynamicValue(key, value);
-    TEST_ASSERT(result == expected, "queueDynamicValue(" << key << ", '" << value << "') returned " << static_cast<int>(result));
+    const DynamicOptionResult result = RtxOptionManager::setValueFromString(key, value);
+    TEST_ASSERT(result == expected, "setValueFromString(" << key << ", '" << value << "') returned " << static_cast<int>(result));
   }
 
   // ============================================================================
@@ -447,18 +447,30 @@ namespace rtx_option_dynamic_test {
 
     const RtxOptionImpl::RtxOptionMapSnapshot held = RtxOptionImpl::getGlobalOptionMap();
     const size_t heldSize = held->size();
-    std::thread worker([] {
+    std::atomic<bool> registered { false };
+    std::thread worker([&registered] {
       RtxOptionManager::registerDynamicNamespace(makeNamespace("rtx.dyntest.conc.", OptionType::Int, "0"));
-      RtxOptionManager::queueDynamicValue("rtx.dyntest.conc.q", "1");
-      RtxOptionManager::queueDynamicValue("rtx.dyntest.conc.q", "5");
+      registered = true;
+      RtxOptionManager::setValueFromString("rtx.dyntest.conc.q", "1");
+      RtxOptionManager::setValueFromString("rtx.dyntest.conc.q", "5");
     });
     // Iterating the held snapshot while the worker publishes must stay valid.
     size_t iterated = 0;
     for (const auto& entry : *held) {
       iterated += entry.second != nullptr ? 1 : 0;
     }
+
+    std::string text;
+    DynamicOptionResult result;
+    do {
+      result = RtxOptionManager::getResolvedValueAsString("rtx.dyntest.conc.k", text);
+    } while (result == DynamicOptionResult::NotOwned && !registered);
     worker.join();
 
+    TEST_ASSERT(result == DynamicOptionResult::NotOwned || (result == DynamicOptionResult::Success && text == "9"),
+                "overlapping read returned " << text << " for a key configured as 9");
+    TEST_ASSERT(RtxOptionManager::getResolvedValueAsString("rtx.dyntest.conc.k", text) == DynamicOptionResult::Success && text == "9",
+                "read after registration should return the configured value");
     TEST_ASSERT(iterated == heldSize && held->size() == heldSize, "held snapshot is immutable");
     const XXH64_hash_t hash = StringToXXH64(std::string("rtx.dyntest.conc.k"), 0);
     TEST_ASSERT(held->find(hash) == held->end(), "held snapshot does not see new option");

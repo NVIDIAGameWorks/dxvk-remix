@@ -105,7 +105,7 @@ namespace dxvk {
       static std::mutex mutex;
       return mutex;
     }
-    static bool isInitialized() { return s_isInitialized; }
+    static bool isInitialized() { return s_isInitialized.load(std::memory_order_acquire); }
     
     // Register an option in the global registry (called during construction)
     // Returns true if registration succeeded, false if an option with the same hash already exists
@@ -119,10 +119,12 @@ namespace dxvk {
     static RtxOptionImpl* getOptionByFullName(const std::string& fullName);
     
     // Called by RtxOptions during initialization
-    static void setInitialized(bool initialized) { s_isInitialized = initialized; }
+    static void setInitialized(bool initialized) { s_isInitialized.store(initialized, std::memory_order_release); }
 
   private:
-    static bool s_isInitialized;
+    // Is atomic because Remix API calls read it from application threads while Startup sets it.
+    // A reader that sees true also sees the layers that were loaded before it was set.
+    static std::atomic<bool> s_isInitialized;
     // Set once any reader has taken a snapshot; after that, registration must copy the map. Guarded by the snapshot mutex.
     static bool s_registryShared;
 
@@ -219,6 +221,10 @@ namespace dxvk {
     // Public helper methods - used by documentation and layer management
     const GenericValue* getGenericValue(const RtxOptionLayer* layer) const;
     std::string genericValueToString(const GenericValue& value) const;
+    static std::string genericValueToString(OptionType type, const GenericValue& value);
+    // Parses conf-file text with the Config parsers.
+    // Returns false when the text does not parse, in which case value may be partly written.
+    static bool parseValue(OptionType type, const std::string& text, GenericValue& value);
     std::string getResolvedValueAsString() const;
     const GenericValue& getResolvedValue() const { tagInvalidationScope(); return m_resolvedValue; }
     
@@ -228,7 +234,6 @@ namespace dxvk {
     
     // Layer value operations
     void readOptionLayer(const RtxOptionLayer& optionLayer);
-    void readOption(const Config& options, const RtxOptionLayer* layer);
     bool loadFromEnvironmentVariable(const RtxOptionLayer* envLayer, std::string* outValue = nullptr);
     void disableLayerValue(const RtxOptionLayer* layer);
     void updateLayerBlendStrength(const RtxOptionLayer& optionLayer);

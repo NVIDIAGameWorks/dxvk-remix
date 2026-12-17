@@ -244,6 +244,7 @@ tests += exe
 exe = executable('test_config_layer_api',  files('test_config_layer_api.cpp'),
   include_directories : [ test_include_path, remix_api_include_path ], dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ] , win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_config_layer_api', exe, env: test_env)
+test('test_config_menu_api', exe, args: ['--menu'], env: test_env, suite: 'gpu', timeout: 120)
 tests += exe
 
 exe = executable('test_f16tof32',  files('test_f16tof32.cpp'),  include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])

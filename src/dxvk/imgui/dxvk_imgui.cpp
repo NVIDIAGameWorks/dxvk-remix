@@ -4015,7 +4015,11 @@ namespace dxvk {
 
     ImGui::NewFrame();
 
-    update(ctx);
+    {
+      // The menus read and edit layer values without the update mutex, so API writes wait for them.
+      std::lock_guard<std::mutex> apiWriteLock(RtxOptionManager::getApiWriteMutex());
+      update(ctx);
+    }
 
     ImGui_ImplDxvk::RenderDrawData(ImGui::GetDrawData(), ctx.ptr(), surfaceSize.width, surfaceSize.height);
   }

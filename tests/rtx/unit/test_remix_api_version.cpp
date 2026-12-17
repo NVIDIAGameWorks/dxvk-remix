@@ -86,6 +86,7 @@ namespace dxvk {
     constexpr size_t kPreConfigLayerInterfaceBytes = offsetof(remixapi_Interface, AcquireConfigLayer);
     constexpr size_t kPreTextureFromMemoryInterfaceBytes = offsetof(remixapi_Interface, CreateTextureFromMemory);
     constexpr size_t kPreUpdateInterfaceBytes = offsetof(remixapi_Interface, UpdateTextureFromMemory);
+    constexpr size_t kPreResolvedConfigInterfaceBytes = offsetof(remixapi_Interface, GetConfigVariableResolved);
 
     void testCompatibilityRule() {
       using remixapi_version::isClientVersionCompatible;
@@ -116,6 +117,7 @@ namespace dxvk {
         const size_t expected = patch < 1 ? kPreConfigLayerInterfaceBytes
                               : patch < 2 ? kPreTextureFromMemoryInterfaceBytes
                               : patch < 3 ? kPreUpdateInterfaceBytes
+                              : patch < 4 ? kPreResolvedConfigInterfaceBytes
                               : kCurrentInterfaceBytes;
         require(clientInterfaceSize(version) == expected, "clientInterfaceSize matches the client's patch");
       }
@@ -130,6 +132,7 @@ namespace dxvk {
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(0, 7, 0), kPreConfigLayerInterfaceBytes, "0.7.0 client keeps its canary");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(0, 7, 1), kPreTextureFromMemoryInterfaceBytes, "0.7.1 client keeps its canary");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(0, 7, 2), kPreUpdateInterfaceBytes, "0.7.2 client keeps its canary");
+    testClientInterfaceSize(REMIXAPI_VERSION_MAKE(0, 7, 3), kPreResolvedConfigInterfaceBytes, "0.7.3 client keeps its canary");
     testClientInterfaceSize(kRuntimeVersion, kCurrentInterfaceBytes, "client at the runtime's version");
     testClientInterfaceSize(kRuntimeVersion + 1, kCurrentInterfaceBytes, "client with a newer patch");
 
