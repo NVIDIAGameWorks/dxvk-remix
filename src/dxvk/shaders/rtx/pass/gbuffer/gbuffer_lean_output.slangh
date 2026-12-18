@@ -267,7 +267,9 @@ void storeLayerTransmittance(uvec2 pixelCoordinate, vec3 attenuation)
     return;
   }
 
-  SparseLayerTransmittance[pixelCoordinate] = saturate(calcBt709Luminance(attenuation));
+  // With RR's color before transparency guide the attenuation passed in doesn't have the attenuation of the foreground layers so it needs to be added back here
+  // The read here is better than keeping it in live state which is pushing register usage high enough to drop warps per SM
+  SparseLayerTransmittance[pixelCoordinate] = saturate(calcBt709Luminance(attenuation * loadForegroundAttenuation(pixelCoordinate)));
 }
 
 // Writes the values a primary ray miss leaves behind, where the full pass writes its RR guides for a miss.

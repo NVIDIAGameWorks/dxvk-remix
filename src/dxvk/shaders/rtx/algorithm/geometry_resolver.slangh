@@ -2477,7 +2477,11 @@ void geometryResolverVertex(
         translucentSurfaceMaterial);
     }
 
-    geometryResolverState.attenuation *= volumeTransmittance;
+    // RR's color before transparency guide keeps the camera medium out of the attenuation so the medium is applied below
+    if (!cb.writeColorBeforeTransparencyGuide)
+    {
+      geometryResolverState.attenuation *= volumeTransmittance;
+    }
     // The sky is infinitely distant, also behind a surface that fades into it.
     geometryResolverState.skyAttenuation *= translucentSurfaceMaterialEvalInfiniteVolumeTransmittance(
       translucentSurfaceMaterial);
@@ -2507,10 +2511,20 @@ void geometryResolverVertex(
 #endif
   }
 
+  // The camera medium's transmittance when attenuation leaves it out
+  f16vec3 cameraMediumAttenuation = f16vec3(1.0f);
+  if (cb.writeColorBeforeTransparencyGuide && cb.startInMediumMaterialIndex != SURFACE_INDEX_INVALID)
+  {
+    const TranslucentSurfaceMaterial mediumMaterial = translucentSurfaceMaterialCreate(surfaceMaterials[cb.startInMediumMaterialIndex]);
+    cameraMediumAttenuation = f16vec3(rayInteractionHasHit(rayInteraction)
+      ? translucentSurfaceMaterialEvalVolumeTransmittance(mediumMaterial, geometryResolverState.accumulatedHitDistance)
+      : translucentSurfaceMaterialEvalInfiniteVolumeTransmittance(mediumMaterial));
+  }
+
   // Handle attenuation and emissive radiance from the Resolve function
 
   // Note: Emissive radiance handled first so objects with opacity do not attenuate themselves.
-  geometryResolverState.radiance += emissiveRadiance * geometryResolverState.attenuation;
+  geometryResolverState.radiance += emissiveRadiance * geometryResolverState.attenuation * cameraMediumAttenuation;
   geometryResolverState.attenuation *= radianceAttenuation;
 
   // The sky sees this segment without the attenuation of its additive layers.
@@ -2554,6 +2568,25 @@ void geometryResolverVertex(
   if (!GBUFFER_FEATURE_LEAN)
   {
     PrimarySkyAttenuation[geometryResolverState.pixelCoordinate] = packAttenuation(geometryResolverState.skyAttenuation);
+
+    // The foreground radiance is what the layers in front of the first surface emit and let through
+    // This excludes the first opaque surface's own emission because that gets added later
+    if (cb.writeColorBeforeTransparencyGuide ||
+        (cb.viewDistanceArgs.distanceMode == viewDistanceModeCoherentNoiseSmoothPrimary && rayInteractionHasHit(rayInteraction)))
+    {
+      const vec3 foreground = geometryResolverState.radiance;
+      PrimaryForegroundRadiance[geometryResolverState.pixelCoordinate] = vec4(foreground, 0.0f);
+    }
+
+    if (cb.writeColorBeforeTransparencyGuide)
+    {
+      // Leave the camera medium out of the foreground (belongs to the background)
+      PrimaryForegroundAttenuation[geometryResolverState.pixelCoordinate] = packAttenuation(geometryResolverState.attenuation);
+
+      // Composite needs the surfaces behind the foreground without them being attenuated
+      geometryResolverState.radiance = vec3(0.0f);
+      geometryResolverState.attenuation = cameraMediumAttenuation;
+    }
   }
 
   // Output a miss
@@ -2601,13 +2634,6 @@ void geometryResolverVertex(
     }
 
     return;
-  }
-
-  // Keep the foreground before adding the first surface's own emission or following its PSR rays.
-  if (!GBUFFER_FEATURE_LEAN && cb.viewDistanceArgs.distanceMode == viewDistanceModeCoherentNoiseSmoothPrimary)
-  {
-    const vec3 foreground = geometryResolverState.radiance;
-    ViewDistanceForeground[geometryResolverState.pixelCoordinate] = packSharedExponent(foreground.r, foreground.g, foreground.b);
   }
 
   // Coverage follows the initial camera hit, before PSR replaces its geometry.
@@ -3636,7 +3662,7 @@ void geometryPSRResolverVertex(
     bool hasPortalThis = geometryPSRResolverState.portalSpace != PORTAL_SPACE_NONE;
     const float minAttenuation = 0.2f;
 
-    if (calcBt709Luminance(geometryPSRResolverState.attenuation) > minAttenuation &&
+    if (calcBt709Luminance(geometryPSRResolverState.attenuation * loadForegroundAttenuation(pixelCoordinate)) > minAttenuation &&
         (!hasRefractionThis || (materialType != surfaceMaterialTypeRayPortal && hasPortalThis)))
     {
       // Note: Virtual hit distance and motion account for the ray traversing ray portals and PSR interactions.
@@ -4823,7 +4849,7 @@ void geometryPSRResolverPass(ivec2 pixelCoordinate, bool isTransmissionPSR) {
   {
     // Capture the transmission entering RR's guide path before surfaces behind the glass attenuate it.
     const bool validGlass = geometryPSRResolverState.isValid && (psrData.mediumMaterialIndexAndGeometryFlags & kRenderTargetPSRData) == 0;
-    const float transmittance = saturate(calcBt709Luminance(geometryPSRResolverState.attenuation));
+    const float transmittance = saturate(calcBt709Luminance(geometryPSRResolverState.attenuation * loadForegroundAttenuation(pixelCoordinate)));
     SparsePsrTransmittance[pixelCoordinate] = validGlass ? lerp(kMinEncodedPsrTransmittance, 1.0f, transmittance) : 0.0f;
   }
 

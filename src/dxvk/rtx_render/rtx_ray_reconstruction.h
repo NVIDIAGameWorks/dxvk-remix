@@ -78,6 +78,9 @@ namespace dxvk {
                  "Adds animated water surfaces to the disocclusion mask, making DLSS Ray Reconstruction discard their temporal history every frame.\n"
                  "This suppresses ghosting from the water's per-frame normal variation, but can introduce shimmering on objects seen through or near the water, so it is disabled by default.\n"
                  "Enable it for content whose animated water ghosts noticeably.");
+    RTX_OPTION("rtx.rayreconstruction", bool, enableColorBeforeTransparencyGuide, true,
+               "Provides a copy of the frame without particles and other transparent layers in front of the first opaque surface.\n"
+               "This helps to keep moving particles visible while reducing particle ghosting.");
     RTX_OPTION_ARGS("rtx.rayreconstruction", RayReconstructionPreset, preset, RayReconstructionPreset::Default,
                     "Render preset for Ray Reconstruction. Default = 0 (DLSS picks the best preset), D = 4, E = 5, F = 6.",
                     args.environment = "RTX_RAY_RECONSTRUCTION_PRESET",

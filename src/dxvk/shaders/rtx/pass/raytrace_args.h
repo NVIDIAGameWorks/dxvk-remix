@@ -457,6 +457,8 @@ struct RaytraceArgs {
   // Also gate secondary normal and virtual motion vector, which NRD is the only consumer of.
   uint writeSecondaryDenoisingGuides;
   uint writePrimaryVirtualMotionVector;
+  // Only needed when color before transparency guide is enabled for RR
+  uint writeColorBeforeTransparencyGuide;
 
   uint enableRtxdiBestLightJitter;
 

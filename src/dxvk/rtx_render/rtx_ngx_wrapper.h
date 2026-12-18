@@ -285,6 +285,7 @@ namespace dxvk {
       const Resources::Resource* pRoughness;
       const Resources::Resource* pHitDistance;
       const Resources::Resource* pDisocclusionMask;
+      const Resources::Resource* pColorBeforeTransparency;
     };
 
     struct NGXSettings {

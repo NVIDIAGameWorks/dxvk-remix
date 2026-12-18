@@ -436,7 +436,11 @@ namespace dxvk
       DownscaledOutput m_downscaled;
 
       // Each resource below is freed by its own release function, which decides whether a resize frees it.
-      Resource m_viewDistanceForeground;
+      // Radiance and attenuation of the transparent surfaces in front of the first opaque surface
+      Resource m_primaryForegroundRadiance;
+      Resource m_primaryForegroundAttenuation;
+      // Buffer for the composited color without the layers of transparent surfaces which RR reads as its color before the transparency guide
+      Resource m_colorBeforeTransparency;
 
       // Unaliased AOV textures survive until the post-render copies.
       Resource m_primaryWorldPositionRaw;   // VK_FORMAT_R32G32B32A32_SFLOAT: xyz world hit + w=1

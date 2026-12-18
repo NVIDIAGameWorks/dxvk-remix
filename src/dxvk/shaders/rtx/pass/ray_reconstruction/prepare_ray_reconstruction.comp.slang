@@ -37,6 +37,9 @@ Texture2D<uint> PrimaryAttenuation;
 layout(rgba16, binding = RAY_RECONSTRUCTION_PRIMARY_VIRTUAL_WORLD_SHADING_NORMAL_INPUT)
 Texture2D<float4> PrimaryVirtualWorldNormalPerceptualRoughness;
 
+layout(binding = RAY_RECONSTRUCTION_PRIMARY_FOREGROUND_ATTENUATION_INPUT)
+Texture2D<uint> PrimaryForegroundAttenuation;
+
 layout(binding = RAY_RECONSTRUCTION_SECONDARY_ALBEDO_INPUT)
 Texture2D<float4> SecondaryAlbedo;
 
@@ -253,6 +256,14 @@ void preprocessInputsForRR(uint2 pixelCoordinate)
       // NV-DXVK start: Decode HDR attenuation before deriving RR color guides.
       secondaryAttenuation = vec4(unpackAttenuation(SecondaryAttenuation[pixelCoordinate]), 1.0);
       // NV-DXVK end
+    }
+
+    // RR's color before transparency guide leaves the transparent layers in front of the first opaque surface out of the stored attenuation
+    if (cb.writeColorBeforeTransparencyGuide)
+    {
+      const vec4 foregroundAttenuation = vec4(unpackAttenuation(PrimaryForegroundAttenuation[pixelCoordinate]), 1.0);
+      primaryAttenuation *= foregroundAttenuation;
+      secondaryAttenuation *= foregroundAttenuation;
     }
 
     // Normalize attenuation to get the color tinting without any dimmming

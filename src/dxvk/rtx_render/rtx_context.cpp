@@ -1609,6 +1609,10 @@ namespace dxvk {
     constants.enableDLSSRR = useRR;
     constants.setLogValueForDisocclusionMaskForDLSSRR = DxvkRayReconstruction::enableDisocclusionMaskBlur();
     constants.invalidateHistoryForAnimatedWater = DxvkRayReconstruction::invalidateHistoryForAnimatedWater();
+    const auto& guideDebugView = m_common->metaDebugView();
+    constants.writeColorBeforeTransparencyGuide = useRR && rtOutput.m_colorBeforeTransparency.isValid()
+      && !RtxOptions::useDenoiserReferenceMode()
+      && !(guideDebugView.isActive() && guideDebugView.shouldRunDispatchPostCompositePass());
 
     // The denoising normals are consumed only by NRD. dispatchDenoise reads these back rather than
     // recomputing the condition, so the GBuffer never writes a guide nothing will read.
