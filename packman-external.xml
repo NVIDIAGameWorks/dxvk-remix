@@ -18,7 +18,7 @@
         <package name="rtx-remix-reflex" version="1" />
     </dependency>
     <dependency name="rtxio" linkPath="external/rtxio">
-        <package name="rtx-remix-rtxio" version="0.6.39557084" />
+        <package name="rtx-remix-rtxio" version="0.6.39757578" />
     </dependency>
     <dependency name="glslangvalidator" linkPath="external/glslangvalidator">
         <package name="rtx-remix-glslangvalidator" version="main-tot-2bfc7ca" />
