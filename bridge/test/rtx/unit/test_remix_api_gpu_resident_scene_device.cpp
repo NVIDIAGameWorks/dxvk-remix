@@ -43,6 +43,13 @@
 //          The panel shows the texture only if the second handle kept it loaded.
 // With --defaultScene, test_remix_api_runtime_app.py sets REMIX_TEST_DEFAULT_SCENE and leaves rtx.gpuResidentScene disabled.
 // The app then draws only the two retained-light panels of row 2, with DrawInstance every frame.
+// It also tests remixapi_LightInfo.flags with spot lights from CreateLight and DrawLightInstance:
+//   Row 0: three walls, each lit by a spot light, with a small blocker in front of it.
+//          A player-model blocker shadows the wall of a light without flags.
+//          It casts no shadow from a light with the NO_PLAYER_MODEL_SHADOW flag.
+//          An ordinary blocker still shadows the wall of that light.
+//   Row 1: a green player-model panel that a light with the flag still lights.
+// The blockers are above the camera's view of the probed wall centers.
 // Every mesh has hash 0. A third panel mesh is created and destroyed before the first frame,
 // so the lit panel also shows that the runtime gave the meshes distinct handles.
 // Both modes also create a texture from a missing file and destroy it.
@@ -383,6 +390,15 @@ namespace {
     return m;
   }
 
+  struct ShadowScene {
+    remixapi_MeshHandle wall = nullptr;
+    remixapi_MeshHandle blocker = nullptr;
+    remixapi_MeshHandle playerPanel = nullptr;
+    remixapi_MaterialHandle diffuse = nullptr;
+    remixapi_MaterialHandle green = nullptr;
+    std::vector<remixapi_LightHandle> lights;
+  };
+
   struct Scene {
     remixapi_MeshHandle retained = nullptr;
     remixapi_MeshHandle moved = nullptr;
@@ -408,6 +424,7 @@ namespace {
     remixapi_SceneLightHandle removedLight = nullptr;
     remixapi_ConfigLayerHandle layer = nullptr;
     remixapi_ConfigLayerHandle sameLayer = nullptr;
+    ShadowScene shadow;
   };
 
   // Acquires the layer twice, which gives two handles to one runtime layer, and blends it in fully.
@@ -515,6 +532,100 @@ namespace {
     return diffuse;
   }
 
+  constexpr float kBlockerScale = 0.4f;
+  constexpr remixapi_InstanceCategoryFlags kPlayerModel = REMIXAPI_INSTANCE_CATEGORY_BIT_THIRD_PERSON_PLAYER_MODEL;
+
+  Vec3 offset(const Vec3& v, const float y, const float z) {
+    return { v.x, v.y + y, v.z + z };
+  }
+
+  // A spot light 1.8 above and 3 in front of a wall, aimed at the wall's center.
+  remixapi_LightHandle createSpotLight(const Vec3& wall, const remixapi_LightInfoFlags flags, const uint64_t hash) {
+    const Vec3 position = offset(wall, 1.8f, -3.0f);
+    const float length = std::sqrt(1.8f * 1.8f + 3.0f * 3.0f);
+    remixapi_LightInfoSphereEXT sphere = {};
+    sphere.sType = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_SPHERE_EXT;
+    sphere.position = { position.x, position.y, position.z };
+    sphere.radius = 0.25f;
+    sphere.shaping_hasvalue = true;
+    sphere.shaping_value.direction = { 0.0f, -1.8f / length, 3.0f / length };
+    sphere.shaping_value.coneAngleDegrees = 25.0f;
+    sphere.shaping_value.coneSoftness = 0.05f;
+    sphere.volumetricRadianceScale = 1.0f;
+    remixapi_LightInfo info = makeLightInfo(sphere, { 600.0f, 600.0f, 600.0f });
+    info.hash = hash;
+    info.flags = flags;
+    remixapi_LightHandle light = nullptr;
+    checkStatus(g_remix.CreateLight(&info, &light), "CreateLight(spot)");
+    return light;
+  }
+
+  remixapi_InstanceInfo makeShadowInstanceInfo(const remixapi_MeshHandle mesh, const Vec3& position, const float scale,
+                                               const remixapi_InstanceCategoryFlags categoryFlags) {
+    remixapi_InstanceInfo info = makeInstanceInfo(mesh, position);
+    for (int axis = 0; axis < 3; ++axis) {
+      info.transform.matrix[axis][axis] = scale;
+    }
+    info.categoryFlags = categoryFlags;
+    return info;
+  }
+
+  void createShadowScene(ShadowScene& shadow) {
+    const remixapi_MaterialHandle diffuse = createDiffuseMaterial();
+    remixapi_MaterialInfoOpaqueEXT greenOpaque = makeOpaque({ 0.1f, 0.8f, 0.1f });
+    const remixapi_MaterialInfo greenInfo = makeMaterialInfo(greenOpaque);
+    checkStatus(g_remix.CreateMaterial(&greenInfo, &shadow.green), "CreateMaterial(green)");
+    shadow.diffuse = diffuse;
+    shadow.wall = createPanel(diffuse);
+    shadow.blocker = createPanel(diffuse);
+    shadow.playerPanel = createPanel(shadow.green);
+
+    constexpr remixapi_LightInfoFlags kNoPlayerShadow = REMIXAPI_LIGHT_INFO_FLAG_BIT_NO_PLAYER_MODEL_SHADOW;
+    shadow.lights.push_back(createSpotLight(panelCenter(0, 0), 0, 0x5348414430));
+    shadow.lights.push_back(createSpotLight(panelCenter(1, 0), kNoPlayerShadow, 0x5348414431));
+    shadow.lights.push_back(createSpotLight(panelCenter(2, 0), kNoPlayerShadow, 0x5348414432));
+
+    // A narrow cone keeps this light off the dark panel of row 2.
+    remixapi_LightInfoSphereEXT sphere = makePanelSphere(panelCenter(1, 1));
+    sphere.shaping_hasvalue = true;
+    sphere.shaping_value.direction = { 0.0f, 0.0f, 1.0f };
+    sphere.shaping_value.coneAngleDegrees = 30.0f;
+    sphere.shaping_value.coneSoftness = 0.05f;
+    remixapi_LightInfo info = makeLightInfo(sphere, { 80.0f, 80.0f, 80.0f });
+    info.hash = 0x5348414433;
+    info.flags = kNoPlayerShadow;
+    remixapi_LightHandle light = nullptr;
+    checkStatus(g_remix.CreateLight(&info, &light), "CreateLight(player panel)");
+    shadow.lights.push_back(light);
+  }
+
+  void drawShadowScene(const ShadowScene& shadow) {
+    for (int column = 0; column < 3; ++column) {
+      const Vec3 wall = panelCenter(column, 0);
+      const remixapi_InstanceInfo wallInfo = makeInstanceInfo(shadow.wall, wall);
+      checkStatus(g_remix.DrawInstance(&wallInfo), "DrawInstance(wall)");
+      const remixapi_InstanceInfo blockerInfo = makeShadowInstanceInfo(shadow.blocker, offset(wall, 0.9f, -1.5f), kBlockerScale,
+                                                                       column < 2 ? kPlayerModel : 0);
+      checkStatus(g_remix.DrawInstance(&blockerInfo), "DrawInstance(blocker)");
+    }
+    const remixapi_InstanceInfo playerInfo = makeShadowInstanceInfo(shadow.playerPanel, panelCenter(1, 1), 1.0f, kPlayerModel);
+    checkStatus(g_remix.DrawInstance(&playerInfo), "DrawInstance(player panel)");
+    for (const remixapi_LightHandle light : shadow.lights) {
+      checkStatus(g_remix.DrawLightInstance(light), "DrawLightInstance");
+    }
+  }
+
+  void destroyShadowScene(ShadowScene& shadow) {
+    for (const remixapi_LightHandle light : shadow.lights) {
+      checkStatus(g_remix.DestroyLight(light), "DestroyLight");
+    }
+    for (const remixapi_MeshHandle mesh : { shadow.wall, shadow.blocker, shadow.playerPanel }) {
+      checkStatus(g_remix.DestroyMesh(mesh), "DestroyMesh(shadow scene)");
+    }
+    checkStatus(g_remix.DestroyMaterial(shadow.green), "DestroyMaterial(green)");
+    checkStatus(g_remix.DestroyMaterial(shadow.diffuse), "DestroyMaterial(shadow diffuse)");
+  }
+
   void createScene(Scene& scene, const std::wstring& texturePath) {
     acquireLayers(scene, writeLayerConf());
 
@@ -531,6 +642,7 @@ namespace {
       scene.unlit = createPanel(diffuse);
       checkStatus(g_remix.DestroyMesh(createPanel(diffuse)), "DestroyMesh(same hash)");
       addLights(scene);
+      createShadowScene(scene.shadow);
       return;
     }
 
@@ -611,6 +723,7 @@ namespace {
       checkStatus(g_remix.DrawInstance(&lit), "DrawInstance(lit)");
       const remixapi_InstanceInfo unlit = makeInstanceInfo(scene.unlit, panelCenter(1, 2));
       checkStatus(g_remix.DrawInstance(&unlit), "DrawInstance(unlit)");
+      drawShadowScene(scene.shadow);
       return;
     }
     const remixapi_InstanceInfo frameLocal = makeInstanceInfo(scene.frameLocal, panelCenter(1, 1));
@@ -624,6 +737,7 @@ namespace {
       checkStatus(g_remix.DestroyMesh(scene.lit), "DestroyMesh(lit)");
       checkStatus(g_remix.DestroyMesh(scene.unlit), "DestroyMesh(unlit)");
       checkStatus(g_remix.DestroyMaterial(scene.materials[0]), "DestroyMaterial(diffuse)");
+      destroyShadowScene(scene.shadow);
       return;
     }
     scene.instances.push_back(scene.recreatedInstance);

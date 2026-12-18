@@ -81,7 +81,7 @@ DecodedPolymorphicLight decodePolymorphicLight(MemoryPolymorphicLight memoryPoly
   return decodedPolymorphicLight;
 }
 
-LightSample decodedPolymorphicLightSampleArea(
+LightSample decodedPolymorphicLightSampleShape(
   DecodedPolymorphicLight decodedPolymorphicLight, vec2 sampleCoordinates,
   MinimalSurfaceInteraction viewSurfaceInteraction)
 {
@@ -125,6 +125,16 @@ LightSample decodedPolymorphicLightSampleArea(
     default:
       return (LightSample)0;
   }
+}
+
+LightSample decodedPolymorphicLightSampleArea(
+  DecodedPolymorphicLight decodedPolymorphicLight, vec2 sampleCoordinates,
+  MinimalSurfaceInteraction viewSurfaceInteraction)
+{
+  LightSample lightSample = decodedPolymorphicLightSampleShape(decodedPolymorphicLight, sampleCoordinates, viewSurfaceInteraction);
+  lightSample.shadowExcludedRayMask = (decodedPolymorphicLight.data3.w >> lightFlagShadowExcludedRayMaskOffset) & lightFlagShadowExcludedRayMaskBits;
+
+  return lightSample;
 }
 
 LightSample memoryPolymorphicLightSampleArea(

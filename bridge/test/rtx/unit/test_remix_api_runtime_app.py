@@ -30,6 +30,8 @@ TREX_DIR = ".trex"
 SKIPPED_RUNTIME_EXTENSIONS = (".pdb", ".lib", ".exp")
 
 GPU_RESIDENT_CONF = "rtx.gpuResidentScene = True\n"
+# Makes the player-model panel of the default scene visible to the camera.
+DEFAULT_SCENE_CONF = "rtx.playerModel.enableInPrimarySpace = True\n"
 RTX_CONF = """rtx.bloom.enable = False
 rtx.autoExposure.enabled = False
 """
@@ -59,6 +61,13 @@ PROBES = [
 LIGHT_PROBES = [
     ("retained light updated by SceneLightUpdate", 0, 2, 0.0, 0.0, "green"),
     ("panel of a light removed by SceneLightRemove", 1, 2, 0.0, 0.0, "dark"),
+]
+# The default scene also checks the shadows of remixapi_LightInfo.flags.
+SHADOW_PROBES = [
+    ("wall behind a player-model blocker, light without flags", 0, 0, 0.0, 0.0, "shadowed"),
+    ("wall behind a player-model blocker, light with NO_PLAYER_MODEL_SHADOW", 1, 0, 0.0, 0.0, "lit"),
+    ("wall behind an ordinary blocker, light with NO_PLAYER_MODEL_SHADOW", 2, 0, 0.0, 0.0, "shadowed"),
+    ("player-model panel lit by a light with NO_PLAYER_MODEL_SHADOW", 1, 1, 0.0, 0.0, "green"),
 ]
 
 parser = argparse.ArgumentParser(allow_abbrev=False)
@@ -92,7 +101,7 @@ def deploy(run_dir, test_exe, client_dll, server_exe):
     with open(os.path.join(trex_dir, "bridge.conf"), "w") as conf:
         conf.write("exposeRemixApi = True\n")
     with open(os.path.join(run_dir, "rtx.conf"), "w") as conf:
-        conf.write(RTX_CONF if args.defaultScene else GPU_RESIDENT_CONF + RTX_CONF)
+        conf.write(DEFAULT_SCENE_CONF + RTX_CONF if args.defaultScene else GPU_RESIDENT_CONF + RTX_CONF)
 
 
 def remove_deployed_binaries(run_dir):
@@ -174,6 +183,10 @@ def matches(color, expectation):
     r, g, b = color
     if expectation == "dark":
         return max(color) < 0.1
+    if expectation == "lit":
+        return min(color) > 0.15
+    if expectation == "shadowed":
+        return max(color) < 0.05
     channels = {"red": (r, g, b), "green": (g, r, b), "blue": (b, r, g)}[expectation]
     return channels[0] > 0.25 and channels[0] > 2.0 * max(channels[1], channels[2])
 
@@ -185,7 +198,7 @@ def check_screenshot(run_dir):
         return False
     width, height, pixel = read_dds(max(screenshots, key=os.path.getmtime))
     passed = True
-    for name, column, row, offset_x, offset_y, expectation in (LIGHT_PROBES if args.defaultScene else PROBES + LIGHT_PROBES):
+    for name, column, row, offset_x, offset_y, expectation in (LIGHT_PROBES + SHADOW_PROBES if args.defaultScene else PROBES + LIGHT_PROBES):
         color = probe_color(width, height, pixel, column, row, offset_x, offset_y)
         ok = matches(color, expectation)
         passed = passed and ok

@@ -35,4 +35,6 @@ struct LightSample
   vec3 radiance;
   // Note: 32 bit floating point used to avoid precision issues with some kinds of sampling on lights.
   float solidAnglePdf;
+  // Shadow rays toward this sample skip these ray mask bits.
+  uint shadowExcludedRayMask;
 };

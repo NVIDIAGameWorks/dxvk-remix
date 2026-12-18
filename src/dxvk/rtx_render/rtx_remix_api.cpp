@@ -45,6 +45,7 @@
 #include "../../util/util_math.h"
 #include "../../util/util_remix_api_texture.h"
 #include "../../util/util_remix_api_version.h"
+#include "rtx/pass/instance_definitions.h"
 #include "../../util/util_vector.h"
 #include "../../util/util_pack.h"
 #include "../../util/util_string.h"
@@ -602,7 +603,7 @@ namespace {
       return RtLightShaping{};
     }
 
-    std::optional<RtLight> toRtLight(const remixapi_LightInfo& info) {
+    std::optional<RtLight> toRtLightShape(const remixapi_LightInfo& info) {
       if (auto src = pnext::find<remixapi_LightInfoUSDEXT>(&info)) {
         if (auto lightData = LightData::tryCreate(*src)) {
           return lightData->toRtLight();
@@ -682,6 +683,23 @@ namespace {
       // Note: Return an empty optional if the LightInfo struct does not contain a supported
       // LightInfo extension struct.
       return {};
+    }
+
+    std::optional<RtLight> toRtLight(const remixapi_LightInfo& info) {
+      std::optional<RtLight> rtLight = toRtLightShape(info);
+      if (rtLight.has_value()) {
+        const remixapi_LightInfoFlags flags = remixapi_version::clientLightInfoFlags(info, s_apiVersion);
+
+        uint32_t shadowExcludedRayMask = 0;
+        if (flags & REMIXAPI_LIGHT_INFO_FLAG_BIT_NO_PLAYER_MODEL_SHADOW) {
+          shadowExcludedRayMask |= OBJECT_MASK_ALL_PLAYER_MODEL;
+        }
+        if (flags & REMIXAPI_LIGHT_INFO_FLAG_BIT_NO_VIEW_MODEL_SHADOW) {
+          shadowExcludedRayMask |= OBJECT_MASK_ALL_VIEWMODEL;
+        }
+        rtLight->setShadowExcludedRayMask(shadowExcludedRayMask);
+      }
+      return rtLight;
     }
 
     // --
