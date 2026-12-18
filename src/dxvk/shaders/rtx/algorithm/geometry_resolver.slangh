@@ -2945,7 +2945,8 @@ void geometryResolverVertex(
 #ifdef WATER_SIM_SAMPLE
       // Water refracts at its simulated surface where that lies behind the flat hit (pomRayDistance, see resolve.slangh).
       // Crests in front of the flat hit keep the flat origin: the simulation has no mask, so a crest can lie over a prop.
-      sampledRay.origin += ray.direction * max(surfaceInteraction.pomRayDistance, 0.0f);
+      // Note: Troughs too shallow for the silhouette test keep it too, as no test keeps their origin out of the shore.
+      sampledRay.origin += ray.direction * (surfaceInteraction.pomRayDistance > cb.waterSimArgs.silhouetteMinOffset ? surfaceInteraction.pomRayDistance : 0.0f);
 #endif
 
       vec4 vectorTransform = quaternionMultiply(geometryResolverState.accumulatedRotation, surfaceMaterialInteractionTransmissionPSRSample.vectorTransform, true);
@@ -3292,7 +3293,13 @@ void geometryPSRResolverVertex(
       geometryPSRResolverState.rayMask & (OBJECT_MASK_OPAQUE | OBJECT_MASK_ALL_DYNAMIC), silhouetteRay);
     while (silhouetteQuery.Proceed()) {}
 
-    if (silhouetteQuery.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+    // A back face only marks the side of the solid when it belongs to the POM surface itself.
+    // Behind other geometry, such as a floor that meets a wall, the space past it can be unmodelled solid.
+    RAY_HIT_INFO_CREATE_RAY_QUERY_COMMITTED(silhouetteHit, silhouetteQuery)
+    const bool leavesOtherSurface = silhouetteHit.hasHit && !silhouetteQuery.CommittedTriangleFrontFace() &&
+      calculateSurfaceIndex(silhouetteHit) != calculateSurfaceIndex(rayHitInfo);
+
+    if (silhouetteHit.hasHit && !leavesOtherSurface)
     {
       // Just past the back face: the step of 1 mm is small against the depth of the POM.
       const float continueDistance = silhouetteQuery.CommittedTriangleFrontFace() ?
