@@ -238,7 +238,7 @@ void RtSphereLight::applyTransform(const Matrix4& lightToWorld) {
   updateCachedHash();
 }
 
-void RtSphereLight::writeGPUData(unsigned char* data, std::size_t& offset) const {
+void RtSphereLight::writeGPUData(unsigned char* data, std::size_t& offset, uint32_t shadowExcludedRayMask) const {
   [[maybe_unused]] const std::size_t oldOffset = offset;
 
   writeGPUHelper(data, offset, m_position.x);
@@ -258,6 +258,7 @@ void RtSphereLight::writeGPUData(unsigned char* data, std::size_t& offset) const
 
   // Note: Sphere light type (0) + shaping enabled flag
   uint32_t flags = lightTypeSphere << 29; // Light Type at bits 29,30,31.
+  flags |= shadowExcludedRayMask << lightFlagShadowExcludedRayMaskOffset;
   flags |= m_shaping.getEnabled() ? 1 << 0 : 0 << 0; // Shaping enabled flag at bit 0
   writeGPUHelper(data, offset, flags);
 
@@ -371,7 +372,7 @@ void RtRectLight::applyTransform(const Matrix4& lightToWorld) {
   updateCachedHash();
 }
 
-void RtRectLight::writeGPUData(unsigned char* data, std::size_t& offset) const {
+void RtRectLight::writeGPUData(unsigned char* data, std::size_t& offset, uint32_t shadowExcludedRayMask) const {
   [[maybe_unused]] const std::size_t oldOffset = offset;
 
   writeGPUHelper(data, offset, m_position.x);
@@ -411,6 +412,7 @@ void RtRectLight::writeGPUData(unsigned char* data, std::size_t& offset) const {
 
   // Note: Rect light type (1) + shaping enabled flag
   uint32_t flags = lightTypeRect << 29; // Light Type at bits 29,30,31.
+  flags |= shadowExcludedRayMask << lightFlagShadowExcludedRayMaskOffset;
   flags |= m_shaping.getEnabled() ? 1 << 0 : 0 << 0; // Shaping enabled flag at bit 0
   writeGPUHelper(data, offset, flags);
 
@@ -553,7 +555,7 @@ void RtDiskLight::applyTransform(const Matrix4& lightToWorld) {
   updateCachedHash();
 }
 
-void RtDiskLight::writeGPUData(unsigned char* data, std::size_t& offset) const {
+void RtDiskLight::writeGPUData(unsigned char* data, std::size_t& offset, uint32_t shadowExcludedRayMask) const {
   [[maybe_unused]] const std::size_t oldOffset = offset;
 
   writeGPUHelper(data, offset, m_position.x);
@@ -593,6 +595,7 @@ void RtDiskLight::writeGPUData(unsigned char* data, std::size_t& offset) const {
 
   // Note: Disk light type (2) + shaping enabled flag
   uint32_t flags = lightTypeDisk << 29; // Light Type at bits 29,30,31.
+  flags |= shadowExcludedRayMask << lightFlagShadowExcludedRayMaskOffset;
   flags |= m_shaping.getEnabled() ? 1 << 0 : 0 << 0; // Shaping enabled flag at bit 0
   writeGPUHelper(data, offset, flags);
 
@@ -716,7 +719,7 @@ void RtCylinderLight::applyTransform(const Matrix4& lightToWorld) {
   updateCachedHash();
 }
 
-void RtCylinderLight::writeGPUData(unsigned char* data, std::size_t& offset) const {
+void RtCylinderLight::writeGPUData(unsigned char* data, std::size_t& offset, uint32_t shadowExcludedRayMask) const {
   [[maybe_unused]] const std::size_t oldOffset = offset;
 
   writeGPUHelper(data, offset, m_position.x);
@@ -743,7 +746,7 @@ void RtCylinderLight::writeGPUData(unsigned char* data, std::size_t& offset) con
   writeGPUDataVolumetricRadianceScale(data, oldOffset, offset, m_volumetricRadianceScale);
 
   // Note: Cylinder light type (3)
-  writeGPUHelper(data, offset, static_cast<uint32_t>(lightTypeCylinder << 29));
+  writeGPUHelper(data, offset, static_cast<uint32_t>(lightTypeCylinder << 29) | (shadowExcludedRayMask << lightFlagShadowExcludedRayMaskOffset));
 
   assert(offset - oldOffset == kLightGPUSize);
 }
@@ -847,7 +850,7 @@ void RtDistantLight::applyTransform(const Matrix4& lightToWorld) {
   updateCachedHash();
 }
 
-void RtDistantLight::writeGPUData(unsigned char* data, std::size_t& offset) const {
+void RtDistantLight::writeGPUData(unsigned char* data, std::size_t& offset, uint32_t shadowExcludedRayMask) const {
   [[maybe_unused]] const std::size_t oldOffset = offset;
 
   // Direction and orientation are stored as full float32 (not float16): float16's coarse angular
@@ -877,7 +880,7 @@ void RtDistantLight::writeGPUData(unsigned char* data, std::size_t& offset) cons
 
   // Note: Distant light type (4)
   // Todo: Ideally match this with GPU light type constants
-  writeGPUHelper(data, offset, static_cast<uint32_t>(lightTypeDistant << 29));
+  writeGPUHelper(data, offset, static_cast<uint32_t>(lightTypeDistant << 29) | (shadowExcludedRayMask << lightFlagShadowExcludedRayMaskOffset));
 
   assert(offset - oldOffset == kLightGPUSize);
 }
@@ -1002,6 +1005,7 @@ void RtLight::copyFrom(const RtLight& light) {
   m_bufferIdx = light.m_bufferIdx;
   m_isMarkedForGarbageCollection = light.m_isMarkedForGarbageCollection;
   m_anticullingType = light.m_anticullingType;
+  m_shadowExcludedRayMask = light.m_shadowExcludedRayMask;
   
   // Copy anti-culling union members safely based on the anti-culling type
   switch (light.m_anticullingType) {
@@ -1101,19 +1105,19 @@ void RtLight::writeGPUData(unsigned char* data, std::size_t& offset) const {
 
     [[fallthrough]];
   case RtLightType::Sphere:
-    m_sphereLight.writeGPUData(data, offset);
+    m_sphereLight.writeGPUData(data, offset, m_shadowExcludedRayMask);
     break;
   case RtLightType::Rect:
-    m_rectLight.writeGPUData(data, offset);
+    m_rectLight.writeGPUData(data, offset, m_shadowExcludedRayMask);
     break;
   case RtLightType::Disk:
-    m_diskLight.writeGPUData(data, offset);
+    m_diskLight.writeGPUData(data, offset, m_shadowExcludedRayMask);
     break;
   case RtLightType::Cylinder:
-    m_cylinderLight.writeGPUData(data, offset);
+    m_cylinderLight.writeGPUData(data, offset, m_shadowExcludedRayMask);
     break;
   case RtLightType::Distant:
-    m_distantLight.writeGPUData(data, offset);
+    m_distantLight.writeGPUData(data, offset, m_shadowExcludedRayMask);
     break;
   }
 }

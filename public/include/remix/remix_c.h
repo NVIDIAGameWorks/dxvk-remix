@@ -75,7 +75,7 @@
 
 #define REMIXAPI_VERSION_MAJOR 0
 #define REMIXAPI_VERSION_MINOR 7
-#define REMIXAPI_VERSION_PATCH 4
+#define REMIXAPI_VERSION_PATCH 5
 
 
 // External
@@ -947,11 +947,23 @@ extern "C" {
     const float*                    pVolumetricRadianceScale; // "volumetric_radiance_scale"
   } remixapi_LightInfoUSDEXT;
 
+  typedef enum remixapi_LightInfoFlagBit {
+    // The player model does not cast shadows from the light. It still receives the light.
+    REMIXAPI_LIGHT_INFO_FLAG_BIT_NO_PLAYER_MODEL_SHADOW = 1 << 0,
+    // The view model does not cast shadows from the light. It still receives the light.
+    REMIXAPI_LIGHT_INFO_FLAG_BIT_NO_VIEW_MODEL_SHADOW   = 1 << 1,
+    // Other bits are reserved and must be 0. The runtime ignores them.
+  } remixapi_LightInfoFlagBit;
+
+  typedef uint32_t remixapi_LightInfoFlags;
+
   typedef struct remixapi_LightInfo {
     remixapi_StructType             sType;
     void*                           pNext;
     uint64_t                        hash;
     remixapi_Float3D                radiance;
+    // Read only from clients built with API 0.7.5 or newer. Dome lights ignore it.
+    remixapi_LightInfoFlags         flags;
   } remixapi_LightInfo;
 
   typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_CreateLight)(

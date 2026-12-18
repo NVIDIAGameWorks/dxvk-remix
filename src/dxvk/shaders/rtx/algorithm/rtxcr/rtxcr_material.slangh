@@ -266,7 +266,7 @@ SssDiffusionProfileResult evalSssDiffusionProfile(
 
     const VisibilityResult visibility = traceVisibilityRay<visibilityModeEnablePom | visibilityModeAccurateHitDistance | visibilityModeEnableTranslucentMaterials | visibilityModeEnableSubsurfaceMaterials>(
       sssMinimalSurfaceInteraction,
-      sssLightSample.position, rayMask,
+      sssLightSample.position, rayMask & ~uint8_t(sssLightSample.shadowExcludedRayMask),
       sampledTransportPortalIndex, geometryFlags.portalSpace, geometryFlags.pomOpaqueSurfaceEncountered,
       minimalRayInteraction.coneRadius, viewRay.spreadAngle, 1.0, geometryFlags.isViewModel, false,
       primarySurfaceIndex, SharedTextureCoord[compactedCoordinate],
@@ -415,7 +415,7 @@ float3 evalSingleScatteringTransmission(
 
       const VisibilityResult visibility = traceVisibilityRay<visibilityModeEnablePom | visibilityModeAccurateHitDistance | visibilityModeEnableTranslucentMaterials | visibilityModeEnableSubsurfaceMaterials>(
         transmissionTracingResult.sssMinimalSurfaceInteraction,
-        transmissionLightSample.position, rayMask,
+        transmissionLightSample.position, rayMask & ~uint8_t(transmissionLightSample.shadowExcludedRayMask),
         sampledTransportPortalIndex, geometryFlags.portalSpace, geometryFlags.pomOpaqueSurfaceEncountered,
         minimalRayInteraction.coneRadius, viewRay.spreadAngle, 1.0, geometryFlags.isViewModel, false,
         primarySurfaceIndex, SharedTextureCoord[compactedCoordinate],
@@ -526,7 +526,7 @@ float3 evalSingleScatteringTransmission(
 
       const VisibilityResult singleScatteringVisibility = traceVisibilityRay<visibilityModeEnablePom | visibilityModeAccurateHitDistance | visibilityModeEnableTranslucentMaterials | visibilityModeEnableSubsurfaceMaterials>(
         singleScatteringTracingResult.sssMinimalSurfaceInteraction,
-        singleScatteringLightSample.position, rayMask,
+        singleScatteringLightSample.position, rayMask & ~uint8_t(singleScatteringLightSample.shadowExcludedRayMask),
         sampledTransportPortalIndex, geometryFlags.portalSpace, geometryFlags.pomOpaqueSurfaceEncountered,
         minimalRayInteraction.coneRadius, viewRay.spreadAngle, 1.0, geometryFlags.isViewModel, false,
         primarySurfaceIndex, SharedTextureCoord[compactedCoordinate],

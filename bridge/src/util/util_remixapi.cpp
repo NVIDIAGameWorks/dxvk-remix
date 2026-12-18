@@ -831,7 +831,8 @@ void InstanceInfoGpuInstancing::_dtor() {
 static_assert(sizeof(void*) != 8 || sizeof remixapi_LightInfo == 40, "recheck Bridge member list here");
 #define LightInfoVars sType, \
                       hash, \
-                      radiance
+                      radiance, \
+                      flags
 uint32_t LightInfo::_calcSize() const {
   return fold_helper::calcSize(LightInfoVars);
 }

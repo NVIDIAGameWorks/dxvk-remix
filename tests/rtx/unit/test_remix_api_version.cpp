@@ -109,6 +109,16 @@ namespace dxvk {
       }
     }
 
+    void testClientLightInfoFlags() {
+      using remixapi_version::clientLightInfoFlags;
+
+      remixapi_LightInfo info = {};
+      info.flags = REMIXAPI_LIGHT_INFO_FLAG_BIT_NO_PLAYER_MODEL_SHADOW | REMIXAPI_LIGHT_INFO_FLAG_BIT_NO_VIEW_MODEL_SHADOW;
+      require(clientLightInfoFlags(info, REMIXAPI_VERSION_MAKE(0, 7, 4)) == 0, "a 0.7.4 client's light flags are padding and read as 0");
+      require(clientLightInfoFlags(info, REMIXAPI_VERSION_MAKE(0, 7, 5)) == info.flags, "a 0.7.5 client's light flags are read");
+      require(clientLightInfoFlags(info, kRuntimeVersion) == info.flags, "a current client's light flags are read");
+    }
+
     void testClientInterfaceSizes() {
       using remixapi_version::clientInterfaceSize;
 
@@ -128,6 +138,7 @@ namespace dxvk {
   void testVersions() {
     testCompatibilityRule();
     testClientInterfaceSizes();
+    testClientLightInfoFlags();
 
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(0, 7, 0), kPreConfigLayerInterfaceBytes, "0.7.0 client keeps its canary");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(0, 7, 1), kPreTextureFromMemoryInterfaceBytes, "0.7.1 client keeps its canary");

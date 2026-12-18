@@ -926,6 +926,7 @@ namespace remix {
       pNext = nullptr;
       hash = 0;
       radiance = { 1.0f, 1.0f, 1.0f };
+      flags = 0;
       STATIC_ASSERT_SIZEOF(remixapi_LightInfo, 40);
     }
   };

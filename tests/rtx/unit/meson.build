@@ -431,6 +431,11 @@ exe = executable('test_particle_spawn_mask', files('test_particle_spawn_mask.cpp
 test('test_particle_spawn_mask', exe, env: test_env)
 tests += exe
 
+exe = executable('test_light_shadow_exclusion', files('test_light_shadow_exclusion.cpp'),
+  include_directories : [ test_include_path, remix_api_include_path ], dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_light_shadow_exclusion', exe, env: test_env)
+tests += exe
+
 exe = executable('test_sky_transforms_gpu', files('test_sky_transforms_gpu.cpp'),
   include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_sky_transforms_gpu', exe, env: test_env, suite: 'gpu', timeout: 60)

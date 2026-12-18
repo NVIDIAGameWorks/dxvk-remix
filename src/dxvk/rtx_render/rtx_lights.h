@@ -133,7 +133,7 @@ struct RtSphereLight {
 
   void applyTransform(const Matrix4& lightToWorld);
 
-  void writeGPUData(unsigned char* data, std::size_t& offset) const;
+  void writeGPUData(unsigned char* data, std::size_t& offset, uint32_t shadowExcludedRayMask) const;
 
   bool operator==(const RtSphereLight& rhs) const = delete;
 
@@ -197,7 +197,7 @@ struct RtRectLight {
 
   void applyTransform(const Matrix4& lightToWorld);
 
-  void writeGPUData(unsigned char* data, std::size_t& offset) const;
+  void writeGPUData(unsigned char* data, std::size_t& offset, uint32_t shadowExcludedRayMask) const;
 
   bool operator==(const RtRectLight& rhs) const = delete;
 
@@ -275,7 +275,7 @@ struct RtDiskLight {
 
   void applyTransform(const Matrix4& lightToWorld);
 
-  void writeGPUData(unsigned char* data, std::size_t& offset) const;
+  void writeGPUData(unsigned char* data, std::size_t& offset, uint32_t shadowExcludedRayMask) const;
 
   bool operator==(const RtDiskLight& rhs) const = delete;
 
@@ -350,7 +350,7 @@ struct RtCylinderLight {
 
   void applyTransform(const Matrix4& lightToWorld);
 
-  void writeGPUData(unsigned char* data, std::size_t& offset) const;
+  void writeGPUData(unsigned char* data, std::size_t& offset, uint32_t shadowExcludedRayMask) const;
 
   bool operator==(const RtCylinderLight& rhs) const = delete;
 
@@ -412,7 +412,7 @@ struct RtDistantLight {
 
   void applyTransform(const Matrix4& lightToWorld);
 
-  void writeGPUData(unsigned char* data, std::size_t& offset) const;
+  void writeGPUData(unsigned char* data, std::size_t& offset, uint32_t shadowExcludedRayMask) const;
 
   bool operator==(const RtDistantLight& rhs) const = delete;
 
@@ -653,6 +653,14 @@ struct RtLight {
     m_externallyTrackedLightId = id;
   }
 
+  uint32_t getShadowExcludedRayMask() const {
+    return m_shadowExcludedRayMask;
+  }
+
+  void setShadowExcludedRayMask(const uint32_t rayMask) {
+    m_shadowExcludedRayMask = rayMask & lightFlagShadowExcludedRayMaskBits;
+  }
+
   uint32_t isStaticCount = 0;
   bool isDynamic = false;
 
@@ -670,6 +678,7 @@ private:
 
   XXH64_hash_t m_cachedInitialHash = 0;
   uint32_t m_stableIdentity = kInvalidLightIdentity;
+  uint32_t m_shadowExcludedRayMask = 0;
 
   // Used to associate parts of a replacement heirarchy.
   PrimInstanceOwner m_primInstanceOwner;

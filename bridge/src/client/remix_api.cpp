@@ -41,6 +41,9 @@ namespace remixapi {
 
 namespace {
 
+// The API version that the app passed to remixapi_InitializeLibrary.
+uint64_t s_appApiVersion = 0;
+
 bool isRemixApiVersionCompatible(uint64_t appVersion) {
   constexpr uint64_t kCompiledVersion = REMIXAPI_VERSION_MAKE(
     REMIXAPI_VERSION_MAJOR,
@@ -393,7 +396,10 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_SceneInstanceRemove(remixapi_SceneInst
 // Sends a light info and its extensions.
 // Each extension is preceded by a true Bool, and a false Bool ends the list.
 void sendLightInfo(ClientMessage& c, const remixapi_LightInfo& info, const char* pCaller) {
-  serializeAndSend<serialize::LightInfo>(c, info);
+  // The server's runtime reads the flags, so an app older than the field must send 0.
+  remixapi_LightInfo sentInfo = info;
+  sentInfo.flags = remixapi_version::clientLightInfoFlags(info, s_appApiVersion);
+  serializeAndSend<serialize::LightInfo>(c, sentInfo);
 
   const void* infoItr = &info;
   while (auto* const pNext = getPNext(infoItr)) {
@@ -959,6 +965,7 @@ extern "C" {
     }
 
     remixapi_version::writeClientInterface(interf, info->version, out_result);
+    s_appApiVersion = info->version;
     remixapi::g_bInterfaceInitialized = true;
 
     return REMIXAPI_ERROR_CODE_SUCCESS;

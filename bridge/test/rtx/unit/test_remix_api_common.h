@@ -667,7 +667,8 @@ bool InstanceInfoGpuInstancing::compare(const RemixApiT& me, const RemixApiT& ot
 
 
 #define LightInfoVars hash, \
-                      radiance
+                      radiance, \
+                      flags
 using LightInfo = Expected<remixapi_LightInfo>;
 void LightInfo::init() {
   sType = REMIXAPI_STRUCT_TYPE_LIGHT_INFO;

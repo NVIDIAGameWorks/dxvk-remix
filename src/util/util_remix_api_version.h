@@ -81,4 +81,10 @@ inline void writeClientInterface(const remixapi_Interface& interf, uint64_t clie
   memcpy(pOut, &interf, clientInterfaceSize(clientVersion));
 }
 
+// Returns the light flags that a client of the given version set.
+// Returns 0 for clients older than 0.7.5, whose struct has padding where the field is.
+inline remixapi_LightInfoFlags clientLightInfoFlags(const remixapi_LightInfo& info, uint64_t clientVersion) {
+  return clientVersion >= REMIXAPI_VERSION_MAKE(0, 7, 5) ? info.flags : 0;
+}
+
 }
