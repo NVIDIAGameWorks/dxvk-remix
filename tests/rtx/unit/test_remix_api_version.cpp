@@ -22,6 +22,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 #define REMIX_WINAPI_NO_INCLUDE
@@ -109,6 +110,60 @@ namespace dxvk {
       }
     }
 
+    void testWaterDisturbanceVersions() {
+      constexpr uint64_t currentVersion = REMIXAPI_VERSION_MAKE(0, 7, 6);
+      remixapi_Interface api = {};
+
+      remixapi_WaterDisturbanceInfo info = {};
+      info.sType = REMIXAPI_STRUCT_TYPE_WATER_DISTURBANCE_INFO;
+      info.radius = 1.0f;
+      const auto accepted = REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+      const auto invalid = REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+
+      constexpr remixapi_WaterDisturbanceFlags explicitClear = REMIXAPI_WATER_DISTURBANCE_BIT_SLUDGE_CLEAR_ENABLED;
+      constexpr remixapi_WaterDisturbanceFlags unknown = 0x2u;
+      const float inf = std::numeric_limits<float>::infinity();
+      const float nan = std::numeric_limits<float>::quiet_NaN();
+
+      for (uint64_t patch : { 3u, 4u, 5u }) {
+        const uint64_t legacyVersion = REMIXAPI_VERSION_MAKE(0, 7, patch);
+        require(initialize(legacyVersion, &api) == REMIXAPI_ERROR_CODE_SUCCESS, "legacy water interface initializes");
+        info.flags = explicitClear;
+        info.sludgeClearStrength = nan;
+        for (float wave : { -1.0f, 0.0f, 1.0f }) {
+          info.strength = wave;
+          require(api.AddWaterDisturbance(&info) == accepted, "legacy ignores poisoned padding");
+        }
+        for (float wave : { -inf, inf, nan }) {
+          info.strength = wave;
+          require(api.AddWaterDisturbance(&info) == invalid, "legacy rejects nonfinite wave strength");
+        }
+      }
+
+      require(initialize(currentVersion, &api) == REMIXAPI_ERROR_CODE_SUCCESS, "current water interface initializes");
+      for (auto flags : { 0u, unknown, explicitClear, explicitClear | unknown }) {
+        info.flags = flags;
+        info.sludgeClearStrength = 1.0f;
+        for (float wave : { -inf, inf, nan }) {
+          info.strength = wave;
+          require(api.AddWaterDisturbance(&info) == invalid, "current rejects nonfinite wave strength");
+        }
+
+        for (float wave : { -1.0f, 0.0f, 1.0f }) {
+          info.strength = wave;
+          for (float clear : { 0.0f, 1.0f }) {
+            info.sludgeClearStrength = clear;
+            require(api.AddWaterDisturbance(&info) == accepted, "independent finite strengths are accepted");
+          }
+          for (float clear : { -1.0f, -inf, inf, nan }) {
+            info.sludgeClearStrength = clear;
+            require(api.AddWaterDisturbance(&info) == ((flags & explicitClear) ? invalid : accepted),
+                    "invalid clear strength is rejected only when explicit clearing is enabled");
+          }
+        }
+      }
+    }
+
     void testClientLightInfoFlags() {
       using remixapi_version::clientLightInfoFlags;
 
@@ -138,12 +193,15 @@ namespace dxvk {
   void testVersions() {
     testCompatibilityRule();
     testClientInterfaceSizes();
+    testWaterDisturbanceVersions();
     testClientLightInfoFlags();
 
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(0, 7, 0), kPreConfigLayerInterfaceBytes, "0.7.0 client keeps its canary");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(0, 7, 1), kPreTextureFromMemoryInterfaceBytes, "0.7.1 client keeps its canary");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(0, 7, 2), kPreUpdateInterfaceBytes, "0.7.2 client keeps its canary");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(0, 7, 3), kPreResolvedConfigInterfaceBytes, "0.7.3 client keeps its canary");
+    testClientInterfaceSize(REMIXAPI_VERSION_MAKE(0, 7, 4), kCurrentInterfaceBytes, "0.7.4 client keeps its canary");
+    testClientInterfaceSize(REMIXAPI_VERSION_MAKE(0, 7, 5), kCurrentInterfaceBytes, "0.7.5 client keeps its canary");
     testClientInterfaceSize(kRuntimeVersion, kCurrentInterfaceBytes, "client at the runtime's version");
     testClientInterfaceSize(kRuntimeVersion + 1, kCurrentInterfaceBytes, "client with a newer patch");
 

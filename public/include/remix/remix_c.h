@@ -75,7 +75,7 @@
 
 #define REMIXAPI_VERSION_MAJOR 0
 #define REMIXAPI_VERSION_MINOR 7
-#define REMIXAPI_VERSION_PATCH 5
+#define REMIXAPI_VERSION_PATCH 6
 
 
 // External
@@ -590,13 +590,20 @@ extern "C" {
   typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_SetWaterSim)(
     const remixapi_WaterSimInfo* info);
 
-  // A round dent pressed into the simulated water plane; spreads out as waves.
+  typedef enum remixapi_WaterDisturbanceFlagBit {
+    // Use sludgeClearStrength instead of deriving clearing from the wave depth.
+    REMIXAPI_WATER_DISTURBANCE_BIT_SLUDGE_CLEAR_ENABLED = 1 << 0,
+  } remixapi_WaterDisturbanceFlagBit;
+  typedef uint32_t remixapi_WaterDisturbanceFlags;
+
   typedef struct remixapi_WaterDisturbanceInfo {
-    remixapi_StructType       sType;
-    void*                     pNext;
-    remixapi_Float3D          position;
-    float                     radius;   // Radius of the dent in game units
-    float                     strength; // Depth of the dent in game units, a negative depth raises the surface
+    remixapi_StructType           sType;
+    void*                         pNext;
+    remixapi_Float3D              position;
+    float                         radius;             // Disturbance radius in game units.
+    float                         strength;           // Signed wave depth in game units. Negative depth raises the surface.
+    remixapi_WaterDisturbanceFlags flags;             // Since 0.7.6. Zero preserves the default behavior. Unknown bits are ignored.
+    float                         sludgeClearStrength; // Nonnegative clearing depth in game units, read only with SLUDGE_CLEAR_ENABLED.
   } remixapi_WaterDisturbanceInfo;
 
   // Queues a disturbance for the water simulation plane.

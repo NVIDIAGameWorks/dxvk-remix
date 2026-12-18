@@ -7,7 +7,7 @@ The water simulation moves the surfaces of animated water ([rtx.animatedWaterTex
 Two functions of the Remix API (0.6.11, see [RemixApiChangelog.md](RemixApiChangelog.md)):
 
 - `remixapi_SetWaterSim` (`remixapi_WaterSimInfo`): `clearAllDisturbances` flattens the waves and drops the disturbances sent before, for example on a level change.
-- `remixapi_AddWaterDisturbance` (`remixapi_WaterDisturbanceInfo`) presses a round dent of `radius` and depth `strength` (game units) into the water at `position`. A negative strength raises the water. Each call is applied once, in the order of the calls. The runtime applies up to 32 disturbances a frame and keeps the rest for later frames, so batch them and send the most important first.
+- `remixapi_AddWaterDisturbance` (`remixapi_WaterDisturbanceInfo`) uses `strength` to control wave depth within `radius` of `position` (game units). Positive strength lowers the water, negative strength raises it, and zero produces no wave. See [Sludge](#sludge) for clearing without a wave. The runtime processes queued disturbances in order, up to 32 per frame, so send the most important first.
 
 The C++ wrapper has `remix::Interface::SetWaterSim` and `AddWaterDisturbance`, with the `remix::WaterSimInfo` and `remix::WaterDisturbanceInfo` helpers. Over the bridge, every call is marshalled, so a frame should send a handful of disturbances, not one per particle.
 
@@ -40,5 +40,7 @@ With silhouettes, the simulated surface rests [restDepthMeters](../RtxOptions.md
 
 ## Sludge
 
-[rtx.sludgeTextures](../RtxOptions.md), or `REMIXAPI_INSTANCE_CATEGORY_BIT_SLUDGE` for instances drawn through the API, tags opaque surfaces that float on water, like the slime of toxic pools. With [rtx.waterSim.sludge.enable](../RtxOptions.md), every disturbance also clears the sludge around it: a ray that hits cleared sludge finds open water instead, a translucent material of its own ([rtx.waterSim.sludge.water*](../RtxOptions.md)), with ragged edges. The holes ([holeSize](../RtxOptions.md)) close from their edges over [holeLifetimeSeconds](../RtxOptions.md). Sludge that stays rides the waves.
+[rtx.sludgeTextures](../RtxOptions.md), or `REMIXAPI_INSTANCE_CATEGORY_BIT_SLUDGE` for instances drawn through the API, tags opaque surfaces that float on water, like the slime of toxic pools. With [rtx.waterSim.sludge.enable](../RtxOptions.md), a disturbance clears sludge around its wave footprint by default. A ray that hits cleared sludge finds open water instead, a translucent material of its own ([rtx.waterSim.sludge.water*](../RtxOptions.md)), with ragged edges. The holes ([holeSize](../RtxOptions.md)) close from their edges over [holeLifetimeSeconds](../RtxOptions.md). Sludge that stays rides the waves.
+
+By default, clearing depth is `abs(strength)`. Set `REMIXAPI_WATER_DISTURBANCE_BIT_SLUDGE_CLEAR_ENABLED` in `remixapi_WaterDisturbanceInfo.flags` to use `sludgeClearStrength` instead. A clearing depth of zero leaves sludge intact. A positive clearing depth with zero wave strength clears sludge without waves or spray. On coarse grids, the 1.5-cell minimum radius can enlarge the clearing footprint. Runtimes before 0.7.6 ignore the appended fields, so wave calls retain legacy clearing and a clearing-only call has no effect.
 

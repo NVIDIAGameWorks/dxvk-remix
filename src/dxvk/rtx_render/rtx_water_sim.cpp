@@ -39,6 +39,7 @@
 #include <rtx_shaders/water_sim.h>
 #include <rtx_shaders/water_sim_waves.h>
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <filesystem>
@@ -194,11 +195,23 @@ namespace dxvk {
     }
   }
 
-  void RtxWaterSim::addDisturbance(const remixapi_WaterDisturbanceInfo& info) {
-    if (info.strength != 0.f && m_inputDisturbances.size() < kMaxPendingDisturbances) {
-      const Vector3 position(info.position.x, info.position.y, info.position.z);
-      m_inputDisturbances.push_back({ position, std::max(info.radius, 0.f), info.strength });
+  void RtxWaterSim::addDisturbance(const WaterDisturbance& disturbance) {
+    const bool hasWave = disturbance.strength != 0.f;
+    if (!hasWave && (disturbance.clearStrength == 0.f || !Sludge::enable())) {
+      return;
     }
+    if (m_inputDisturbances.size() == kMaxPendingDisturbances && hasWave && !Sludge::enable()) {
+      discardSludgeOnlyDisturbances();
+    }
+    if (m_inputDisturbances.size() < kMaxPendingDisturbances) {
+      m_inputDisturbances.push_back(disturbance);
+    }
+  }
+
+  void RtxWaterSim::discardSludgeOnlyDisturbances() {
+    const auto firstClearOnly = std::remove_if(m_inputDisturbances.begin(), m_inputDisturbances.end(),
+      [](const WaterDisturbance& d) { return d.strength == 0.f; });
+    m_inputDisturbances.erase(firstClearOnly, m_inputDisturbances.end());
   }
 
   void RtxWaterSim::createResources(RtxContext* ctx, uint32_t gridSize) {
@@ -482,6 +495,12 @@ namespace dxvk {
     const bool clearRequested = m_inputClear;
     m_inputClear = false;
 
+    const bool sludge = Sludge::enable();
+    if (!sludge) {
+      // The setting can change after a clearing-only record was queued.
+      discardSludgeOnlyDisturbances();
+    }
+
     const auto first = m_inputDisturbances.begin();
     const auto last = first + std::min<size_t>(m_inputDisturbances.size(), kMaxDisturbancesPerFrame);
     const std::vector<WaterDisturbance> disturbances(first, last);
@@ -577,7 +596,6 @@ namespace dxvk {
       const float decay = 2.f * decayRate;
       // The spray is scaled up by its peak fraction, so that the landed spray peaks at the amount thrown.
       const float sprayScale = 1.f / sprayPeakFraction(kSprayFallSeconds, kSprayLifetimeSeconds);
-      const bool sludge = Sludge::enable();
       const float clearDepth = worldUnits(kSludgeClearDepthMeters);
       const float clearSpread = std::max(Sludge::holeSize(), 0.01f);
       std::vector<Vector4> packed(disturbanceCount * kVectorsPerDisturbance);
@@ -585,10 +603,15 @@ namespace dxvk {
         const WaterDisturbance& d = disturbances[i];
         const Vector2 position = toPlane(d.position) / cell;
         const float radius = std::max(d.radius, 1.5f * cell);
-        const float push = 3.f * std::exp(0.275f * decay * radius / speed) * (speed * kStepSeconds / radius);
-        const float spray = std::clamp(std::abs(d.strength) / (radius * kSpraySteepness) - 1.f, 0.f, 1.f);
-        packed[i * kVectorsPerDisturbance] = Vector4(position.x, position.y, d.radius / cell, d.strength * push);
-        const float clear = sludge ? std::min(std::abs(d.strength) / clearDepth, 1.f) : 0.f;
+        float wavePush = 0.f;
+        float spray = 0.f;
+        if (d.strength != 0.f) {
+          const float push = 3.f * std::exp(0.275f * decay * radius / speed) * (speed * kStepSeconds / radius);
+          wavePush = d.strength * push;
+          spray = std::clamp(std::abs(d.strength) / (radius * kSpraySteepness) - 1.f, 0.f, 1.f);
+        }
+        packed[i * kVectorsPerDisturbance] = Vector4(position.x, position.y, d.radius / cell, wavePush);
+        const float clear = sludge ? std::min(d.clearStrength / clearDepth, 1.f) : 0.f;
         packed[i * kVectorsPerDisturbance + 1] = Vector4(spray * sprayScale, kSpraySpread * radius / cell, clear, clearSpread * radius / cell);
       }
       ctx->updateBuffer(m_disturbanceBuffer, 0, packed.size() * sizeof(Vector4), packed.data());

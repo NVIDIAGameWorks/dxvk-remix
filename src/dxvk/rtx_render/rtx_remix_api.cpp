@@ -1794,14 +1794,24 @@ namespace {
     return REMIXAPI_ERROR_CODE_SUCCESS;
   }
 
-  remixapi_ErrorCode REMIXAPI_CALL remixapi_AddWaterDisturbance(
-    const remixapi_WaterDisturbanceInfo* info) {
+  remixapi_ErrorCode REMIXAPI_CALL remixapi_AddWaterDisturbance(const remixapi_WaterDisturbanceInfo* info) {
     if (!info || info->sType != REMIXAPI_STRUCT_TYPE_WATER_DISTURBANCE_INFO) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
-    // A NaN or infinity in the height field would never decay.
     if (!std::isfinite(info->position.x) || !std::isfinite(info->position.y) || !std::isfinite(info->position.z) ||
         !std::isfinite(info->radius) || !std::isfinite(info->strength)) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+
+    dxvk::WaterDisturbance disturbance = {};
+    disturbance.position = dxvk::Vector3(info->position.x, info->position.y, info->position.z);
+    disturbance.radius = std::max(info->radius, 0.f);
+    disturbance.strength = info->strength;
+    const bool hasFlags = remixapi_version::clientHasWaterDisturbanceFlags(s_apiVersion);
+    disturbance.clearStrength = hasFlags && (info->flags & REMIXAPI_WATER_DISTURBANCE_BIT_SLUDGE_CLEAR_ENABLED)
+      ? info->sludgeClearStrength
+      : std::abs(info->strength);
+    if (!std::isfinite(disturbance.clearStrength) || disturbance.clearStrength < 0.f) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
     dxvk::D3D9DeviceEx* remixDevice = tryAsDxvk();
@@ -1813,8 +1823,8 @@ namespace {
       ONCE(Logger::warn("[RTX] GPU-resident scene does not run the water simulation."));
     }
     std::lock_guard lock { s_mutex };
-    remixDevice->EmitCs([cInfo = *info](dxvk::DxvkContext* ctx) {
-      ctx->getCommonObjects()->metaWaterSim().addDisturbance(cInfo);
+    remixDevice->EmitCs([disturbance](dxvk::DxvkContext* ctx) {
+      ctx->getCommonObjects()->metaWaterSim().addDisturbance(disturbance);
     });
     return REMIXAPI_ERROR_CODE_SUCCESS;
   }

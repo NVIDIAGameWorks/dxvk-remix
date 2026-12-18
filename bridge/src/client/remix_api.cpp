@@ -838,10 +838,16 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_AddWaterDisturbance(const remixapi_Wat
     return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
   }
   {
+    const bool hasFlags = remixapi_version::clientHasWaterDisturbanceFlags(s_appApiVersion);
+    const remixapi_WaterDisturbanceFlags flags = hasFlags ? info->flags : 0;
+    const float clearStrength = (flags & REMIXAPI_WATER_DISTURBANCE_BIT_SLUDGE_CLEAR_ENABLED)
+      ? info->sludgeClearStrength : 0.0f;
     ClientMessage c(Commands::RemixApi_AddWaterDisturbance);
     send(c, info->position);
     send(c, info->radius);
     send(c, info->strength);
+    send(c, flags);
+    send(c, clearStrength);
   }
   return REMIXAPI_ERROR_CODE_SUCCESS;
 }
