@@ -57,6 +57,7 @@ namespace dxvk {
         // Primary surface data
         TEXTURE2D(RAY_RECONSTRUCTION_PRIMARY_ATTENUATION_INPUT)
         TEXTURE2D(RAY_RECONSTRUCTION_PRIMARY_VIRTUAL_WORLD_SHADING_NORMAL_INPUT)
+        TEXTURE2D(RAY_RECONSTRUCTION_PRIMARY_FOREGROUND_ATTENUATION_INPUT)
         TEXTURE2D(RAY_RECONSTRUCTION_PRIMARY_DISOCCLUSION_MASK_INPUT)
         // Secondary surface data
         TEXTURE2D(RAY_RECONSTRUCTION_SECONDARY_ALBEDO_INPUT)
@@ -193,6 +194,7 @@ namespace dxvk {
       constants.disocclusionMaskBlurRadius = disocclusionMaskBlurRadius();
       constants.rcpSquaredDisocclusionMaskBlurGaussianWeightSigma = 1.0f / (disocclusionMaskBlurNormalizedGaussianWeightSigma() * disocclusionMaskBlurNormalizedGaussianWeightSigma());
       constants.enableReSTIRGI = RtxOptions::useReSTIRGI();
+      constants.writeColorBeforeTransparencyGuide = rtOutput.m_raytraceArgs.writeColorBeforeTransparencyGuide;
       constants.sparseRenderingArgs = rtOutput.m_raytraceArgs.sparseRenderingArgs;
 
       ctx->updateBuffer(m_constants, 0, sizeof(constants), &constants);
@@ -205,6 +207,7 @@ namespace dxvk {
       // Primary data
       ctx->bindResourceView(RAY_RECONSTRUCTION_PRIMARY_ATTENUATION_INPUT, rtOutput.m_downscaled.primaryAttenuation.view, nullptr);
       ctx->bindResourceView(RAY_RECONSTRUCTION_PRIMARY_VIRTUAL_WORLD_SHADING_NORMAL_INPUT, rtOutput.m_downscaled.primaryVirtualWorldShadingNormalPerceptualRoughness.view, nullptr);
+      ctx->bindResourceView(RAY_RECONSTRUCTION_PRIMARY_FOREGROUND_ATTENUATION_INPUT, rtOutput.m_primaryForegroundAttenuation.view, nullptr);
       ctx->bindResourceView(RAY_RECONSTRUCTION_PRIMARY_DISOCCLUSION_MASK_INPUT, rtOutput.m_downscaled.primaryDisocclusionThresholdMix.view, nullptr);
 
       // Secondary data
@@ -250,6 +253,9 @@ namespace dxvk {
 
       float motionVectorScale[2] = { 1.f, 1.f };
 
+      // Check composite wrote the guide buffer
+      const bool colorBeforeTransparencyGuide = rtOutput.m_raytraceArgs.writeColorBeforeTransparencyGuide;
+
       std::vector<Rc<DxvkImageView>> pInputs = {
         rtOutput.m_downscaled.compositeOutput.view(Resources::AccessType::Read),
         motionVectorInput->view,
@@ -258,7 +264,8 @@ namespace dxvk {
         rtOutput.m_downscaled.primaryWorldShadingNormalDLSSRR.view(Resources::AccessType::Read),
         specularAlbedoGuide.view,
         rtOutput.m_downscaled.primaryPerceptualRoughness.view,
-        rtOutput.m_downscaled.rayReconstructionHitDistance.view(Resources::AccessType::Read)
+        rtOutput.m_downscaled.rayReconstructionHitDistance.view(Resources::AccessType::Read),
+        colorBeforeTransparencyGuide ? rtOutput.m_colorBeforeTransparency.view : nullptr
       };
 
       std::vector<Rc<DxvkImageView>> pOutputs = {
@@ -326,6 +333,7 @@ namespace dxvk {
       buffers.pDisocclusionMask = enableDisocclusionMaskBlur()
         ? &rtOutput.m_downscaled.primaryDisocclusionMaskForRR.resource(Resources::AccessType::Read)
         : &rtOutput.m_downscaled.primaryDisocclusionThresholdMix;
+      buffers.pColorBeforeTransparency = colorBeforeTransparencyGuide ? &rtOutput.m_colorBeforeTransparency : nullptr;
 
       NGXRayReconstructionContext::NGXSettings settings;
       settings.resetAccumulation = resetHistory;
@@ -372,6 +380,7 @@ namespace dxvk {
       RemixGui::Checkbox("Combine Specular Albedo", &combineSpecularAlbedoObject());
       RemixGui::Checkbox("DLSS-RR Detail Enhancement", &enableDetailEnhancementObject());
       RemixGui::Checkbox("DLSS-RR Demodulate Roughness", &demodulateRoughnessObject());
+      RemixGui::Checkbox("DLSS-RR Color Before Transparency Guide", &enableColorBeforeTransparencyGuideObject());
       RemixGui::DragFloat("DLSS-RR Roughness Sensitivity", &upscalerRoughnessDemodulationOffsetObject(), 0.01f, 0.0f, 2.0f, "%.3f");
       RemixGui::DragFloat("DLSS-RR Roughness Multiplier", &upscalerRoughnessDemodulationMultiplierObject(), 0.01f, 0.0f, 20.0f, "%.3f");
       rayReconstructionPresetCombo.getKey(&presetObject());

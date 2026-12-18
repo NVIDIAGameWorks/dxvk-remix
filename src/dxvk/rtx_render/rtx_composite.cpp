@@ -98,7 +98,9 @@ namespace dxvk {
         TEXTURE2D(COMPOSITE_SHARED_RADIANCE_RG_INPUT)
         TEXTURE2D(COMPOSITE_SHARED_RADIANCE_B_INPUT)
         TEXTURE2D(COMPOSITE_PRIMARY_SKY_ATTENUATION_INPUT)
-        TEXTURE2D(COMPOSITE_VIEW_DISTANCE_FOREGROUND_INPUT)
+        TEXTURE2D(COMPOSITE_PRIMARY_FOREGROUND_RADIANCE_INPUT)
+        TEXTURE2D(COMPOSITE_PRIMARY_FOREGROUND_ATTENUATION_INPUT)
+        STRUCTURED_BUFFER(COMPOSITE_SURFACE_MATERIAL_DATA_INPUT)
         RW_TEXTURE2D_READONLY(COMPOSITE_PRIMARY_ATTENUATION_INPUT)
         TEXTURE2D(COMPOSITE_PRIMARY_SPECULAR_ALBEDO_INPUT)
         TEXTURE2D(COMPOSITE_PRIMARY_LINEAR_VIEW_Z_INPUT)
@@ -140,6 +142,7 @@ namespace dxvk {
         RW_TEXTURE2D(COMPOSITE_DLSS_NR_CONTROL_MASK_OUTPUT)
         RW_TEXTURE2D(COMPOSITE_PRIMARY_COVERAGE_OUTPUT)
         RW_TEXTURE2D(COMPOSITE_NOISELESS_LUMINANCE_OUTPUT)
+        RW_TEXTURE2D(COMPOSITE_COLOR_BEFORE_TRANSPARENCY_OUTPUT)
       END_PARAMETER()
     };
 
@@ -326,7 +329,10 @@ namespace dxvk {
     ctx->bindResourceView(COMPOSITE_SHARED_RADIANCE_RG_INPUT, rtOutput.m_downscaled.sharedRadianceRG.view, nullptr);
     ctx->bindResourceView(COMPOSITE_SHARED_RADIANCE_B_INPUT, rtOutput.m_downscaled.sharedRadianceB.view, nullptr);
     ctx->bindResourceView(COMPOSITE_PRIMARY_SKY_ATTENUATION_INPUT, rtOutput.m_downscaled.primarySkyAttenuation.view, nullptr);
-    ctx->bindResourceView(COMPOSITE_VIEW_DISTANCE_FOREGROUND_INPUT, rtOutput.m_viewDistanceForeground.view, nullptr);
+    ctx->bindResourceView(COMPOSITE_PRIMARY_FOREGROUND_RADIANCE_INPUT, rtOutput.m_primaryForegroundRadiance.view, nullptr);
+    ctx->bindResourceView(COMPOSITE_PRIMARY_FOREGROUND_ATTENUATION_INPUT, rtOutput.m_primaryForegroundAttenuation.view, nullptr);
+    const Rc<DxvkBuffer> surfaceMaterialBuffer = sceneManager.getSurfaceMaterialBuffer();
+    ctx->bindResourceBuffer(COMPOSITE_SURFACE_MATERIAL_DATA_INPUT, DxvkBufferSlice(surfaceMaterialBuffer, 0, surfaceMaterialBuffer->info().size));
     
     ctx->bindResourceView(COMPOSITE_PRIMARY_ATTENUATION_INPUT, rtOutput.m_downscaled.primaryAttenuation.view, nullptr);
     
@@ -396,6 +402,7 @@ namespace dxvk {
     ctx->bindResourceView(COMPOSITE_DLSS_NR_CONTROL_MASK_OUTPUT, rtOutput.m_controlMask.view, nullptr);
     // Composite writes it only while useNoiselessShare is set, which is when it exists.
     ctx->bindResourceView(COMPOSITE_NOISELESS_LUMINANCE_OUTPUT, rtOutput.m_sparseRenderingNoiselessLuminance.view, nullptr);
+    ctx->bindResourceView(COMPOSITE_COLOR_BEFORE_TRANSPARENCY_OUTPUT, rtOutput.m_colorBeforeTransparency.view, nullptr);
     ctx->bindResourceSampler(COMPOSITE_SKY_LIGHT_TEXTURE, linearSampler);
     ctx->bindResourceView(COMPOSITE_SKY_LIGHT_TEXTURE, ctx->getResourceManager().getSkyMatte(ctx).view, nullptr);
     ctx->bindResourceView(COMPOSITE_SKY_PROBE_TEXTURE, ctx->getResourceManager().getSkyProbe(ctx).view, nullptr);
@@ -445,6 +452,8 @@ namespace dxvk {
     compositeArgs.enableDlssNrVolumetricControlMask = rtOutput.m_raytraceArgs.enableDlssNrVolumetricControlMask;
     compositeArgs.viewDistanceArgs = rtOutput.m_raytraceArgs.viewDistanceArgs;
     compositeArgs.isZUp = rtOutput.m_raytraceArgs.isZUp;
+    compositeArgs.writeColorBeforeTransparencyGuide = rtOutput.m_raytraceArgs.writeColorBeforeTransparencyGuide;
+    compositeArgs.startInMediumMaterialIndex = rtOutput.m_raytraceArgs.startInMediumMaterialIndex;
 
     NrdArgs primaryDirectNrdArgs;
     NrdArgs primaryIndirectNrdArgs;

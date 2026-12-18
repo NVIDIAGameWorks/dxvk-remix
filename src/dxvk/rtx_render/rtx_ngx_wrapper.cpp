@@ -916,6 +916,7 @@ namespace dxvk
     NVSDK_NGX_Resource_VK normalsResource = TextureToResourceVK(buffers.pNormals, false);
     NVSDK_NGX_Resource_VK roughnessResource = TextureToResourceVK(buffers.pRoughness, false);
     NVSDK_NGX_Resource_VK disocclusionMask = TextureToResourceVK(buffers.pDisocclusionMask, false);
+    NVSDK_NGX_Resource_VK colorBeforeTransparencyResource = TextureToResourceVK(buffers.pColorBeforeTransparency, false);
 
     NVSDK_NGX_VK_DLSSD_Eval_Params evalParams_DLDN = {};
     evalParams_DLDN.pInDiffuseAlbedo = &diffuseAlbedoResource;
@@ -941,6 +942,7 @@ namespace dxvk
     evalParams_DLDN.pInViewToClipMatrix = (float*) m_viewToProjectionMatrix.data;
     evalParams_DLDN.pInSpecularHitDistance = buffers.pHitDistance ? &hitDistanceResource : nullptr;
     evalParams_DLDN.pInDisocclusionMask = &disocclusionMask;
+    evalParams_DLDN.pInColorBeforeTransparency = buffers.pColorBeforeTransparency ? &colorBeforeTransparencyResource : nullptr;
 
     NVSDK_NGX_Result result = NGX_CALL(
       NGX_VULKAN_EVALUATE_DLSSD_EXT(vkCommandbuffer, m_featureRayReconstruction, m_parameters, &evalParams_DLDN));

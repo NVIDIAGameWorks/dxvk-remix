@@ -549,12 +549,18 @@ namespace dxvk {
       VkFormat format;
       bool enabled;
     };
+    // Only need the guide buffer if RR is enabled and the guide is enabled
+    const bool colorBeforeTransparencyGuide = device()->getCommon()->metaRayReconstruction().useRayReconstruction() && DxvkRayReconstruction::enableColorBeforeTransparencyGuide();
+    const bool viewDistanceFade = ViewDistanceOptions::distanceMode() == ViewDistanceMode::CoherentNoiseSmoothPrimary;
     OptionalResource resources[] = {
       { m_raytracingOutput.m_primaryWorldPositionRaw, "primary world position raw", VK_FORMAT_R32G32B32A32_SFLOAT, rawAovEnabled(kRawAovWorldPosition) },
       { m_raytracingOutput.m_primaryTexcoordsRaw, "primary texcoords raw", VK_FORMAT_R32G32B32A32_SFLOAT, rawAovEnabled(kRawAovTexcoords) },
       { m_raytracingOutput.m_primaryNormalF32, "primary normal F32", VK_FORMAT_R32G32B32A32_SFLOAT, rawAovEnabled(kRawAovNormal) },
       { m_raytracingOutput.m_primaryCoverage, "primary coverage", VK_FORMAT_R32_SFLOAT, coverageAovEnabled() },
-      { m_raytracingOutput.m_viewDistanceForeground, "view distance foreground", VK_FORMAT_R32_UINT, ViewDistanceOptions::distanceMode() == ViewDistanceMode::CoherentNoiseSmoothPrimary },
+      { m_raytracingOutput.m_primaryForegroundRadiance, "primary foreground radiance", VK_FORMAT_R16G16B16A16_SFLOAT, viewDistanceFade || colorBeforeTransparencyGuide }, // Composite adds this back into the frame
+      { m_raytracingOutput.m_primaryForegroundAttenuation, "primary foreground attenuation", VK_FORMAT_R32_UINT, colorBeforeTransparencyGuide },
+      // Same format for the guide buffer as the the composite output buffer
+      { m_raytracingOutput.m_colorBeforeTransparency, "color before transparency guide", VK_FORMAT_R16G16B16A16_SFLOAT, colorBeforeTransparencyGuide },
     };
     const auto needsUpdate = [&](const OptionalResource& entry) {
       return entry.enabled ? !entry.resource.isValid() || entry.resource.image->info().extent != m_downscaledExtent
@@ -577,7 +583,9 @@ namespace dxvk {
     m_raytracingOutput.m_primaryTexcoordsRaw.reset();
     m_raytracingOutput.m_primaryNormalF32.reset();
     m_raytracingOutput.m_primaryCoverage.reset();
-    m_raytracingOutput.m_viewDistanceForeground.reset();
+    m_raytracingOutput.m_primaryForegroundRadiance.reset();
+    m_raytracingOutput.m_primaryForegroundAttenuation.reset();
+    m_raytracingOutput.m_colorBeforeTransparency.reset();
   }
 
   void Resources::onFrameBegin(

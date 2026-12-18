@@ -34,6 +34,7 @@
 
 #define RAY_RECONSTRUCTION_PRIMARY_ATTENUATION_INPUT          4
 #define RAY_RECONSTRUCTION_PRIMARY_VIRTUAL_WORLD_SHADING_NORMAL_INPUT 5
+#define RAY_RECONSTRUCTION_PRIMARY_FOREGROUND_ATTENUATION_INPUT 6
 #define RAY_RECONSTRUCTION_PRIMARY_DISOCCLUSION_MASK_INPUT    7
 
 #define RAY_RECONSTRUCTION_SECONDARY_ALBEDO_INPUT             10
@@ -75,6 +76,7 @@ struct RayReconstructionArgs {
 
   uint disocclusionMaskBlurRadius;
   uint enableReSTIRGI;
-  uint pad0;
+  // Write the color before transparency guide buffer for RR
+  uint writeColorBeforeTransparencyGuide;
   uint pad1;
 };

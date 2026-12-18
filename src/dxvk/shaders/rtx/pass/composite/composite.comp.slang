@@ -19,6 +19,7 @@
 * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 * DEALINGS IN THE SOFTWARE.
 */
+#include "rtx/concept/surface_material/surface_material.h"
 #include "rtx/pass/composite/composite_bindings.slangh"
 
 #include "rtx/pass/composite/composite_args.h"
@@ -30,6 +31,7 @@
 #include "rtx/utility/color.slangh"
 #include "rtx/utility/froxel.slangh"
 #include "rtx/utility/brdf.slangh"
+#include "rtx/concept/surface_material/translucent_surface_material.slangh"
 #include "rtx/utility/demodulate_helpers.slangh"
 #include "rtx/utility/debug_view_helpers.slangh"
 #include "rtx/concept/camera/camera.slangh"
@@ -621,14 +623,12 @@ void applyVolumetricLighting(
   radianceOutput += remodulatedTotalSecondaryRadiance * volumeAttenuation;
 }
 
-// Returns the sky radiance it added.
-vec3 applySkyContribution(
+// Returns the sky radiance along the primary ray before attenuation
+vec3 calculateSkyRadiance(
   uint2 pixelCoordinate,
   CameraDirections primaryRayDirections,
   bool primaryMiss,
-  float radianceScale,
-  vec3 volumeAttenuation,
-  inout vec3 radianceOutput)
+  float radianceScale)
 {
   // A zero scale marks an inactive sparse miss, whose sky comes from ray reconstruction.
   if (!primaryMiss || radianceScale == 0.f)
@@ -636,25 +636,24 @@ vec3 applySkyContribution(
     return vec3(0.0f);
   }
 
-  vec3 skyContribution;
+  vec3 skyRadiance;
   if (cb.skyUseProbeForPrimaryRays)
   {
-    skyContribution = cb.skyBrightness * SkyProbe.SampleLevel(primaryRayDirections.worldDirection, 0) * volumeAttenuation;
+    skyRadiance = cb.skyBrightness * SkyProbe.SampleLevel(primaryRayDirections.worldDirection, 0);
   }
   else
   {
     vec2 screenUV = cameraPixelCoordinateToScreenUV(cb.camera, pixelCoordinate);
-    skyContribution = cb.skyBrightness * SkyLight.SampleLevel(screenUV, 0) * volumeAttenuation;
+    skyRadiance = cb.skyBrightness * SkyLight.SampleLevel(screenUV, 0);
   }
 
   if (cb.sparseRenderingArgs.mode != SparseRenderingMode::Off &&
       cb.sparseRenderingArgs.enableSparsePrimaryRayMissComposition)
   {
-    skyContribution *= radianceScale;
+    skyRadiance *= radianceScale;
   }
 
-  radianceOutput += skyContribution;
-  return skyContribution;
+  return skyRadiance;
 }
 
 // Returns the transmittance of the fog, and outputs the fog radiance blended in.
@@ -728,7 +727,8 @@ vec4 compositeResult(
   float primaryLinearViewZ,
   bool primaryMiss,
   out float controlMaskTransmittance,
-  out float noiselessLuminance)
+  out float noiselessLuminance,
+  out vec3 colorBeforeTransparency)
 {
   RNG randomState = createRNG(pixelCoordinate, cb.frameIdx, 0);
 
@@ -792,6 +792,28 @@ vec4 compositeResult(
     sharedRadiance,
     remodulatedTotalPrimaryRadiance, remodulatedTotalSecondaryRadiance);
 
+  // For RR's color before transparency guide the gbuffer stores the radiance at the first opaque surface
+  // Add the transparent layers' radiance and transmittance to the frame here (but keep the guide as is)
+  vec3 foregroundRadiance = vec3(0.0f);
+  vec3 foregroundAttenuation = vec3(1.0f);
+  vec3 backgroundLitRadiance = vec3(0.0f);
+  vec3 backgroundSharedRadiance = vec3(0.0f);
+  if (cb.writeColorBeforeTransparencyGuide)
+  {
+    foregroundRadiance = PrimaryForegroundRadiance[pixelCoordinate].rgb;
+    foregroundAttenuation = unpackAttenuation(PrimaryForegroundAttenuation[pixelCoordinate]);
+    backgroundLitRadiance = remodulatedTotalPrimaryRadiance + remodulatedTotalSecondaryRadiance;
+    backgroundSharedRadiance = sharedRadiance;
+
+    sharedRadiance = foregroundRadiance + sharedRadiance * foregroundAttenuation;
+    remodulatedTotalSecondaryRadiance *= foregroundAttenuation;
+    // Miss takes the clear color without attenuating it
+    if (!primaryMiss)
+    {
+      remodulatedTotalPrimaryRadiance *= foregroundAttenuation;
+    }
+  }
+
   // Calculate volumetric lighting
   applyVolumetricLighting(
     pixelCoordinate, randomState, primaryRayDirections, pixelIsActive, primaryMiss, viewDistance,
@@ -818,13 +840,34 @@ vec4 compositeResult(
   // Note: Shared radiance should always be pre-attenuated so no need to factor that in here - it contains multiple layers of signal so each contribution must be attenuated inline.
   radianceOutput += sharedRadiance;
 
+  // The color before transparency guide for RR repeats this composition without the transparent layers in front of the first opaque surface
+  colorBeforeTransparency = vec3(0.0f);
+  if (cb.writeColorBeforeTransparencyGuide)
+  {
+    colorBeforeTransparency = volumetricPreintegratedRadiance * volumetricRadianceScale;
+    colorBeforeTransparency += backgroundLitRadiance * volumeAttenuation;
+    colorBeforeTransparency += backgroundSharedRadiance;
+  }
+
   // Add sky radiance
   // Foreground particles transmit only part of the sky behind them.
   const vec3 skyAttenuation = primaryMiss ? volumeAttenuation * unpackAttenuation(PrimarySkyAttenuation[pixelCoordinate]) : volumeAttenuation;
   // Under sparse miss composition, the sky and the fog at a miss are sampled.
   const bool isSparseMiss = primaryMiss && cb.sparseRenderingArgs.enableSparsePrimaryRayMissComposition;
-  const vec3 skyContribution =
-    applySkyContribution(pixelCoordinate, primaryRayDirections, primaryMiss, radianceScale, skyAttenuation, radianceOutput);
+  const vec3 missSkyRadiance = calculateSkyRadiance(pixelCoordinate, primaryRayDirections, primaryMiss, radianceScale);
+  const vec3 skyContribution = missSkyRadiance * skyAttenuation;
+  radianceOutput += skyContribution;
+  // RR's guide sky keeps the camera medium's transmittance and leaves out the transparent layers in front
+  vec3 backgroundSkyAttenuation = vec3(1.0f);
+  if (cb.writeColorBeforeTransparencyGuide)
+  {
+    // Camera medium's transmittance is constant
+    if (cb.startInMediumMaterialIndex != SURFACE_INDEX_INVALID)
+    {
+      backgroundSkyAttenuation = translucentSurfaceMaterialEvalInfiniteVolumeTransmittance(translucentSurfaceMaterialCreate(surfaceMaterials[cb.startInMediumMaterialIndex]));
+    }
+    colorBeforeTransparency += missSkyRadiance * volumeAttenuation * backgroundSkyAttenuation;
+  }
   if (isSparseMiss)
   {
     sampledRadiance += skyContribution;
@@ -849,16 +892,23 @@ vec4 compositeResult(
     {
       // Only the distant surface fades. Particles in front of it keep their emission and transmission.
       // PrimarySkyAttenuation holds the sky's transmission through the layers in front of the first surface, saved before PSR.
-      const vec3 foregroundRadiance = unpackSharedExponent(ViewDistanceForeground[pixelCoordinate]);
       const vec3 foregroundTransmission = unpackAttenuation(PrimarySkyAttenuation[pixelCoordinate]);
-      vec3 skyRadiance = foregroundRadiance + volumetricPreintegratedRadiance * volumetricRadianceScale;
+      vec3 skyRadiance = PrimaryForegroundRadiance[pixelCoordinate].rgb + volumetricPreintegratedRadiance * volumetricRadianceScale;
       // The sky is attenuated as infinitely distant, as at primary misses.
       const VolumeDefinitionCamera volumeCamera = cb.volumeArgs.cameras[froxelVolumeMain];
       const vec3 skyVolumeAttenuation = volumeAttenuation * calcVolumetricAttenuation(
         cb.volumeArgs, volumeCamera, true, 0.0f, worldToTranslatedWorld(volumeCamera, worldPosition), primaryRayDirections.worldDirection);
-      const vec3 fadedSkyContribution =
-        applySkyContribution(pixelCoordinate, primaryRayDirections, true, radianceScale, skyVolumeAttenuation * foregroundTransmission, skyRadiance);
+      const vec3 fadeSkyRadiance = calculateSkyRadiance(pixelCoordinate, primaryRayDirections, true, radianceScale);
+      const vec3 fadedSkyContribution = fadeSkyRadiance * skyVolumeAttenuation * foregroundTransmission;
+      skyRadiance += fadedSkyContribution;
       radianceOutput = lerp(radianceOutput, skyRadiance, fade);
+
+      if (cb.writeColorBeforeTransparencyGuide)
+      {
+        const vec3 skyRadianceBeforeTransparency = volumetricPreintegratedRadiance * volumetricRadianceScale +
+          fadeSkyRadiance * skyVolumeAttenuation * backgroundSkyAttenuation;
+        colorBeforeTransparency = lerp(colorBeforeTransparency, skyRadianceBeforeTransparency, fade);
+      }
 
       // The sampled part fades toward the sky's own sampled part, as the misses above count it.
       vec3 skySampledRadiance = vec3(0.0f);
@@ -893,7 +943,16 @@ vec4 compositeResult(
   }
 
   // Combine the alpha-blended foreground with the background before upscaling.
-  return vec4(radianceOutput * backgroundAlpha + alphaBlendOutput, 1.f);
+  const vec3 finalOutput = radianceOutput * backgroundAlpha + alphaBlendOutput;
+
+  if (cb.writeColorBeforeTransparencyGuide)
+  {
+    // RR reads any difference from the final output as a transparency so any samples without layers in front of the first opaque surface just get the final output value
+    const bool hasTransparency = any(foregroundRadiance != vec3(0.0f)) || any(foregroundAttenuation != vec3(1.0f)) || backgroundAlpha != 1.0f || any(alphaBlendOutput != vec3(0.0f));
+    colorBeforeTransparency = hasTransparency ? colorBeforeTransparency * fogTransmittance + fogRadiance : finalOutput;
+  }
+
+  return vec4(finalOutput, 1.f);
 }
 
 [shader("compute")]
@@ -952,9 +1011,15 @@ void main(uint2 threadIndex : SV_DispatchThreadID, uint2 localIndex : SV_GroupTh
 
   float controlMaskTransmittance;
   float noiselessLuminance;
+  vec3 colorBeforeTransparency;
   vec4 finalOutput = compositeResult(
     pixelCoordinate, compactedCoordinate, pixelIsActive, geometryFlags, primaryLinearViewZ, primaryMiss,
-    controlMaskTransmittance, noiselessLuminance);
+    controlMaskTransmittance, noiselessLuminance, colorBeforeTransparency);
+
+  if (cb.writeColorBeforeTransparencyGuide)
+  {
+    ColorBeforeTransparencyOutput[pixelCoordinate] = vec4(colorBeforeTransparency, 1.0f);
+  }
 
   if (cb.sparseRenderingArgs.importanceArgs.useNoiselessShare)
   {

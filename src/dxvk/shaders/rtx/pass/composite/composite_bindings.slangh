@@ -42,8 +42,13 @@ Texture2D<float> SharedRadianceB;
 layout(binding = COMPOSITE_PRIMARY_SKY_ATTENUATION_INPUT)
 Texture2D<uint> PrimarySkyAttenuation;
 
-layout(binding = COMPOSITE_VIEW_DISTANCE_FOREGROUND_INPUT)
-Texture2D<uint> ViewDistanceForeground;
+// Radiance and attenuation of the transparent surfaces in front of the first opaque surface
+layout(binding = COMPOSITE_PRIMARY_FOREGROUND_RADIANCE_INPUT)
+Texture2D<float4> PrimaryForegroundRadiance;
+layout(binding = COMPOSITE_PRIMARY_FOREGROUND_ATTENUATION_INPUT)
+Texture2D<uint> PrimaryForegroundAttenuation;
+layout(binding = COMPOSITE_SURFACE_MATERIAL_DATA_INPUT)
+StructuredBuffer<MemoryPolymorphicSurfaceMaterial> surfaceMaterials;
 
 layout(binding = COMPOSITE_PRIMARY_ATTENUATION_INPUT)
 RWTexture2D<uint> PrimaryAttenuation;
@@ -146,3 +151,6 @@ RWTexture2D<float4> DlssNrControlMask;
 // Holds the luminance that composite renders whether or not the pixel is active, for sparse rendering's importance.
 layout(r16f, binding = COMPOSITE_NOISELESS_LUMINANCE_OUTPUT)
 RWTexture2D<float> NoiselessLuminanceOutput;
+// For RR which needs the color of the frame without the transparent layers in front of the first opaque surface
+layout(binding = COMPOSITE_COLOR_BEFORE_TRANSPARENCY_OUTPUT)
+RWTexture2D<float4> ColorBeforeTransparencyOutput;

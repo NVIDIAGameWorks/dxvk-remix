@@ -575,7 +575,7 @@ void integrateDirectPath(
       {
         const vec3 attenuation = unpackAttenuation(PrimaryAttenuation[compactedCoordinate]);
         reflectedLuminance = calcBt709Luminance(reflectedRadiance * attenuation);
-        if (cb.sparseRenderingArgs.importanceArgs.useNoiselessShare)
+        if (cb.sparseRenderingArgs.importanceArgs.useNoiselessShare && !cb.writeColorBeforeTransparencyGuide)
         {
           reflectedLuminance /= max(SparseLayerTransmittance[pixelCoordinate], kMinLayerTransmittance);
         }

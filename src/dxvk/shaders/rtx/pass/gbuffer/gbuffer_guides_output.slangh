@@ -72,14 +72,28 @@ vec3 guideCollapseNearBlackAlbedo(vec3 albedo)
   return albedo;
 }
 
+// Returns the attenuation value of the transparent layers in front of the first opaque surface (or 1 if the stored attenuation already includes those layers)
+vec3 loadForegroundAttenuation(uvec2 pixelCoordinate)
+{
+  if (GBUFFER_FEATURE_LEAN || !cb.writeColorBeforeTransparencyGuide)
+  {
+    return vec3(1.0f);
+  }
+
+  return unpackAttenuation(PrimaryForegroundAttenuation[pixelCoordinate]);
+}
+
 // Returns the tint of the attenuation without its dimming.
 // Both guides carry the tint when specular albedo is combined in.
-vec3 guideTint(vec3 attenuation)
+vec3 guideTint(uvec2 pixelCoordinate, vec3 attenuation)
 {
   if (!cb.sparseRenderingArgs.guideCombineSpecularAlbedo)
   {
     return vec3(1.0f);
   }
+
+  // The medium tint includes the transparent layers
+  attenuation *= loadForegroundAttenuation(pixelCoordinate);
 
   const float maxAttenuation = max3(attenuation.r, attenuation.g, attenuation.b);
 
@@ -150,7 +164,7 @@ void guidesAccumulateAlbedo<let PRIMARY_SURFACE : bool>(
     return;
   }
 
-  const vec3 tint = guideTint(attenuation);
+  const vec3 tint = guideTint(pixelCoordinate, attenuation);
   const vec3 adjustedBaseReflectivity =
     guideAdjustBaseReflectivity(vec3(materialMemory.baseReflectivity), guideOpacity(materialMemory));
   const vec3 specularAlbedo = guideSpecularAlbedo(
@@ -203,7 +217,7 @@ void guidesWriteFirstHit(
 
   const float opacity = guideOpacity(materialMemory);
   const vec3 adjustedBaseReflectivity = guideAdjustBaseReflectivity(vec3(materialMemory.baseReflectivity), opacity);
-  const vec3 tint = guideTint(attenuation);
+  const vec3 tint = guideTint(pixelCoordinate, attenuation);
   const vec3 specularAlbedo = guideSpecularAlbedo(
     pixelCoordinate, adjustedBaseReflectivity, float(materialMemory.perceptualRoughness),
     vec3(materialMemory.worldShadingNormal), accumulatedRotation, directionAltered);
@@ -256,7 +270,7 @@ void guidesBlendDecal(
   const float opacity = decalMaterialInteraction.opacity;
   const uint2 blendInputs = ReflectionPSRData2[pixelCoordinate];
   // NV-DXVK start: Decode HDR attenuation consistently with guide storage.
-  const vec3 tint = guideTint(unpackAttenuation(blendInputs.y));
+  const vec3 tint = guideTint(pixelCoordinate, unpackAttenuation(blendInputs.y));
   // NV-DXVK end
   const vec3 shadingNormal = normalize(mix(
     PrimaryWorldShadingNormalDLSSRR[pixelCoordinate].xyz, decalMaterialInteraction.shadingNormal, opacity));

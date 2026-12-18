@@ -112,7 +112,8 @@ namespace dxvk {
         RW_TEXTURE2D(GBUFFER_BINDING_SHARED_RADIANCE_RG_OUTPUT)
         RW_TEXTURE2D(GBUFFER_BINDING_SHARED_RADIANCE_B_OUTPUT)
         RW_TEXTURE2D(GBUFFER_BINDING_PRIMARY_SKY_ATTENUATION_OUTPUT)
-        RW_TEXTURE2D(GBUFFER_BINDING_VIEW_DISTANCE_FOREGROUND_OUTPUT)
+        RW_TEXTURE2D(GBUFFER_BINDING_PRIMARY_FOREGROUND_RADIANCE_OUTPUT)
+        RW_TEXTURE2D(GBUFFER_BINDING_PRIMARY_FOREGROUND_ATTENUATION_OUTPUT)
         RW_TEXTURE2D(GBUFFER_BINDING_SHARED_INTEGRATION_SURFACE_PDF_OUTPUT)
         RW_TEXTURE2D(GBUFFER_BINDING_SHARED_MATERIAL_DATA0_OUTPUT)
         RW_TEXTURE2D(GBUFFER_BINDING_SHARED_MATERIAL_DATA1_OUTPUT)
@@ -773,7 +774,8 @@ namespace dxvk {
     ctx->bindResourceView(GBUFFER_BINDING_SHARED_RADIANCE_RG_OUTPUT, rtOutput.m_downscaled.sharedRadianceRG.view, nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_SHARED_RADIANCE_B_OUTPUT, rtOutput.m_downscaled.sharedRadianceB.view, nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_SKY_ATTENUATION_OUTPUT, rtOutput.m_downscaled.primarySkyAttenuation.view, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_VIEW_DISTANCE_FOREGROUND_OUTPUT, rtOutput.m_viewDistanceForeground.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_FOREGROUND_RADIANCE_OUTPUT, rtOutput.m_primaryForegroundRadiance.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_FOREGROUND_ATTENUATION_OUTPUT, rtOutput.m_primaryForegroundAttenuation.view, nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_SHARED_INTEGRATION_SURFACE_PDF_OUTPUT, rtOutput.m_downscaled.sharedIntegrationSurfacePdf.view(Resources::AccessType::Write), nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_SHARED_MATERIAL_DATA0_OUTPUT, rtOutput.m_downscaled.sharedMaterialData0.view, nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_SHARED_MATERIAL_DATA1_OUTPUT, rtOutput.m_downscaled.sharedMaterialData1.view, nullptr);

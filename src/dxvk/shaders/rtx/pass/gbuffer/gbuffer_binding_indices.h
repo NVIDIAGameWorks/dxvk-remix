@@ -150,7 +150,7 @@
 
 #define GBUFFER_BINDING_WATER_SIM_HEIGHT                                        157
 #define GBUFFER_BINDING_PRIMARY_SKY_ATTENUATION_OUTPUT                          158
-#define GBUFFER_BINDING_VIEW_DISTANCE_FOREGROUND_OUTPUT                         159
+#define GBUFFER_BINDING_PRIMARY_FOREGROUND_RADIANCE_OUTPUT                      159
 
 // These hold the motion vector and depth that frame generation reads. They only exist while frame generation is on.
 #define GBUFFER_BINDING_DLFG_SCREEN_SPACE_MOTION_OUTPUT                         160
@@ -164,6 +164,9 @@
 // Holds the transmittance of the layers in front of the primary surface, which the temporal variance map strips from the RR output.
 #define GBUFFER_BINDING_SPARSE_LAYER_TRANSMITTANCE_OUTPUT                       164
 #define GBUFFER_BINDING_SPARSE_PSR_TRANSMITTANCE_OUTPUT                         165
+
+// RR's color before transparency guide needs transmittance values of the transparent layers in front of the first opaque surface for attenuation
+#define GBUFFER_BINDING_PRIMARY_FOREGROUND_ATTENUATION_OUTPUT                   166
 
 #define GBUFFER_MIN_BINDING                         GBUFFER_BINDING_LINEAR_WRAP_SAMPLER
 
