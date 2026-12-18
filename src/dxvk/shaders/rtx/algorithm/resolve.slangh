@@ -628,38 +628,56 @@ float resolveVertex<T: IBasePayloadState>(
         rayUp < 0.0f && resolveVertexState.continueResolving)
     {
       RayDesc silhouetteRay;
-      silhouetteRay.Origin = rayOffsetSurfaceOriginHelper(surfaceInteraction, true);
+      // Note: Starts on the viewer's side of the water hit, an origin pushed through the water skips ground just below it.
+      silhouetteRay.Origin = rayOffsetSurfaceOriginHelper(surfaceInteraction, false);
       silhouetteRay.Direction = ray.direction;
       silhouetteRay.TMin = 0.0f;
       silhouetteRay.TMax = waterSimRayOffset + cb.waterSimArgs.silhouettePomMargin / -rayUp;
 
-      RayQuery<RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES |
-               RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> silhouetteQuery;
-      silhouetteQuery.TraceRayInline(topLevelAS, 0,
-        resolveVertexState.rayMask & ~(OBJECT_MASK_PORTAL | OBJECT_MASK_ALPHA_BLEND), silhouetteRay);
-      while (silhouetteQuery.Proceed())
+      // The first trace can only commit the water hit's own triangle when that triangle is opaque in the TLAS, as cleared sludge is.
+      // A second trace then continues past it on the same ray, to look for the shore behind it.
+      // Note: The probe cannot start just past the hit on the traversal ray, because on a continued segment
+      // the origin here is offset from the previous hit, so it and the hit distance do not line up exactly.
+      bool silhouetteBlocked = false;
+      for (uint silhouetteTrace = 0; silhouetteTrace < 2; ++silhouetteTrace)
       {
-        // Translucent surfaces such as glass stand in the way too, but not water.
-        // Alpha tested surfaces are left out, they would need the alpha test.
-        RayHitInfo candidate;
-        RAY_HIT_INFO_CREATE_RAY_QUERY_CANDIDATE(candidate, silhouetteQuery)
-        if (calculateMaterialType(candidate) == surfaceMaterialTypeTranslucent)
+        RayQuery<RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES |
+                 RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> silhouetteQuery;
+        silhouetteQuery.TraceRayInline(topLevelAS, 0,
+          resolveVertexState.rayMask & ~(OBJECT_MASK_PORTAL | OBJECT_MASK_ALPHA_BLEND), silhouetteRay);
+        while (silhouetteQuery.Proceed())
         {
-          const Surface candidateSurface = surfaces[calculateSurfaceIndex(candidate)];
-          if (!candidateSurface.isAnimatedWater)
+          // Translucent surfaces such as glass stand in the way too, but not water.
+          // Alpha tested surfaces are left out, they would need the alpha test.
+          RayHitInfo candidate;
+          RAY_HIT_INFO_CREATE_RAY_QUERY_CANDIDATE(candidate, silhouetteQuery)
+          if (calculateMaterialType(candidate) == surfaceMaterialTypeTranslucent)
           {
-            silhouetteQuery.CommitNonOpaqueTriangleHit();
+            const Surface candidateSurface = surfaces[calculateSurfaceIndex(candidate)];
+            if (!candidateSurface.isAnimatedWater)
+            {
+              silhouetteQuery.CommitNonOpaqueTriangleHit();
+            }
           }
         }
+
+        RAY_HIT_INFO_CREATE_RAY_QUERY_COMMITTED(blocker, silhouetteQuery)
+        const bool isSelfHit = blocker.hasHit && blocker.primitiveIndex == rayHitInfo.primitiveIndex &&
+          calculateSurfaceIndex(blocker) == calculateSurfaceIndex(rayHitInfo);
+        if (!isSelfHit)
+        {
+          silhouetteBlocked = blocker.hasHit;
+          break;
+        }
+        silhouetteRay.TMin = calcRayContinueMinDistance(blocker.hitDistance);
       }
 
-      if (silhouetteQuery.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+      if (silhouetteBlocked)
       {
         resolveVertexState.waterSurfaceDistance = waterSimRayOffset;
 
         // Note: Must call resolve final on any return which expects resolving to continue.
         resolveVertexFinalContinue(ray, surfaceInteraction, teleport, teleportMatrix, resolveVertexState);
-        resolveVertexState.continueAlongRay = false;
 
         return 1.0f;
       }

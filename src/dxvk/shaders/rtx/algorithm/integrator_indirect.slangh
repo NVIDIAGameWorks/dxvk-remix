@@ -384,7 +384,14 @@ void integratePathVertex(
     // which may require further resolving which may be needed in cases of skipping specific pieces of geometry while still wishing to continue traversal.
 
     float3 skyRadiance = cb.skyBrightness * SkyProbe.SampleLevel(pathState.direction, 0);
-    
+
+    // A path that misses inside a medium travels through it out to infinity.
+    if (pathState.mediumMaterialIndex != SURFACE_INDEX_INVALID)
+    {
+      skyRadiance *= translucentSurfaceMaterialEvalInfiniteVolumeTransmittance(
+        translucentSurfaceMaterialCreate(surfaceMaterials[pathState.mediumMaterialIndex]));
+    }
+
     emissiveRadiance += skyRadiance * radianceAttenuation;
     
 #if ENABLE_NRC
