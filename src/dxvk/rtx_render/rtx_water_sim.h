@@ -30,7 +30,6 @@
 #include "rtx/pass/water_sim/water_sim_args.h"
 
 struct remixapi_WaterSimInfo;
-struct remixapi_WaterDisturbanceInfo;
 
 namespace dxvk {
 
@@ -41,6 +40,7 @@ namespace dxvk {
     Vector3 position;
     float radius;
     float strength;
+    float clearStrength;
   };
 
   // GPU wave simulation of a height field around the camera that moves animated water, driven through the Remix API.
@@ -51,7 +51,7 @@ namespace dxvk {
 
     // The Remix API calls both on the CS thread, see rtx_remix_api.cpp.
     void setState(const remixapi_WaterSimInfo& info);
-    void addDisturbance(const remixapi_WaterDisturbanceInfo& info);
+    void addDisturbance(const WaterDisturbance& disturbance);
 
     // Adds the detail textures to the scene's bindless tables. Call it once per frame before the tables are built.
     void prepareSceneData(RtxContext* ctx);
@@ -108,6 +108,7 @@ namespace dxvk {
       RTX_OPTION("rtx.waterSim.rings", float, rain, 0.f, "Rings everywhere, from 0 (only where splashes land) to 1 (rain).");
     };
 
+    void discardSludgeOnlyDisturbances();
     void createResources(RtxContext* ctx, uint32_t gridSize);
     Rc<DxvkImageView> getDummyView(RtxContext* ctx);
 

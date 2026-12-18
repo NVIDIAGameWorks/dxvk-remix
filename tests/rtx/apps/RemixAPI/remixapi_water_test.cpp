@@ -68,6 +68,7 @@ namespace {
   remixapi_MeshHandle                  g_sludgeMesh{};
   remixapi_LightHandle                 g_sun{};
   const FreeCamera*                    g_freeCamera{};
+  bool                                 g_disturbanceModes{};
 
 
   // The height of the sand: ripples across y that meander along x, seamless at the tile's edges.
@@ -651,15 +652,29 @@ namespace {
     // The sand under the water crosses the resting surface between x = 0.16 (its troughs) and x = 0.64 (its crests).
     // One ripple drops there on each half, so that its rings run up the sand, and one far out on the water.
     if (frameIndex == 30) {
-      for (const Vec3& ripple : { Vec3 { 0.54f, 0.0f, 1.62f }, Vec3 { 0.35f, 0.0f, -1.2f },
-                                  Vec3 { 1.8f, 0.0f, 5.0f } }) {
+      const auto disturb = [](Vec3 position, float radius, float strength = 0.24f,
+                              remixapi_WaterDisturbanceFlags flags = 0, float clearStrength = 0.0f) {
         remix::WaterDisturbanceInfo disturbance {};
-        disturbance.position = ripple;
-        disturbance.radius = 0.16f;
-        disturbance.strength = 0.24f;
-        auto disturbanceResult = g_remix->AddWaterDisturbance(disturbance);
-        if (!disturbanceResult) {
-          throw std::runtime_error("AddWaterDisturbance() failed " + std::to_string(disturbanceResult.status()));
+        disturbance.position = position;
+        disturbance.radius = radius;
+        disturbance.strength = strength;
+        disturbance.flags = flags;
+        disturbance.sludgeClearStrength = clearStrength;
+        auto result = g_remix->AddWaterDisturbance(disturbance);
+        if (!result) {
+          throw std::runtime_error("AddWaterDisturbance() failed " + std::to_string(result.status()));
+        }
+      };
+      if (g_disturbanceModes) {
+        // In the image: waves-only and sludge-only in front; legacy and unknown-flag fallback behind.
+        disturb({ 0.70f, 0.0f, -0.8f }, 0.12f, 0.24f, REMIXAPI_WATER_DISTURBANCE_BIT_SLUDGE_CLEAR_ENABLED, 0.0f);
+        disturb({ 1.15f, 0.0f, -0.8f }, 0.12f, 0.0f, REMIXAPI_WATER_DISTURBANCE_BIT_SLUDGE_CLEAR_ENABLED, 0.24f);
+        disturb({ 0.70f, 0.0f, -1.25f }, 0.12f);
+        disturb({ 1.15f, 0.0f, -1.25f }, 0.12f, 0.24f, 0x2);
+      } else {
+        for (const Vec3& ripple : { Vec3 { 0.54f, 0.0f, 1.62f }, Vec3 { 0.35f, 0.0f, -1.2f },
+                                    Vec3 { 1.8f, 0.0f, 5.0f } }) {
+          disturb(ripple, 0.16f);
         }
       }
     }
@@ -698,6 +713,8 @@ int main(int argc, char* argv[]) {
   // The argument after the frame count, sludge or steps, gives the app's camera the view of that image test.
   const std::string view = argc >= 3 ? argv[2] : "";
   g_freeCamera = view == "sludge" ? &kSludgeCamera : view == "steps" ? &kStepsCamera : nullptr;
+  const char* testName = std::getenv("RTX_TEST_NAME");
+  g_disturbanceModes = testName && std::string(testName) == "remixapi_water_test_disturbance_modes";
   const bool runUntilClosed = captureFrames <= 0;
   constexpr int kDrainFrames = 8;
   const int numFrames = runUntilClosed ? 0 : captureFrames + kDrainFrames;

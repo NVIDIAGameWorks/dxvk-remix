@@ -51,6 +51,10 @@ constexpr bool isClientVersionCompatible(uint64_t clientVersion, uint64_t runtim
   return REMIXAPI_VERSION_GET_MINOR(clientVersion) <= REMIXAPI_VERSION_GET_MINOR(runtimeVersion);
 }
 
+constexpr bool clientHasWaterDisturbanceFlags(uint64_t clientVersion) {
+  return clientVersion >= REMIXAPI_VERSION_MAKE(0, 7, 6);
+}
+
 // Returns the size in bytes of the interface that a client of the given version allocates.
 // Every version that appends a function pointer adds a branch here.
 // A client newer than the runtime gets the runtime's whole interface, and the functions that the runtime lacks stay null.

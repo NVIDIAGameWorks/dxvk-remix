@@ -146,12 +146,13 @@ void main(uint2 ipos : SV_DispatchThreadID)
     const float4 disturbanceSpray = Disturbances[2 * i + 1];
     const float2 offset = float2(cell) + 0.5 - disturbance.xy;
     const float radius = max(disturbance.z, 1.5);
+    const float wavePush = disturbance.w;
 
     // A dent with a rim of the same volume around it, a difference of Gaussians, keeps the mean height of the water.
     const float distanceSquared = dot(offset, offset) / (radius * radius);
-    if (distanceSquared < 9.0)
+    if (wavePush != 0.0 && distanceSquared < 9.0)
     {
-      velocity -= disturbance.w * (exp(-2.0 * distanceSquared) - 0.25 * exp(-0.5 * distanceSquared));
+      velocity -= wavePush * (exp(-2.0 * distanceSquared) - 0.25 * exp(-0.5 * distanceSquared));
     }
 
     // The spray of a steep dent lands in a Gaussian around it, wider than the dent.
@@ -161,7 +162,6 @@ void main(uint2 ipos : SV_DispatchThreadID)
       spray += disturbanceSpray.x * exp(-0.5 * spreadSquared);
     }
 
-    // Any disturbance pushes the sludge aside, in a Gaussian about as wide as the dent.
     const float clearSquared = dot(offset, offset) / (disturbanceSpray.w * disturbanceSpray.w);
     if (disturbanceSpray.z > 0.0 && clearSquared < 9.0)
     {

@@ -3547,6 +3547,8 @@ void ProcessDeviceCommandQueue() {
         DeviceBridge::copy_data(info.position.z);
         DeviceBridge::copy_data(info.radius);
         DeviceBridge::copy_data(info.strength);
+        DeviceBridge::copy_data(info.flags);
+        DeviceBridge::copy_data(info.sludgeClearStrength);
         if (remixapi::g_remix.AddWaterDisturbance) {
           remixapi::g_remix.AddWaterDisturbance(&info);
         }

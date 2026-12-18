@@ -607,7 +607,9 @@ namespace remix {
       position = { 0.f, 0.f, 0.f };
       radius = 0.f;
       strength = 0.f;
-      STATIC_ASSERT_SIZEOF(remixapi_WaterDisturbanceInfo, 40);
+      flags = 0;
+      sludgeClearStrength = 0.f;
+      STATIC_ASSERT_SIZEOF(remixapi_WaterDisturbanceInfo, 48);
     }
   };
 
