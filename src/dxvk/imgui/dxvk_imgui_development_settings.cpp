@@ -20,6 +20,7 @@
 * DEALINGS IN THE SOFTWARE.
 */
 
+#include <algorithm>
 #include <filesystem>
 #include <string>
 
@@ -160,14 +161,14 @@ namespace dxvk {
   constexpr ImGuiTreeNodeFlags collapsingHeaderFlags = collapsingHeaderClosedFlags | ImGuiTreeNodeFlags_DefaultOpen;
 
   void ImGUI::showDevelopmentSettings(const Rc<DxvkContext>& ctx) {
-    ImGui::PushItemWidth((largeUiMode() ? m_largeWindowWidgetWidth : m_regularWindowWidgetWidth) + 50.0f);
+    ImGui::PushItemWidth(((largeUiMode() ? m_largeWindowWidgetWidth : m_regularWindowWidgetWidth) + 50.0f) * m_uiScale);
     if (ImGui::Button("Take Screenshot")) {
       RtxContext::triggerScreenshot();
     }
 
     RemixGui::SetTooltipToLastWidgetOnHover("Screenshot will be dumped to, '<exe-dir>/Screenshots'");
 
-    ImGui::SameLine(200.f);
+    ImGui::SameLine(200.f * m_uiScale);
     RemixGui::Checkbox("Include G-Buffer", &RtxOptions::captureDebugImageObject());
 
     RemixGui::Separator();
@@ -219,7 +220,7 @@ namespace dxvk {
 
       ImGui::EndDisabled();
 
-      ImGui::SameLine(200.f);
+      ImGui::SameLine(200.f * m_uiScale);
       RemixGui::Checkbox("Live shader edit mode", &RtxOptions::Shader::useLiveEditModeObject());
 
       const char* shaderReloadPhaseText;
@@ -696,7 +697,46 @@ namespace dxvk {
       }
 
       {
-        constexpr float indent = 60.0f;
+        bool autoScale = uiScale() <= 0.0f;
+        if (RemixGui::Checkbox("Auto UI Scale (Windows DPI)", &autoScale)) {
+          RemixGui::CheckRtxOptionPopups(&uiScaleObject());
+          uiScale.setDeferred(autoScale ? 0.0f : m_uiScale);
+          m_editingUiScale = false;
+          m_pendingUIOptionsScroll = true;
+        }
+        RemixGui::SetTooltipToLastWidgetOnHover("Automatically scales the RTX Remix UI to match the Windows DPI scaling of the game window's monitor.");
+
+        if (autoScale) {
+          ImGui::BeginDisabled();
+          float activeScale = m_uiScale;
+          ImGui::SliderFloat("UI Scale", &activeScale, kMinUiScale, kMaxUiScale, "%.2fx (Auto)");
+          ImGui::EndDisabled();
+        } else {
+          // Defer applying manual scale changes until slider release so the window
+          // does not rescale underneath the cursor mid-drag.
+          if (!m_editingUiScale) {
+            const float currentUiScale = uiScale();
+            m_pendingUiScale = currentUiScale > 0.0f ? std::clamp(currentUiScale, kMinUiScale, kMaxUiScale) : m_uiScale;
+          }
+
+          ImGui::SliderFloat("UI Scale", &m_pendingUiScale, kMinUiScale, kMaxUiScale, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+          if (ImGui::IsItemActive()) {
+            m_editingUiScale = true;
+          }
+          if (ImGui::IsItemDeactivatedAfterEdit()) {
+            RemixGui::CheckRtxOptionPopups(&uiScaleObject());
+            uiScale.setDeferred(m_pendingUiScale);
+            m_editingUiScale = false;
+            m_pendingUIOptionsScroll = true;
+          } else if (!ImGui::IsItemActive()) {
+            m_editingUiScale = false;
+          }
+          RemixGui::SetTooltipToLastWidgetOnHover("Manual UI scale multiplier. Release the slider to apply.");
+        }
+      }
+
+      {
+        const float indent = 60.0f * m_uiScale;
         ImGui::PushID("gui theme");
         ImGui::Dummy(ImVec2(0, 2));
         ImGui::Text("GUI Theme:");

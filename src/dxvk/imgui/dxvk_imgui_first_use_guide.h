@@ -39,11 +39,11 @@ namespace dxvk {
     static bool shouldShow();
 
     // Renders the first-use guide popup. Returns true if the user closed it.
-    bool show(ImFont* boldFont);
+    bool show(ImFont* boldFont, float uiScale = 1.0f);
 
     // Renders the permission checkboxes (crash + performance reporting).
     // Used by the popup and by the User Menu's Permissions tab.
-    static void showPermissionsUI();
+    static void showPermissionsUI(float uiScale = 1.0f);
   };
 
 }

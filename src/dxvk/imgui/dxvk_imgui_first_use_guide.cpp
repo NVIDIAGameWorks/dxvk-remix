@@ -21,6 +21,8 @@
 */
 #include "dxvk_imgui_first_use_guide.h"
 
+#include <algorithm>
+
 #include "imgui.h"
 #include "../rtx_render/rtx_options.h"
 #include "../rtx_render/rtx_utils.h"
@@ -46,24 +48,25 @@ namespace dxvk {
       }
     }
 
-    bool showPermissionsCheckboxes(bool& allowCrash, bool& allowUsage) {
+    bool showPermissionsCheckboxes(bool& allowCrash, bool& allowUsage, float uiScale) {
       ImGui::TextWrapped("Help improve RTX Remix by allowing NVIDIA to collect diagnostic data:");
       ImGui::Spacing();
 
+      const float descriptionIndent = 30.0f * uiScale;
       bool changed = false;
       changed |= ImGui::Checkbox("Basic session and system information", &allowUsage);
       bool usageHovered = ImGui::IsItemHovered();
-      ImGui::Indent(30.0f);
+      ImGui::Indent(descriptionIndent);
       ImGui::Text("Collected each time RTX Remix is launched.");
-      ImGui::Unindent(30.0f);
+      ImGui::Unindent(descriptionIndent);
       if (usageHovered || ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Includes game name, Remix version, GPU model and driver, OS version,\nRAM, and session configuration flags. Does not include user files, game\ncontent, or broad system state. NVIDIA will use this data to prioritize\ndevelopment work.");
       }
       changed |= ImGui::Checkbox("Technical crash information", &allowCrash);
       bool crashHovered = ImGui::IsItemHovered();
-      ImGui::Indent(30.0f);
+      ImGui::Indent(descriptionIndent);
       ImGui::Text("Automatically submitted when RTX Remix crashes.");
-      ImGui::Unindent(30.0f);
+      ImGui::Unindent(descriptionIndent);
       if (crashHovered || ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Includes the same basic system information above plus crash type, error\nseverity, and GPU diagnostic state at the time of the crash, without identifying\nyou. NVIDIA will use this data to prioritize, investigate, and fix issues.");
       }
@@ -82,11 +85,11 @@ namespace dxvk {
            && !RtxOptions::Automation::disableBlockingDialogBoxes();
   }
 
-  void ImGuiFirstUseGuide::showPermissionsUI() {
+  void ImGuiFirstUseGuide::showPermissionsUI(float uiScale) {
     bool allowCrash = LocalData::app().get<bool>(sentry::kAllowCrashReportingKey, true);
     bool allowUsage = LocalData::app().get<bool>(sentry::kAllowUsageReportingKey, true);
 
-    if (showPermissionsCheckboxes(allowCrash, allowUsage)) {
+    if (showPermissionsCheckboxes(allowCrash, allowUsage, uiScale)) {
       LocalData::app().set(sentry::kAllowCrashReportingKey, allowCrash);
       LocalData::app().set(sentry::kAllowUsageReportingKey, allowUsage);
       LocalData::app().save();
@@ -94,11 +97,11 @@ namespace dxvk {
     }
   }
 
-  bool ImGuiFirstUseGuide::show(ImFont* boldFont) {
+  bool ImGuiFirstUseGuide::show(ImFont* boldFont, float uiScale) {
     bool wantClose = false;
 
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    const ImVec2 windowSize(520.0f, 0.0f);
+    const ImVec2 windowSize(std::min(520.0f * uiScale, viewport->Size.x * 0.95f), 0.0f);
     ImGui::SetNextWindowPos(
       ImVec2(viewport->Size.x * 0.5f, viewport->Size.y * 0.5f),
       ImGuiCond_Always,
@@ -128,9 +131,9 @@ namespace dxvk {
       if (boldFont) {
         ImGui::PushFont(boldFont);
       }
-      ImGui::Indent(20.0f);
+      ImGui::Indent(20.0f * uiScale);
       ImGui::Text("%s", keyBindDescriptor.c_str());
-      ImGui::Unindent(20.0f);
+      ImGui::Unindent(20.0f * uiScale);
       if (boldFont) {
         ImGui::PopFont();
       }
@@ -156,7 +159,7 @@ namespace dxvk {
     ImGui::Separator();
     ImGui::Spacing();
 
-    showPermissionsUI();
+    showPermissionsUI(uiScale);
     ImGui::Spacing();
     ImGui::TextWrapped("These settings can also be changed at any time in the permissions tab of Remix's User Graphics Settings Menu.");
 
@@ -165,7 +168,7 @@ namespace dxvk {
     ImGui::Spacing();
 
     {
-      const float buttonWidth = 180.0f;
+      const float buttonWidth = 180.0f * uiScale;
       const float availableWidth = ImGui::GetContentRegionAvail().x;
       const float spacing = ImGui::GetStyle().ItemSpacing.x;
       const float totalButtonsWidth = buttonWidth * 2.0f + spacing;

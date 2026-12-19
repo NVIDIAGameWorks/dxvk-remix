@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <chrono>
 #include <mutex>
 #include <tuple>
@@ -876,7 +877,7 @@ namespace dxvk {
     processHotkeys();
     updateQuickActions(ctx);
 
-    m_splash->update(m_largeFont);
+    m_splash->update(m_largeFont, m_uiScale);
 
     m_about->update(ctx);
     
@@ -904,7 +905,7 @@ namespace dxvk {
     } else if (showUI == UIType::Basic) {
       showUserMenu(ctx);
     } else if (showUI == UIType::FirstUseGuide) {
-      if (m_firstUseGuide->show(m_boldFont)) {
+      if (m_firstUseGuide->show(m_boldFont, m_uiScale)) {
         switchMenu(UIType::None);
       }
     }
@@ -1007,8 +1008,9 @@ namespace dxvk {
     RtxOptionLayerTarget layerTarget(RtxOptionEditTarget::User);
 
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(ImVec2(m_windowOnRight ? viewport->Size.x - m_windowWidth : 0.f, viewport->Pos.y));
-    ImGui::SetNextWindowSize(ImVec2(m_windowWidth, viewport->Size.y));
+    const float effectiveWindowWidth = std::min(m_windowWidth, viewport->Size.x);
+    ImGui::SetNextWindowPos(ImVec2(m_windowOnRight ? viewport->Size.x - effectiveWindowWidth : 0.f, viewport->Pos.y));
+    ImGui::SetNextWindowSize(ImVec2(effectiveWindowWidth, viewport->Size.y));
 
     // Remember switch state first, the switch UI when the curent window is finished.
     int switchUI = -1;
@@ -1210,7 +1212,7 @@ namespace dxvk {
       ImGui::Text("Create .conf file for Logic:");
       ImGui::TextColored(ImVec4(0.7f, 0.7f, 0.7f, 1.0f), "(Only unsaved Remix Config changes will be exported)");
       static char exportFileName[512] = "exported_rtx.conf";
-      ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 100);
+      ImGui::SetNextItemWidth(std::max(1.0f, ImGui::GetContentRegionAvail().x - 100.0f * m_uiScale));
       ImGui::InputText("##ExportFileName", exportFileName, IM_ARRAYSIZE(exportFileName));
       ImGui::SameLine();
       ImGui::BeginDisabled(!rtxHasUnsaved);
@@ -1430,7 +1432,10 @@ namespace dxvk {
       // Hack: Currently ImGui does not properly respect the window size constraints when ImGuiWindowFlags_AlwaysAutoResize is set.
       // This call should be using the size constraints (368, -1), (-1, -1) as -1 indicates "don't care" (and we only care about setting
       // a minimum width), but for some reason that does not work as reported by this bug: https://github.com/ocornut/imgui/issues/2629
-      ImGui::SetNextWindowSizeConstraints(ImVec2(368.0f, 0.0f), ImVec2(1000.0f, 1000.0f));
+      const float hudMinWidth = std::min(368.0f * m_uiScale, viewport->Size.x);
+      const float hudMaxWidth = std::min(1000.0f * m_uiScale, viewport->Size.x);
+      const float hudMaxHeight = std::min(1000.0f * m_uiScale, viewport->Size.y);
+      ImGui::SetNextWindowSizeConstraints(ImVec2(hudMinWidth, 0.0f), ImVec2(hudMaxWidth, hudMaxHeight));
       ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.5f, 0.2f, 0.2f, 0.35f));
 
       const ImGuiWindowFlags hud_flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove;
@@ -2065,7 +2070,7 @@ namespace dxvk {
   }
 
   void ImGUI::showEnhancementsWindow(const Rc<DxvkContext>& ctx) {
-    ImGui::PushItemWidth(largeUiMode() ? m_largeWindowWidgetWidth : m_regularWindowWidgetWidth);
+    ImGui::PushItemWidth((largeUiMode() ? m_largeWindowWidgetWidth : m_regularWindowWidgetWidth) * m_uiScale);
 
     m_capture->show(ctx);
     
@@ -2190,7 +2195,7 @@ namespace dxvk {
     if (!ImGui::BeginTabBar("##showSetupWindow", tab_bar_flags)) {
       return;
     }
-    ImGui::PushItemWidth(largeUiMode() ? m_largeWindowWidgetWidth : m_regularWindowWidgetWidth);
+    ImGui::PushItemWidth((largeUiMode() ? m_largeWindowWidgetWidth : m_regularWindowWidgetWidth) * m_uiScale);
 
     texture_popup::lastOpenCategoryActive = false;
 
@@ -2547,11 +2552,12 @@ namespace dxvk {
 
   void ImGUI::updateWindowWidths() {
     // Developer menu
-    m_windowWidth = largeUiMode() ? m_largeWindowWidth : m_regularWindowWidth + (compactGui() ? 0.0f : 42.0f);
+    const float baseWindowWidth = largeUiMode() ? m_largeWindowWidth : m_regularWindowWidth + (compactGui() ? 0.0f : 42.0f);
+    m_windowWidth = baseWindowWidth * m_uiScale;
 
     // User menu popup
-    m_userWindowWidth = largeUiMode() ? m_largeUserWindowWidth : m_regularUserWindowWidth;
-    m_userWindowHeight = largeUiMode() ? m_largeUserWindowHeight : m_regularUserWindowHeight;
+    m_userWindowWidth = (largeUiMode() ? m_largeUserWindowWidth : m_regularUserWindowWidth) * m_uiScale;
+    m_userWindowHeight = (largeUiMode() ? m_largeUserWindowHeight : m_regularUserWindowHeight) * m_uiScale;
   }
 
   void ImGUI::setToolkitStyle(ImGuiStyle* dst) {
@@ -2795,6 +2801,13 @@ namespace dxvk {
       setNvidiaStyle(style);
       break;
     }
+
+    if (m_uiScale != 1.0f) {
+      style->ScaleAllSizes(m_uiScale);
+      // ScaleAllSizes floors MouseCursorScale to an integer (which becomes 0 when m_uiScale < 1.0f
+      // and truncates fractional scales such as 1.5x), so preserve the exact scale factor here.
+      style->MouseCursorScale = m_uiScale;
+    }
   }
 
   void ImGUI::showVsyncOptions(bool enableDLFGGuard) {
@@ -2904,7 +2917,7 @@ namespace dxvk {
   void ImGUI::showReflexLatencyStats() {
     // Set up the latency stats Window
 
-    ImGui::SetNextWindowSize(ImVec2(m_reflexLatencyStatsWindowWidth, m_reflexLatencyStatsWindowHeight), ImGuiCond_Once);
+    ImGui::SetNextWindowSize(ImVec2(m_reflexLatencyStatsWindowWidth * m_uiScale, m_reflexLatencyStatsWindowHeight * m_uiScale), ImGuiCond_Once);
 
     if (!ImGui::Begin("Reflex Latency Stats", &m_reflexLatencyStatsOpen, popupWindowFlags)) {
       ImGui::End();
@@ -2952,7 +2965,7 @@ namespace dxvk {
 
     // Draw Total Duration Plot
 
-    if (ImPlot::BeginPlot("Total Duration", ImVec2(-1, 200), druationGraphFlags)) {
+    if (ImPlot::BeginPlot("Total Duration", ImVec2(-1, 200.0f * m_uiScale), druationGraphFlags)) {
       ImPlot::SetupAxes("Frame", "Duration (ms)", graphFrameAxisFlags, graphDurationAxisFlags);
       ImPlot::SetupAxisLimits(ImAxis_X1, static_cast<double>(latencyStats.frameIDMin), static_cast<double>(latencyStats.frameIDMax), ImGuiCond_Always);
       ImPlot::SetupAxisLimits(ImAxis_Y1, static_cast<double>(m_currentGameToRenderDurationMin), static_cast<double>(m_currentGameToRenderDurationMax), ImPlotCond_Always);
@@ -2971,7 +2984,7 @@ namespace dxvk {
 
     // Draw Region Duration Plot
 
-    if (ImPlot::BeginPlot("Region Durations", ImVec2(-1, 250), druationGraphFlags)) {
+    if (ImPlot::BeginPlot("Region Durations", ImVec2(-1, 250.0f * m_uiScale), druationGraphFlags)) {
       ImPlot::SetupAxes("Frame", "Duration (ms)", graphFrameAxisFlags, graphDurationAxisFlags);
       ImPlot::SetupAxisLimits(ImAxis_X1, static_cast<double>(latencyStats.frameIDMin), static_cast<double>(latencyStats.frameIDMax), ImGuiCond_Always);
       ImPlot::SetupAxisLimits(ImAxis_Y1, static_cast<double>(m_currentCombinedDurationMin), static_cast<double>(m_currentCombinedDurationMax), ImPlotCond_Always);
@@ -2999,7 +3012,7 @@ namespace dxvk {
 
     constexpr float microsecondsPerMillisecond { 1000.0f };
 
-    if (ImPlot::BeginPlot("Region Timings", ImVec2(-1, 150), timingGraphFlags)) {
+    if (ImPlot::BeginPlot("Region Timings", ImVec2(-1, 150.0f * m_uiScale), timingGraphFlags)) {
       ImPlot::SetupAxes(nullptr, nullptr, graphTimeAxisFlags, graphRegionAxisFlags);
       ImPlot::SetupAxisLimits(ImAxis_X1, 0.0f, static_cast<double>(static_cast<float>(latencyStats.combinedCurrentTimeMax - latencyStats.combinedCurrentTimeMin) / microsecondsPerMillisecond), ImPlotCond_Always);
 
@@ -3041,7 +3054,7 @@ namespace dxvk {
   }
 
   void ImGUI::showRenderingSettings(const Rc<DxvkContext>& ctx) {
-    ImGui::PushItemWidth(largeUiMode() ? m_largeWindowWidgetWidth : m_regularWindowWidgetWidth);
+    ImGui::PushItemWidth((largeUiMode() ? m_largeWindowWidgetWidth : m_regularWindowWidgetWidth) * m_uiScale);
     auto common = ctx->getCommonObjects();
 
     ImGui::Text("Disclaimer: The following settings are intended for developers,\nchanging them may introduce instability.");
@@ -3988,7 +4001,8 @@ namespace dxvk {
     ImPlot::SetCurrentContext(m_plotContext);
 
     // Sometimes games can change windows on us, so we need to check that here and tell ImGUI
-    if (m_gameHwnd != gameHwnd) {
+    const bool hwndChanged = (m_gameHwnd != gameHwnd);
+    if (hwndChanged) {
       m_gameHwnd = gameHwnd;
 
       if (m_init) {
@@ -4001,10 +4015,20 @@ namespace dxvk {
     if (!m_init) {
       ImGui_ImplDxvk::Init(m_device);
 
+      m_uiScale = computeEffectiveUiScale(gameHwnd);
+
       //execute a gpu command to upload imgui font textures
       createFontsTexture(ctx);
+      setupStyle();
 
       m_init = true;
+    } else if (uiScale() > 0.0f || hwndChanged || RtxOptions::showUI() != UIType::None || m_reflexLatencyStatsOpen) {
+      const float desiredScale = computeEffectiveUiScale(gameHwnd);
+      if (std::abs(desiredScale - m_uiScale) > 0.01f) {
+        m_uiScale = desiredScale;
+        createFontsTexture(ctx);
+        setupStyle();
+      }
     }
 
     ImGui_ImplDxvk::NewFrame();
@@ -4024,9 +4048,39 @@ namespace dxvk {
     ImGui_ImplDxvk::RenderDrawData(ImGui::GetDrawData(), ctx.ptr(), surfaceSize.width, surfaceSize.height);
   }
 
+  float ImGUI::computeEffectiveUiScale(HWND hwnd) const {
+    const float configuredScale = uiScale();
+    if (configuredScale > 0.0f) {
+      return std::clamp(configuredScale, kMinUiScale, kMaxUiScale);
+    }
+
+    float dpiScale = 1.0f;
+    if (hwnd != nullptr) {
+      dpiScale = ImGui_ImplWin32_GetDpiScaleForHwnd(hwnd);
+    }
+
+    if (!std::isfinite(dpiScale) || dpiScale <= 0.0f) {
+      dpiScale = 1.0f;
+    }
+
+    return std::clamp(dpiScale, kMinUiScale, kMaxUiScale);
+  }
+
   void ImGUI::createFontsTexture(const Rc<DxvkContext>& ctx) {
     ImGuiIO& io = ImGui::GetIO();
     ImGui_ImplDxvk::Data* bd = (ImGui_ImplDxvk::Data*)io.BackendRendererUserData;
+
+    // Release any previously registered font atlas texture before rebuilding at a new scale.
+    // DXVK command lists retain Rc references to in-flight images until GPU execution completes.
+    if (io.Fonts->TexID != nullptr) {
+      ImGui_ImplDxvk::RemoveTexture(io.Fonts->TexID);
+      io.Fonts->SetTexID(nullptr);
+    }
+    io.Fonts->Clear();
+    io.FontDefault = nullptr;
+    m_regularFont = nullptr;
+    m_boldFont = nullptr;
+    m_largeFont = nullptr;
     
     // Range of characters we want to use the primary font
     ImVector<ImWchar> characterRange;
@@ -4055,7 +4109,7 @@ namespace dxvk {
     // Normal Size Font (Default)
 
     ImFontConfig normalFontCfg = ImFontConfig();
-    normalFontCfg.SizePixels = 16.f;
+    normalFontCfg.SizePixels = std::round(16.f * m_uiScale);
     normalFontCfg.FontDataOwnedByAtlas = false;
 
     const size_t nvidiaSansLength = sizeof(___NVIDIASansMd) / sizeof(___NVIDIASansMd[0]);
@@ -4079,7 +4133,7 @@ namespace dxvk {
     // Large Size Font
 
     ImFontConfig largeFontCfg = ImFontConfig();
-    largeFontCfg.SizePixels = 24.f;
+    largeFontCfg.SizePixels = std::round(24.f * m_uiScale);
     largeFontCfg.FontDataOwnedByAtlas = false;
 
     {
@@ -4152,7 +4206,9 @@ namespace dxvk {
     Rc<DxvkSampler> sampler = m_device->getCommon()->getResources().getSampler(VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
 
     // Store our identifier
-    io.Fonts->SetTexID(ImGui_ImplDxvk::AddTexture(sampler, m_fontTextureView));
+    ImTextureID fontTexId = ImGui_ImplDxvk::AddTexture(sampler, m_fontTextureView);
+    ImGui_ImplDxvk::SetFontTexture(fontTexId);
+    io.Fonts->SetTexID(fontTexId);
   }
 
   bool ImGUI::checkHotkeyState(const VirtualKeys& virtKeys, const bool allowContinuousPress) {
