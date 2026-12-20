@@ -310,6 +310,23 @@ namespace dxvk {
     if (ResourceType == D3DRTYPE_CUBETEXTURE)
       imageInfo.flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
 
+    // NV-DXVK start: Ordered subtractive UI blending
+    const auto& features = m_device->GetDXVKDevice()->features();
+    const bool supportsInterlock = features.extFragmentShaderInterlock.fragmentShaderPixelInterlock && features.core.features.fragmentStoresAndAtomics;
+    const bool supportsSampleInterlock = features.extFragmentShaderInterlock.fragmentShaderSampleInterlock &&
+      features.core.features.shaderStorageImageMultisample && features.core.features.sampleRateShading;
+    if (m_desc.IsBackBuffer && imageInfo.format == VK_FORMAT_R16G16B16A16_SFLOAT && supportsInterlock &&
+        (imageInfo.sampleCount == VK_SAMPLE_COUNT_1_BIT || supportsSampleInterlock)) {
+      imageInfo.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+      if (CheckImageSupport(&imageInfo, VK_IMAGE_TILING_OPTIMAL)) {
+        imageInfo.access |= VK_ACCESS_SHADER_WRITE_BIT;
+      } else {
+        // Keep hardware blending available when this format/sample combination cannot use storage images.
+        imageInfo.usage &= ~VK_IMAGE_USAGE_STORAGE_BIT;
+      }
+    }
+    // NV-DXVK end
+
     // Some image formats (i.e. the R32G32B32 ones) are
     // only supported with linear tiling on most GPUs
     if (!CheckImageSupport(&imageInfo, VK_IMAGE_TILING_OPTIMAL))

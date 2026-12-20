@@ -19,6 +19,8 @@
 * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 * DEALINGS IN THE SOFTWARE.
 */
+#include <cmath>
+
 #include "rtx_local_tone_mapping.h"
 #include "rtx_tone_mapping.h"
 #include "dxvk_device.h"
@@ -34,13 +36,28 @@
 #include <rtx_shaders/generate_mipmap.h>
 #include <rtx_shaders/blend.h>
 #include <rtx_shaders/blend_laplacian.h>
-#include <rtx_shaders/final_combine.h>
 #include "rtx_imgui.h"
 #include "rtx/utility/debug_view_indices.h"
 
 namespace dxvk {
   // Defined within an unnamed namespace to ensure unique definition across binary
   namespace {
+    struct LocalExposureMipSelection {
+      int coarsest;
+      int finest;
+      // How much of the coarsest level is blended in. 1 when the level is a whole number.
+      float fraction;
+    };
+
+    // The coarsest level follows the image height, so the adaptation footprint covers the same share of the frame at
+    // every resolution: referenceMip at 1440 pixels, one level more for every doubling.
+    LocalExposureMipSelection selectLocalExposureMip(int referenceMip, uint32_t height, int levels, int displayMip) {
+      const int maximum = std::max(0, levels - 1);
+      const int finest = std::clamp(displayMip, 0, maximum);
+      const float level = std::clamp(float(referenceMip) + std::log2(std::max(1u, height) / 1440.0f), float(finest), float(maximum));
+      return { int(std::ceil(level)), finest, level - std::floor(level) };
+    }
+
 
     class LuminanceShader : public ManagedShader {
       SHADER_SOURCE(LuminanceShader, VK_SHADER_STAGE_COMPUTE_BIT, luminance)
@@ -99,27 +116,6 @@ namespace dxvk {
     };
     PREWARM_SHADER_PIPELINE(BlendLaplacianShader);
 
-    class FinalCombineShader : public ManagedShader {
-      SHADER_SOURCE(FinalCombineShader, VK_SHADER_STAGE_COMPUTE_BIT, final_combine)
-
-      PUSH_CONSTANTS(FinalCombineArgs)
-
-      BEGIN_PARAMETER()
-        SAMPLER2D(FINAL_COMBINE_MIP_ASSEMBLE)
-        SAMPLER2D(FINAL_COMBINE_ORIGINAL_MIP)
-        TEXTURE2D(FINAL_COMBINE_ORIGINAL_MIP0)
-        TEXTURE2D(FINAL_COMBINE_WEIGHT_MIP0)
-        RW_TEXTURE2D(FINAL_COMBINE_OUTPUT)
-        RW_TEXTURE2D(FINAL_COMBINE_DEBUG_VIEW_OUTPUT)
-        RW_TEXTURE1D(FINAL_COMBINE_EXPOSURE)
-      END_PARAMETER()
-    };
-    PREWARM_SHADER_PIPELINE(FinalCombineShader);
-
-
-    float safeEVLog2(float v) {
-      return log2f(std::max(1e-10f, v));
-    }
   }
   
   DxvkLocalToneMapping::DxvkLocalToneMapping(DxvkDevice* device)
@@ -129,12 +125,19 @@ namespace dxvk {
   DxvkLocalToneMapping::~DxvkLocalToneMapping()  {  }
 
   void DxvkLocalToneMapping::showImguiSettings() {
-    RemixGui::DragInt("Mip", &mipObject(), 0.06f, 0, 16);
+    RemixGui::DragInt("Coarsest Mip at 1440p", &mipObject(), 0.06f, 0, 16);
     RemixGui::DragInt("Display Mip", &displayMipObject(), 0.06f, 0, 16);
     RemixGui::Checkbox("Boost Local Contrast", &boostLocalContrastObject());
     RemixGui::Checkbox("Use Gaussian Kernel", &useGaussianObject());
-    RemixGui::Checkbox("Finalize With ACES", &finalizeWithACESObject());
-    RemixGui::DragFloat("Exposure Level", &exposureObject(), 0.01f, 0.f, 1000.f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+    {
+      // The option stores a linear multiplier. The slider shows it in stops, like the global Manual Exposure (EV).
+      RemixGui::RtxOptionUxWrapper wrapper(&exposureObject());
+      float ev = std::log2(exposureFactor());
+      if (RemixGui::DragFloat("Manual Exposure (EV)", &ev, 0.01f, -12.f, 12.f, "%.3f", ImGuiSliderFlags_AlwaysClamp)) {
+        RemixGui::CheckRtxOptionPopups(&exposureObject());
+        exposureObject().setDeferred(std::exp2(ev));
+      }
+    }
     RemixGui::DragFloat("Shadow Level", &shadowsObject(), 0.01f, -10.f, 10.f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
     RemixGui::DragFloat("Highlight Level", &highlightsObject(), 0.01f, -10.f, 10.f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
     RemixGui::DragFloat("Exposure Preference Sigma", &exposurePreferenceSigmaObject(), 0.01f, 0.f, 100.f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
@@ -142,46 +145,41 @@ namespace dxvk {
   }
 
   bool DxvkLocalToneMapping::isEnabled() const {
-    return RtxOptions::tonemappingMode() == TonemappingMode::Local;
+    return DxvkToneMapping::resolvedExposureMode() == DxvkToneMapping::ExposureMode::Local;
   }
 
-   void DxvkLocalToneMapping::dispatch(
-     Rc<RtxContext> ctx,
-     Rc<DxvkSampler> linearSampler,
-     Rc<DxvkImageView> exposureView,
-     const Resources::RaytracingOutput& rtOutput,
-     const float frameTimeMilliseconds,
-     bool enableAutoExposure) {
+  void DxvkLocalToneMapping::dispatchAnalysis(
+    Rc<RtxContext> ctx,
+    Rc<DxvkSampler> linearSampler,
+    Rc<DxvkImageView> exposureView,
+    const Resources::RaytracingOutput& rtOutput,
+    bool enableAutoExposure) {
 
-    if (m_mips.views.size() == 0) {
+    if (m_mips.views.empty()) {
       return;
     }
 
     VkExtent3D finalResolution = rtOutput.m_finalOutputExtent;
-    VkExtent3D downscaledResolution = rtOutput.m_downscaled.compositeOutputExtent;
 
     ScopedGpuProfileZone(ctx, "Local Tone Mapping");
     const VkExtent3D workgroups = util::computeBlockCount(finalResolution, VkExtent3D { 16, 16, 1 });
     int totalMipLevels = (int)m_mipsAssemble.views.size();
-    int mipLevel = std::min(mip(), totalMipLevels - 1);
-    int displayMipLevel = std::min(displayMip(), totalMipLevels - 1);
-
-    std::vector<uvec2> resolutionList;
-    for (uint32_t w = finalResolution.width, h = finalResolution.height; w >= 1 && h >= 1; w /= 2, h /= 2) {
-      resolutionList.emplace_back(uvec2 { w, h });
-    }
+    const auto mipSelection = selectLocalExposureMip(mip(), finalResolution.height, totalMipLevels, displayMip());
+    const int displayMipLevel = mipSelection.finest;
+    const int mipLevel = mipSelection.coarsest;
+    const float mipFraction = mipSelection.fraction;
 
     DebugView& debugView = ctx->getDevice()->getCommon()->metaDebugView();
 
     {
       ScopedGpuProfileZone(ctx, "Luminance");
       LuminanceArgs pushArgs = {};
-      pushArgs.exposure = exp2f(safeEVLog2(exposure()) + RtxOptions::calcUserEVBias());
+      pushArgs.exposure = exposureFactor();
       pushArgs.shadows = pow(2.f, shadows());
       pushArgs.highlights = pow(2.f, -highlights());
       pushArgs.debugView = debugView.debugViewIdx();
       pushArgs.enableAutoExposure = enableAutoExposure;
-      pushArgs.useLegacyACES = RtxOptions::useLegacyACES();
+      pushArgs.useNarkowiczFit = RtxOptions::useLegacyACES();
       ctx->pushConstants(0, sizeof(pushArgs), &pushArgs);
       ctx->bindResourceView(LUMINANCE_ORIGINAL, rtOutput.m_finalOutput.view(Resources::AccessType::Read), nullptr);
       ctx->bindResourceView(LUMINANCE_OUTPUT, m_mips.views[0], nullptr);
@@ -225,8 +223,7 @@ namespace dxvk {
       ctx->bindResourceView(BLEND_OUTPUT, m_mipsAssemble.views[mipLevel], nullptr);
       ctx->bindResourceView(BLEND_DEBUG_VIEW_OUTPUT, debugView.getDebugOutput(), nullptr);
       ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, BlendShader::getShader());
-      uvec2 mipResolution = resolutionList[mipLevel];
-      const VkExtent3D mipWorkgroups = util::computeBlockCount(VkExtent3D { mipResolution.x, mipResolution.y, 1}, VkExtent3D { 16, 16, 1 });
+      const VkExtent3D mipWorkgroups = util::computeBlockCount(m_mips.image->mipLevelExtent(mipLevel), VkExtent3D { 16, 16, 1 });
       ctx->dispatch(mipWorkgroups.width, mipWorkgroups.height, mipWorkgroups.depth);
     }
 
@@ -234,10 +231,11 @@ namespace dxvk {
       ScopedGpuProfileZone(ctx, "Blend Laplacian");
 
       // Blend the finer levels - Laplacians.
-      uvec2 targetResolution = resolutionList[i-1];
+      const VkExtent3D targetExtent = m_mips.image->mipLevelExtent(i - 1);
       BlendLaplacianArgs pushArgs = {};
-      pushArgs.resolution = targetResolution;
-      pushArgs.boostLocalContrast = boostLocalContrast() ? 1 : 0;
+      pushArgs.resolution = uvec2 { targetExtent.width, targetExtent.height };
+      pushArgs.boostLocalContrast = boostLocalContrast();
+      pushArgs.coarsestBlend = i == mipLevel && mipFraction > 0.0f ? mipFraction : 1.0f;
       pushArgs.debugView = debugView.debugViewIdx();
       ctx->pushConstants(0, sizeof(pushArgs), &pushArgs);
       ctx->bindResourceView(BLEND_LAPLACIAN_EXPOSURE_INPUT, m_mips.views[i-1], nullptr);
@@ -253,49 +251,25 @@ namespace dxvk {
       ctx->bindResourceView(BLEND_LAPLACIAN_OUTPUT, m_mipsAssemble.views[i-1], nullptr);
       ctx->bindResourceView(BLEND_LAPLACIAN_DEBUG_VIEW_OUTPUT, debugView.getDebugOutput(), nullptr);
       ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, BlendLaplacianShader::getShader());
-      const VkExtent3D mipWorkgroups = util::computeBlockCount(VkExtent3D { targetResolution.x, targetResolution.y, 1 }, VkExtent3D { 16, 16, 1 });
+      const VkExtent3D mipWorkgroups = util::computeBlockCount(targetExtent, VkExtent3D { 16, 16, 1 });
       ctx->dispatch(mipWorkgroups.width, mipWorkgroups.height, mipWorkgroups.depth);
     }
 
-    {
-      ScopedGpuProfileZone(ctx, "Final Combine");
+  }
 
-      uvec2 mipResolution = resolutionList[displayMipLevel];
-      FinalCombineArgs pushArgs = {};
-      pushArgs.mipPixelSize = vec4 {
-        (float) mipResolution.x,
-        (float) mipResolution.y,
-        1.0f / mipResolution.x,
-        1.0f / mipResolution.y
-      };
-      pushArgs.exposure = exp2f(safeEVLog2(exposure()) + RtxOptions::calcUserEVBias());
-      pushArgs.resolution = uvec2 { finalResolution.width, finalResolution.height };
-      pushArgs.debugView = debugView.debugViewIdx();
-      pushArgs.enableAutoExposure = enableAutoExposure;
-      pushArgs.finalizeWithACES = finalizeWithACES();
-      pushArgs.useLegacyACES = RtxOptions::useLegacyACES();
-      // Color grading uses the global tonemapper's rtx.tonemap.* grading options.
-      pushArgs.colorGradingEnabled = DxvkToneMapping::colorGradingEnabled();
-      pushArgs.colorBalance = DxvkToneMapping::colorBalance();
-      pushArgs.contrast = DxvkToneMapping::contrast();
-      pushArgs.saturation = DxvkToneMapping::saturation();
-
-      ctx->pushConstants(0, sizeof(pushArgs), &pushArgs);
-
-      ctx->bindResourceView(FINAL_COMBINE_ORIGINAL_MIP0, m_mips.views[0], nullptr);
-      ctx->bindResourceView(FINAL_COMBINE_ORIGINAL_MIP, m_mips.views[displayMipLevel], nullptr);
-      ctx->bindResourceView(FINAL_COMBINE_WEIGHT_MIP0, m_mipsWeights.views[0], nullptr);
-      ctx->bindResourceView(FINAL_COMBINE_MIP_ASSEMBLE, m_mipsAssemble.views[displayMipLevel], nullptr);
-
-      ctx->bindResourceSampler(FINAL_COMBINE_ORIGINAL_MIP, linearSampler);
-      ctx->bindResourceSampler(FINAL_COMBINE_MIP_ASSEMBLE, linearSampler);
-
-      ctx->bindResourceView(FINAL_COMBINE_OUTPUT, rtOutput.m_finalOutput.view(Resources::AccessType::Write), nullptr);
-      ctx->bindResourceView(FINAL_COMBINE_DEBUG_VIEW_OUTPUT, debugView.getDebugOutput(), nullptr);
-      ctx->bindResourceView(FINAL_COMBINE_EXPOSURE, exposureView, nullptr);
-      ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, FinalCombineShader::getShader());
-      ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
-    }
+  void DxvkLocalToneMapping::bindExposureResources(Rc<RtxContext> ctx, const VkExtent3D& outputExtent, LocalExposureArgs& args) const {
+    const auto mipSelection = selectLocalExposureMip(mip(), outputExtent.height, int(m_mipsAssemble.views.size()), displayMip());
+    const auto extent = m_mips.image->mipLevelExtent(mipSelection.finest);
+    args.mipPixelSize = vec4 { float(extent.width), float(extent.height), 1.0f / extent.width, 1.0f / extent.height };
+    args.useNarkowiczFit = RtxOptions::useLegacyACES();
+    args.debugView = ctx->getDevice()->getCommon()->metaDebugView().debugViewIdx();
+    const auto sampler = ctx->getResourceManager().getSampler(VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
+    ctx->bindResourceView(LOCAL_EXPOSURE_ASSEMBLED_INPUT, m_mipsAssemble.views[mipSelection.finest], nullptr);
+    ctx->bindResourceView(LOCAL_EXPOSURE_GUIDANCE_INPUT, m_mips.views[mipSelection.finest], nullptr);
+    ctx->bindResourceView(LOCAL_EXPOSURE_LUMINANCE_INPUT, m_mips.views[0], nullptr);
+    ctx->bindResourceView(LOCAL_EXPOSURE_WEIGHT_INPUT, m_mipsWeights.views[0], nullptr);
+    ctx->bindResourceSampler(LOCAL_EXPOSURE_ASSEMBLED_INPUT, sampler);
+    ctx->bindResourceSampler(LOCAL_EXPOSURE_GUIDANCE_INPUT, sampler);
   }
 
   void DxvkLocalToneMapping::createTargetResource(Rc<DxvkContext>& ctx, const VkExtent3D& targetExtent) {

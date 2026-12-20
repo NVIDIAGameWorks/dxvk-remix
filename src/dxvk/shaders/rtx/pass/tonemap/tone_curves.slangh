@@ -1,0 +1,339 @@
+/*
+* Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+*
+* Permission is hereby granted, free of charge, to any person obtaining a
+* copy of this software and associated documentation files (the "Software"),
+* to deal in the Software without restriction, including without limitation
+* the rights to use, copy, modify, merge, publish, distribute, sublicense,
+* and/or sell copies of the Software, and to permit persons to whom the
+* Software is furnished to do so, subject to the following conditions:
+*
+* The above copyright notice and this permission notice shall be included in
+* all copies or substantial portions of the Software.
+*
+* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+* IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+* FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+* THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+* LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+* FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+* DEALINGS IN THE SOFTWARE.
+*/
+
+// Every display tone curve: ACES with the Narkowicz and Hill fits and their HDR extensions, the Alt RGB shoulder,
+// and Spectre. display_tone_mapping.slangh selects one by curve ID. documentation/HDR-TONE-MAPPERS.md describes each
+// curve and where its code comes from.
+#pragma once
+
+#include "rtx/pass/tonemap/display_color_spaces.slangh"
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Shoulders shared by several curves
+
+float reinhardPiecewiseSmooth(float x, float peak, float anchor)
+{
+  if (x <= anchor)
+  {
+    return x;
+  }
+
+  const float range = peak - anchor;
+  const float t = (x - anchor) / range;
+  const float s = exp(-0.01f / (t * t));
+  return anchor + range * t / (1.0f + t * s);
+}
+
+float3 reinhardPiecewiseSmooth(float3 color, float peak, float anchor)
+{
+  return float3(
+    reinhardPiecewiseSmooth(color.x, peak, anchor),
+    reinhardPiecewiseSmooth(color.y, peak, anchor),
+    reinhardPiecewiseSmooth(color.z, peak, anchor));
+}
+
+// Luma / RenoDX C-infinity shoulder, with overflow-safe identity below the anchor.
+// See documentation/licenses/Luma-LICENSE.md and RenoDX-LICENSE.txt.
+float displayCInfinityShoulder(float value, float peak, float anchor = 0.18f, float compressionStrength = 1.5f)
+{
+  if (value <= anchor)
+  {
+    return value;
+  }
+  const float shoulderRange = peak - anchor;
+  const float distance = value - anchor;
+  const float inversePosition = shoulderRange / (compressionStrength * distance);
+  const float flatWeight = exp2(-inversePosition);
+  const float denominator = mad(compressionStrength, inversePosition, flatWeight);
+  return mad(shoulderRange, rcp(denominator), anchor);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// ACES, Narkowicz fit
+
+// Approximation of ACES
+// https://knarkowicz.wordpress.com/2016/01/06/aces-filmic-tone-mapping-curve/
+float3 ACESFilmApproximation(float3 x)
+{
+  float a = 2.51f;
+  float b = 0.03f;
+  float c = 2.43f;
+  float d = 0.59f;
+  float e = 0.14f;
+  return saturate((x*(a*x+b))/(x*(c*x+d)+e));
+}
+
+// The input where Narkowicz's fit outputs 0.18, and the fit's slope there.
+static const float kNarkowiczMidGrayInput = 0.130170745f;
+static const float kNarkowiczMidGraySlope = 1.796230402f;
+
+float narkowiczAcesExtended(float x)
+{
+  if (x <= kNarkowiczMidGrayInput)
+  {
+    return (x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f);
+  }
+  return 0.18f + kNarkowiczMidGraySlope * (x - kNarkowiczMidGrayInput);
+}
+
+// Works per Rec.709 channel, like ACESFilmApproximation.
+float3 narkowiczAcesExtended(float3 color)
+{
+  color = max(color, 0.0f);
+  return float3(
+    narkowiczAcesExtended(color.x),
+    narkowiczAcesExtended(color.y),
+    narkowiczAcesExtended(color.z));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// ACES, Hill fit
+
+// ACES operator by Stephen Hill, MJP, David Neubelt
+// The file is received from: https://github.com/TheRealMJP/BakingLab/blob/master/BakingLab/ACES.hlsl
+// SWIPAT filed under: https://nvbugspro.nvidia.com/bug/5182738
+
+//=================================================================================================
+//
+//  Baking Lab
+//  by MJP and David Neubelt
+//  http://mynameismjp.wordpress.com/
+//
+//  All code licensed under the MIT license
+//
+//=================================================================================================
+
+// The code in this section was originally written by Stephen Hill (@self_shadow), who deserves all
+// credit for coming up with this fit and implementing it. Buy him a beer next time you see him. :)
+
+// sRGB => XYZ => D65_2_D60 => AP1 => RRT_SAT
+static const float3x3 ACESInputMat =
+{
+    {0.59719, 0.35458, 0.04823},
+    {0.07600, 0.90834, 0.01566},
+    {0.02840, 0.13383, 0.83777}
+};
+
+// ODT_SAT => XYZ => D60_2_D65 => sRGB
+static const float3x3 ACESOutputMat =
+{
+    { 1.60475, -0.53108, -0.07367},
+    {-0.10208,  1.10813, -0.00605},
+    {-0.00327, -0.07276,  1.07602}
+};
+
+// Hill's published fit subtracts a constant black offset, which pushes the darkest inputs below zero
+// and clips them away. The offset fades in with a smootherstep while the numerator is below three offsets,
+// so black maps to zero, the shadows stay monotonic, and the curve above that range is unchanged.
+float3 RRTAndODTFit(float3 v)
+{
+    const float shadowOffset = 0.000090537f;
+    const float3 numerator = v * (v + 0.0245786f);
+    const float3 denominator = v * (0.983729f * v + 0.4329510f) + 0.238081f;
+
+    const float3 t = saturate(numerator / (3.0f * shadowOffset));
+    const float3 offsetWeight = t * t * t * (t * (6.0f * t - 15.0f) + 10.0f);
+    return (numerator - shadowOffset * offsetWeight) / denominator;
+}
+
+float3 ACESFitted(float3 color)
+{
+    color = mul(ACESInputMat, color);
+
+    // Apply RRT and ODT
+    color = RRTAndODTFit(color);
+
+    color = mul(ACESOutputMat, color);
+
+    // Clamp to [0, 1]
+    color = saturate(color);
+
+    return color;
+}
+
+// The input where Hill's RRT and ODT fit outputs 0.18, and the fit's slope there.
+static const float kHillMidGrayInput = 0.263146682f;
+static const float kHillMidGraySlope = 0.903885212f;
+
+float hillAcesExtended(float x)
+{
+  if (x <= kHillMidGrayInput)
+  {
+    return RRTAndODTFit(float3(x)).x;
+  }
+  return 0.18f + kHillMidGraySlope * (x - kHillMidGrayInput);
+}
+
+// Works between Hill's input and output matrices, like ACESFitted.
+float3 hillAcesExtended(float3 color)
+{
+  color = max(mul(ACESInputMat, color), 0.0f);
+  color = float3(
+    hillAcesExtended(color.x),
+    hillAcesExtended(color.y),
+    hillAcesExtended(color.z));
+  return mul(ACESOutputMat, color);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// ACES, fit selection
+
+float3 ACESFilm(float3 color, bool useNarkowiczFit)
+{
+  if (useNarkowiczFit)
+  {
+    return ACESFilmApproximation(color);
+  }
+  return ACESFitted(color);
+}
+
+// SDR uses the original fits. HDR uses their extended versions, then rolls highlights off to `peak` per Rec.709 channel.
+float3 ACESFilmHDR(float3 color, bool useNarkowiczFit, float peak)
+{
+  if (peak <= 1.0f)
+  {
+    return ACESFilm(color, useNarkowiczFit);
+  }
+  const float3 extended = useNarkowiczFit ? narkowiczAcesExtended(color) : hillAcesExtended(color);
+  return reinhardPiecewiseSmooth(extended, peak, 0.18f);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Alt RGB shoulder
+
+// BT.709 with each primary pulled 15% of the way to D65 in xy, white unchanged. The toe runs in this narrower space,
+// so it deepens shadows without oversaturating them.
+static const float3x3 toePrimariesToBt709 = float3x3(
+  0.881799197f, 0.058822624f, 0.059378179f,
+  0.031799197f, 0.908822624f, 0.059378179f,
+  0.031799197f, 0.058822624f, 0.909378179f);
+
+static const float3x3 bt709ToToePrimaries = float3x3(
+  1.139059768f, -0.069203087f, -0.069856682f,
+  -0.037410820f, 1.107267501f, -0.069856682f,
+  -0.037410820f, -0.069203087f, 1.106613907f);
+
+// Strength 1 is identity. Values above 1 deepen shadows and values below 1 lift them.
+// Negative values, from colors outside the toe's primaries, pass through so they map back unchanged.
+float toePiecewiseSmooth(float x, float strength, float anchor)
+{
+  if (x >= anchor)
+  {
+    return x;
+  }
+  if (x <= 0.0f)
+  {
+    return x;
+  }
+
+  const float t = log(anchor / x);
+  const float s = exp(-0.01f / (t * t));
+  const float p = 1.0f + (strength - 1.0f) * t * s / (1.0f + t * s);
+  return anchor * exp(-t * p);
+}
+
+float3 toePiecewiseSmooth(float3 color, float strength, float anchor)
+{
+  return float3(
+    toePiecewiseSmooth(color.x, strength, anchor),
+    toePiecewiseSmooth(color.y, strength, anchor),
+    toePiecewiseSmooth(color.z, strength, anchor));
+}
+
+// Rolls highlights above middle gray off towards `peak`, in the D65-preserving expanded BT.709 basis that Spectre uses.
+float3 compressHighlights(float3 color, float peak)
+{
+  color = mul(BT709_TO_XYZ_EXPANDED_BT709_MAT, color);
+  color = reinhardPiecewiseSmooth(color, peak, 0.18f);
+  return mul(XYZ_EXPANDED_BT709_TO_BT709_MAT, color);
+}
+
+float3 altToneCurve(float3 color, float peak, float toeStrength = 1.0f)
+{
+  if (toeStrength != 1.0f)
+  {
+    color = mul(bt709ToToePrimaries, color);
+    color = toePiecewiseSmooth(color, toeStrength, 0.18f);
+    color = mul(toePrimariesToBt709, color);
+  }
+
+  return compressHighlights(color, peak);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Spectre
+
+// Copyright (c) 2026 Filippo Tarpini (Pumbo), Gamma Studios. See documentation/licenses/Luma-LICENSE.md.
+// An S curve anchored at middle gray in the expanded BT.709 basis, then the C-infinity shoulder to the display peak.
+
+// Shapes `color` around middle gray. `anchorIn` is the input gray and `anchorOut` the gray it maps to, so brightness
+// moves the whole curve. Each channel keeps its sign, so colors outside the basis survive.
+float3 spectreAnchoredGrading(float3 color, float anchorIn, float anchorOut, float contrast, float flare,
+                              float highlightContrast, float shadowContrast)
+{
+  const float3 signedNormalized = color / anchorIn;
+  const float3 normalized = abs(signedNormalized);
+
+  // Contrast steepens the curve in stops around the anchor. Flare flattens it again in the deepest shadows.
+  const float3 shadowDistance = saturate(1.0f - normalized);
+  const float3 flatShadowWeight = exp2(-normalized / shadowDistance);
+  const float3 exponent = contrast * (flatShadowWeight * flare / (normalized + flare) + 1.0f);
+  const float3 inputStops = log2(normalized);
+  const float3 highlightStops = max(inputStops, 0.0f);
+  const float3 displacement = (contrast - 1.0f) * highlightStops;
+  const float3 displacementMagnitude = abs(displacement);
+  const float3 outputHighlightStops =
+    highlightStops + displacement / (displacementMagnitude * exp2(-1.0f / displacementMagnitude) + 1.0f);
+  float3 graded = exp2(exponent * min(inputStops, 0.0f) + outputHighlightStops);
+
+  // Highlight contrast eases the curve above the anchor. The weight stays flat near the anchor, so the join is smooth.
+  {
+    const float3 distance = max(graded - 1.0f, 0.0f);
+    const float3 distanceSquared = distance * distance;
+    const float3 flatDistance = (1.0f + distanceSquared) * exp2(-1.0f / distanceSquared);
+    graded += distance * (pow(1.0f + flatDistance, 0.5f * (highlightContrast - 1.0f)) - 1.0f);
+  }
+
+  // Shadow contrast does the same below the anchor.
+  {
+    const float3 distance = saturate(1.0f - graded);
+    const float3 distanceSquared = distance * distance;
+    const float3 flatDistance = distanceSquared * distance * exp2(1.0f - 1.0f / distanceSquared);
+    graded *= pow(1.0f + flatDistance, 1.0f - shadowContrast);
+  }
+
+  return asfloat((asuint(graded) & 0x7fffffffu) | (asuint(signedNormalized) & 0x80000000u)) * anchorOut;
+}
+
+float3 spectreToneMap(float3 color, float peak, float midGrayScale = 1.0f)
+{
+  // Brightness moves the output anchor. The grading applies it and the shoulder starts from it.
+  const float grayOut = clamp(0.18f * midGrayScale, 1e-5f, peak - 1e-5f);
+  float3 expanded = mul(BT709_TO_XYZ_EXPANDED_BT709_MAT, color);
+  // The constants were fitted to Hill ACES along its neutral axis, with middle gray aligned to 0.18.
+  expanded = spectreAnchoredGrading(expanded, 0.18f, grayOut, 1.33f, 0.01f, 0.96f, 1.49f);
+  const float3 mapped = float3(
+    displayCInfinityShoulder(expanded.x, peak, grayOut),
+    displayCInfinityShoulder(expanded.y, peak, grayOut),
+    displayCInfinityShoulder(expanded.z, peak, grayOut));
+  return mul(XYZ_EXPANDED_BT709_TO_BT709_MAT, mapped);
+}

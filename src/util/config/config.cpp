@@ -873,7 +873,6 @@ namespace dxvk {
                                               "geometrydescriptor,"
                                               "vertexlayout" },
       { "rtx.allowCubemaps",                  "True" },
-    { "rtx.showLegacyACESOption",                             "True"   },
     { "rtx.eye.showOptions",              "True" },
     { "rtx.eye.enable",                   "True" },
     { "rtx.sparseRendering.enableSparseRendering",            "True" },

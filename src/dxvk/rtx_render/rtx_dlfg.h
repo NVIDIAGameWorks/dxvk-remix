@@ -147,6 +147,10 @@ namespace dxvk {
 
     vk::PresenterImage getImage(uint32_t index) const override;
 
+    Rc<DxvkImageView> getHudlessImageView(uint32_t index) const {
+      return m_hudlessViews.at(index);
+    }
+
     VkResult acquireNextImage(vk::PresenterSync& sync, uint32_t& index, bool) override;
     VkResult presentImage(std::atomic<VkResult>* status,
                           const DxvkPresentInfo& presentInfo,
@@ -177,6 +181,7 @@ namespace dxvk {
 
     std::vector<Rc<DxvkImage>> m_backbufferImages;
     std::vector<Rc<DxvkImageView>> m_backbufferViews;
+    std::vector<Rc<DxvkImageView>> m_hudlessViews;
     std::vector<Rc<RtxSemaphore>> m_backbufferAcquireSemaphores;
     std::vector<Rc<RtxSemaphore>> m_backbufferPresentSemaphores;
     std::vector<bool> m_backbufferInFlight;
@@ -288,10 +293,12 @@ namespace dxvk {
                   const RtCamera& camera,
                   Rc<DxvkImageView> outputImage,                       // VK_IMAGE_LAYOUT_GENERAL
                   Rc<DxvkImageView> colorBuffer,
+                  Rc<DxvkImageView> hudless,
                   Rc<DxvkImageView> primaryScreenSpaceMotionVector,    // VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
                   Rc<DxvkImageView> primaryDepth,                      // VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
                   uint32_t interpolatedFrameIndex,                     // starts at 0
                   uint32_t interpolatedFrameCount,                     // total number of frames we will interpolate before the next rendered frame
+                  bool isContentHdr,
                   bool resetHistory = false);
 
     Rc<RtxSemaphore>& getFrameEndSemaphore() {
@@ -341,6 +348,8 @@ namespace dxvk {
     std::atomic<bool> m_hasDLFGFailed = { false };
     uint32_t m_currentDisplaySize[2] = { 0,0 };
     bool m_contextDirty = true;
+    VkFormat m_currentOutputFormat = VK_FORMAT_UNDEFINED;
+    bool m_currentContentHdr = false;
     
     DxvkDLFGCommandListArray m_dlfgEvalCommandLists;
 

@@ -49,7 +49,9 @@ void main(uint2 threadId : SV_DispatchThreadID)
 
   const float exposure = sanitizeExposure(getExposure(InExposure, cb.enableAutoExposure, cb.exposureFactor));
   inputColor *= exposure;
-  float3 outputColor = ACESFilmApproximation(inputColor);
+  // DLSS-NR works on SDR. Values up to middle gray pass through, and only highlights are compressed below 1.0,
+  // so the inverse pass can restore them exactly with a ratio. The compression is the same for every tone curve.
+  float3 outputColor = saturate(reinhardPiecewiseSmooth(inputColor, 1.0f, 0.18f));
 
   outputColor = linearToGamma(outputColor);
   OutColorTexture[threadId] = vec4(outputColor.rgb, 1.0f);

@@ -29,6 +29,7 @@
 #include "../spirv/spirv_code_buffer.h"
 #include "../util/util_matrix.h"
 #include "rtx_options.h"
+#include "rtx/pass/tonemap/tonemapping.h"
 
 namespace dxvk {
 
@@ -39,15 +40,6 @@ namespace dxvk {
   public:
     explicit DxvkToneMapping(DxvkDevice* device);
     ~DxvkToneMapping();
-
-    void dispatch(
-      Rc<RtxContext> ctx,
-      Rc<DxvkSampler> linearSampler,
-      Rc<DxvkImageView> exposureView,
-      const Resources::RaytracingOutput& rtOutput,
-      const float frameTimeMilliseconds,
-      bool resetHistory = false,
-      bool autoExposureEnabled = true);
 
     void dispatchFastToneMapping(
       Rc<RtxContext> ctx,
@@ -61,53 +53,97 @@ namespace dxvk {
       const Resources::RaytracingOutput& rtOutput,
       bool autoExposureEnabled);
 
-    bool isEnabled() const { return tonemappingEnabled(); }
-
     void prewarmShaders(DxvkPipelineManager& pipelineManager) const;
 
     void showImguiSettings();
+    void showGlobalExposureSettings(bool exposureControls = true);
+    void dispatchDisplayMapping(Rc<RtxContext> ctx, Rc<DxvkImageView> exposureView,
+      const Resources::RaytracingOutput& rtOutput, bool autoExposureEnabled, bool resetHistory);
+
+    enum class ExposureMode : uint32_t { GameDefault = 0, Global = 1, Local = 2, None = 3 };
+    enum class Curve : uint32_t {
+      GameDefault = kDisplayCurveGameDefault,
+      None = kDisplayCurveNone,
+      Aces = kDisplayCurveAces,
+      Alt = kDisplayCurveAlt,
+      Spectre = kDisplayCurveSpectre,
+      Adaptive = kDisplayCurveAdaptive,
+    };
+    enum class AcesFit : uint32_t { Hill = 0, Narkowicz = 1 };
+
+    // The exposure mode, curve and ACES fit in effect: the user's choice, or the game's when that is Game default.
+    static ExposureMode resolvedExposureMode();
+    static Curve resolvedCurve();
+    static AcesFit resolvedAcesFit();
+    // The exposure mode, curve and ACES fit that the game's configuration selects, whatever the user picked.
+    static ExposureMode gameExposureMode();
+    static Curve gameCurve();
+    static AcesFit gameAcesFit();
+    // Returns whether the game's configuration adds the adaptive histogram response before its curve.
+    static bool gameAddsAdaptiveCurve();
+    static bool usesAdaptiveCurve();
+    static float globalExposureFactor();
+    // Returns whether the game's configuration selects the Alt tone mapper (rtx.tonemappingMode = 2).
+    static bool legacyAltActive();
+
+    // The Alt tone mapper's own settings. Its exposure bias is the game default exposure while legacyAltActive().
+    struct AltTonemap {
+      RTX_OPTION("rtx.altTonemap", float, exposureBias, -2.0f,
+        "Manual exposure in EV while the game selects the Alt tone mapper and the exposure type is Game default. "
+        "Auto exposure multiplies it when enabled.");
+      RTX_OPTION("rtx.altTonemap", bool, enableToe, true,
+        "Adds a smooth toe below middle gray (0.18) to the Alt RGB shoulder. The toe runs before the shoulder, "
+        "in BT.709 with its primaries pulled 15% toward white, so deepened shadows do not oversaturate.");
+      RTX_OPTION("rtx.altTonemap", float, toeStrength, 1.3f,
+        "Strength of the Alt toe. 1 is neutral, values above 1 deepen shadows and values below 1 lift them.");
+    };
+
+    RTX_OPTION("rtx.tonemap", ExposureMode, exposureMode, ExposureMode::GameDefault,
+      "Exposure adaptation before the final tone curve: 0: Game default, 1: Global auto exposure, 2: Local adaptation, 3: None (manual exposure only).");
+    RTX_OPTION("rtx.tonemap", Curve, curve, Curve::GameDefault,
+      "Final display tone curve, independent of exposure adaptation: 0: Game default (the curve the game's rtx.tonemappingMode and ACES options select, or Spectre when they are not set), "
+      "1: None (clipped to the display), 2: ACES (rtx.tonemap.acesFit selects the fit), 3: Alt RGB shoulder, 4: Spectre (expanded BT.709), 5: Adaptive histogram (luminance).");
+    RTX_OPTION("rtx.tonemap", AcesFit, acesFit, AcesFit::Hill,
+      "ACES fit used when rtx.tonemap.curve is 2: 0: Hill fit, with its input and output color matrices, 1: Narkowicz fit, per channel. A Game default ACES curve follows rtx.useLegacyACES instead.");
 
   private:
     void createResources(Rc<RtxContext> ctx);
+
+    // Returns whether any of the game's tone mapping options is set, so Game default follows them instead of Spectre.
+    static bool hasLegacyCurveSelection();
+    static Curve selectedCurve();
+    static float neuralRenderingExposureFactor();
 
     void dispatchHistogram(
       Rc<RtxContext> ctx,
       Rc<DxvkImageView> exposureView,
       const Resources::Resource& colorBuffer,
-      bool autoExposureEnabled);
+      bool autoExposureEnabled,
+      bool localExposure,
+      float exposureFactor);
 
     void dispatchToneCurve(
       Rc<RtxContext> ctx);
 
-    void dispatchApplyToneMapping(
-      Rc<RtxContext> ctx,
-      Rc<DxvkSampler> linearSampler,
-      Rc<DxvkImageView> exposureView,
-      const Resources::Resource& inputBuffer,
-      const Resources::Resource& colorBuffer,
-      bool autoExposureEnabled);
-
-    Rc<vk::DeviceFn> m_vkd;
-
     Resources::Resource m_toneHistogram;
     Resources::Resource m_toneCurve;
 
+    // The adaptive curve's history resets when any of these changes.
+    float m_outputPeak = 1.0f;
+    ExposureMode m_previousExposureMode = ExposureMode::GameDefault;
+    Curve m_previousCurve = Curve::GameDefault;
     bool m_resetState = true;
-    bool m_isCurveChanged = true;
-
-    enum class ExposureAverageMode : uint32_t {
-      Mean = 0,
-      Median
-    };
+    bool m_previouslyAdaptive = false;
 
     RTX_OPTION("rtx.tonemap", float, exposureBias, 0.f, "The exposure value to use for the global tonemapper when auto exposure is disabled, or a bias multiplier on top of the auto exposure's calculated exposure value.");
-    RTX_OPTION("rtx.tonemap", bool, tonemappingEnabled, true, "A flag to enable or disable the global tonemapper's tone curve (and its optional ACES finalization). Only takes effect when the global tonemapper is used; the local tonemapper ignores it. Exposure and color grading still apply when it is disabled.");
-    RTX_OPTION("rtx.tonemap", bool, colorGradingEnabled, false, "A flag to enable or disable color grading after the tonemapping pass of the global or local tonemapper, but before gamma correction and dithering (if enabled).");
+    RTX_OPTION("rtx.tonemap", bool, tonemappingEnabled, true, "Enables the adaptive histogram tone curve when rtx.tonemappingMode is Global and rtx.tonemap.curve is Game default.");
+    RTX_OPTION("rtx.tonemap", bool, colorGradingEnabled, false, "Enables color grading after the display tone curve.");
+    RTX_OPTION("rtx.tonemap", float, colorGradingStrength, 1.0f, "Blend between the ungraded and the graded color. Range 0 to 1.");
 
     // Color grading settings
-    RTX_OPTION("rtx.tonemap", Vector3, colorBalance, Vector3(1.0f, 1.0f, 1.0f), "The color tint to apply after tonemapping when color grading is enabled for the tonemapper (rtx.tonemap.colorGradingEnabled). Values should be in the range [0, 1].");
-    RTX_OPTION("rtx.tonemap", float, contrast, 1.0f, "The contrast adjustment to apply after tonemapping when color grading is enabled for the tonemapper (rtx.tonemap.colorGradingEnabled). Values should be in the range [0, 1].");
-    RTX_OPTION("rtx.tonemap", float, saturation, 1.0f, "The saturation adjustment to apply after tonemapping when color grading is enabled for the tonemapper (rtx.tonemap.colorGradingEnabled). Values should be in the range [0, 1].");
+    RTX_OPTION("rtx.tonemap", Vector3, colorBalance, Vector3(1.0f, 1.0f, 1.0f), "The color tint to apply after tonemapping when color grading is enabled for the tonemapper (rtx.tonemap.colorGradingEnabled). Values should be in the range [0, 2].");
+    RTX_OPTION("rtx.tonemap", float, contrast, 1.0f, "The contrast adjustment to apply after tonemapping when color grading is enabled for the tonemapper (rtx.tonemap.colorGradingEnabled). Values should be in the range [0, 2].");
+    RTX_OPTION("rtx.tonemap", float, saturation, 1.0f, "The saturation adjustment to apply after tonemapping when color grading is enabled for the tonemapper (rtx.tonemap.colorGradingEnabled). Values should be in the range [0, 2].");
 
     // Tone curve settings
     // Important that the min/max here do now under/overflow the dyamic range of input, or visual errors will be noticeable

@@ -84,6 +84,8 @@ namespace dxvk {
       : inversionModeInvert;
     pushArgs.inversionThreshold = DxvkPostFx::inversionThreshold();
 
+    pushArgs.hdrOutput = m_device->getCommon()->metaHdrOutput().active();
+
     ctx->bindResourceView(SRGB_DITHER_BLUE_NOISE_TEXTURE_INPUT, ctx->getResourceManager().getBlueNoiseTexture(ctx), nullptr);
     ctx->bindResourceView(SRGB_DITHER_COLOR_INPUT_OUTPUT, inoutColorBuffer.view, nullptr);
 

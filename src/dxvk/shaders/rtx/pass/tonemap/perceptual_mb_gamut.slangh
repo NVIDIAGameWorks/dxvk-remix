@@ -1,0 +1,150 @@
+/*
+* Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+*
+* Permission is hereby granted, free of charge, to any person obtaining a
+* copy of this software and associated documentation files (the "Software"),
+* to deal in the Software without restriction, including without limitation
+* the rights to use, copy, modify, merge, publish, distribute, sublicense,
+* and/or sell copies of the Software, and to permit persons to whom the
+* Software is furnished to do so, subject to the following conditions:
+*
+* The above copyright notice and this permission notice shall be included in
+* all copies or substantial portions of the Software.
+*
+* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+* IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+* FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+* THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+* LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+* FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+* DEALINGS IN THE SOFTWARE.
+*/
+// Copyright (c) 2026 Filippo Tarpini (Pumbo), Gamma Studios. See documentation/licenses/Luma-LICENSE.md.
+// Gamut mapping for Spectre, from the Gamma Studios UE 5.8 AdvancedGamutMap. Colors outside the target gamut are pulled
+// toward white in MacLeod-Boynton chromaticity, which keeps their luminance, and then cleaned up in RGB.
+#pragma once
+
+#include "display_color_spaces.slangh"
+
+static const float3 kSpectreMBWeights = float3(0.733520922080110f, 0.316880938403037f, 0.021513083542556f);
+static const float3x3 kSpectre2020ToLms = float3x3(
+  0.369310041666997f, 0.575650302463699f, 0.055039655869304f,
+  0.065526804564893f, 0.810207291483287f, 0.124265903951820f,
+  0.017022694903083f, 0.000576485558522f, 0.982400819538395f);
+static const float3x3 kSpectreLmsTo2020 = float3x3(
+  3.092834122503072f, -2.197525583785986f, 0.104691461282914f,
+  -0.241940032648661f, 1.406266762760392f, -0.164326730111731f,
+  -0.053449565263022f, 0.037252732638745f, 1.016196832624278f);
+
+float3 spectreLmsToMB(float3 lms)
+{
+  float3 weighted = kSpectreMBWeights * lms;
+  weighted = sign(weighted) * pow(abs(weighted), 1.0f / 3.0f);
+  const float luminance = weighted.x + weighted.y;
+  float denominator = luminance;
+  if (luminance <= 1e-12f)
+  {
+    weighted = pow(kSpectreMBWeights, 1.0f / 3.0f);
+    denominator = weighted.x + weighted.y;
+  }
+  return float3(weighted.x / denominator, weighted.z / denominator, luminance);
+}
+
+float3 spectreMBToLms(float3 mb)
+{
+  const float y = max(mb.z, 0.0f);
+  const float3 weighted = float3(mb.x * y, (1.0f - mb.x) * y, mb.y * y);
+  return weighted * weighted * weighted / kSpectreMBWeights;
+}
+
+float3 spectreTargetToMB(float3 color, bool hdrOutput)
+{
+  return spectreLmsToMB(mul(hdrOutput ? kSpectre2020ToLms : kDisplay709ToLms, color));
+}
+
+float3 spectreMBToTarget(float3 mb, bool hdrOutput)
+{
+  return mul(hdrOutput ? kSpectreLmsTo2020 : kDisplayLmsTo709, spectreMBToLms(mb));
+}
+
+float3 spectreMBPurityApprox(float3 color, float peak, bool hdrOutput)
+{
+  const float3 luminanceVector = hdrOutput ? float3(0.2627f, 0.6780f, 0.0593f) : float3(0.2126f, 0.7152f, 0.0722f);
+  float luminance = dot(color, luminanceVector);
+  if (luminance <= 1e-6f)
+  {
+    luminance = 1.0f;
+  }
+  color /= max(luminance, peak) / peak;
+  if (min(color.x, min(color.y, color.z)) >= 0.0f && max(color.x, max(color.y, color.z)) <= peak * 1.00001f)
+  {
+    return color;
+  }
+  float3 mb = spectreTargetToMB(color, hdrOutput);
+  const float2 white = spectreLmsToMB(float3(1)).xy;
+  float2 offset = mb.xy - white;
+  // Two refinements: the first takes the square root of the scale, so the second lands closer.
+  [unroll]
+  for (uint i = 0; i < 2; ++i)
+  {
+    const float minimum = min(color.x, min(color.y, color.z));
+    const float maximum = max(color.x, max(color.y, color.z));
+    const float y = dot(color, luminanceVector);
+    float scale = 1.0f;
+    float denominator = y - minimum;
+    if (denominator > 0.0f && y >= 0.0f)
+    {
+      scale = min(scale, saturate(y / denominator));
+    }
+    denominator = maximum - y;
+    if (denominator > 0.0f)
+    {
+      // A color normalized to the peak can sit one ULP below it, and the square root would blow that up.
+      const float headroom = peak - y;
+      scale = min(scale, headroom <= peak * 1e-6f ? 0.0f : saturate(headroom / denominator));
+    }
+    scale = pow(scale, 1.0f / float(2 - i));
+    mb.xy = white + offset * scale;
+    offset = mb.xy - white;
+    color = spectreMBToTarget(mb, hdrOutput);
+  }
+  return color;
+}
+
+float3 spectreCleanupGamut(float3 color, float peak, bool hdrOutput)
+{
+  const float3 luminanceVector = hdrOutput ? float3(0.2627f, 0.6780f, 0.0593f) : float3(0.2126f, 0.7152f, 0.0722f);
+  const float minimum = min(color.x, min(color.y, color.z));
+  if (minimum < 0.0f)
+  {
+    const float y = dot(color, luminanceVector);
+    if (y >= 0.0f)
+    {
+      color = lerp(color, float3(y), minimum / (minimum - y));
+    }
+    else
+    {
+      const float3 positive = max(color, 0.0f);
+      const float3 negative = min(color, 0.0f);
+      color = positive + negative * (dot(positive, luminanceVector) / -dot(negative, luminanceVector));
+    }
+  }
+  const float maximum = max(color.x, max(color.y, color.z));
+  if (maximum > 0.0f)
+  {
+    color *= min(peak / maximum, 1.0f);
+  }
+  return color;
+}
+
+// SDR maps toward Rec.709 at two thirds strength. HDR maps fully toward BT.2020 and returns to extended Rec.709.
+void mapDisplayGamut(inout float3 color, float peak, bool hdrOutput)
+{
+  const float amount = hdrOutput ? 1.0f : 0.667f;
+  const float3 original = hdrOutput ? mul(kDisplay709To2020, color) : color;
+  float3 mapped = spectreMBPurityApprox(original, peak, hdrOutput);
+  mapped = lerp(original, mapped, amount);
+  mapped = spectreCleanupGamut(mapped, peak, hdrOutput);
+  mapped = lerp(original, mapped, amount);
+  color = hdrOutput ? mul(kDisplay2020To709, mapped) : mapped;
+}

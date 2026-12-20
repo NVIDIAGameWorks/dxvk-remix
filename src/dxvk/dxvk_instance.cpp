@@ -716,6 +716,9 @@ namespace dxvk {
       &insExtensions.khrGetSurfaceCapabilities2,
       &insExtensions.khrSurface,
       &insExtensions.khrDeviceProperties2,
+      // NV-DXVK start: HDR output
+      &insExtensions.extSwapchainColorSpace,
+      // NV-DXVK end
     }};
 
     // Hide VK_EXT_debug_utils behind an environment variable. This extension

@@ -816,6 +816,10 @@ namespace dxvk {
     
     void BindBlendState();
 
+    // NV-DXVK start: Ordered subtractive UI blending
+    bool ShouldEmulateSubtractiveBlend();
+    // NV-DXVK end
+
     void BindBlendFactor();
 
     void BindDepthStencilState();

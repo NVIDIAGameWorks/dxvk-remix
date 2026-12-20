@@ -33,13 +33,13 @@ RWTexture2D<float4> InOutColorTexture;
 layout(push_constant)
 ConstantBuffer<FastToneMappingArgs> cb;
 
-float orderedSmoothstep(float edge0, float edge1, float value)
+float3 orderedSmoothstep(float edge0, float edge1, float3 value)
 {
   const float lowerEdge = min(edge0, edge1);
   const float upperEdge = max(edge0, edge1);
   if (upperEdge - lowerEdge <= 1e-6f)
   {
-    return value >= upperEdge ? 1.0f : 0.0f;
+    return select(value >= upperEdge, float3(1.0f), float3(0.0f));
   }
 
   return smoothstep(lowerEdge, upperEdge, value);
@@ -67,8 +67,9 @@ void main(uint2 threadId : SV_DispatchThreadID)
   const float3 originalHdrColor = sanitizeRadiance(imageLoad(InOutColorTexture, threadId).rgb);
   const float exposure = sanitizeExposure(getExposure(InExposure, cb.enableAutoExposure, cb.exposureFactor));
   const float3 toneMappingInput = originalHdrColor * exposure;
-  const float3 originalToneMapped = ACESFilmApproximation(toneMappingInput);
-  const float3 inverseScalar = toneMappingInput / max(originalToneMapped, float3(1e-6f));
+  // The fast pass's compression. Dividing it back out restores the highlights it squeezed below 1.0.
+  const float3 originalToneMapped = reinhardPiecewiseSmooth(toneMappingInput, 1.0f, 0.18f);
+  const float3 inverseScalar = select(originalToneMapped > 1e-6f, toneMappingInput / originalToneMapped, float3(1.0f));
   const bool isValidInverseScalar =
     isValidValue(inverseScalar) &&
     all(inverseScalar >= float3(0.0f));
@@ -81,28 +82,24 @@ void main(uint2 threadId : SV_DispatchThreadID)
     outputColor /= exposure;
   }
 
-  // Highlight recovery: DLSS-NR runs in LDR so it can never recover the intensity of pixels that
-  // ACES has already crushed into its shoulder. For pixels that were very bright
-  // in HDR AND fall in that shoulder, blend back to the original pre-NR HDR.
-  //   preserve  -> "was this very bright HDR?"  (smoothstep on exposed max-channel intensity)
-  //   shoulder  -> "would the active curve compress it heavily?"  (smoothstep on LDR intensity)
+  // Highlight recovery: DLSS-NR runs in LDR, so it cannot recover channels the fast pass compressed into its shoulder.
+  // Each channel that was very bright and compressed heavily blends back to its original value on its own.
+  // A mask from the brightest channel would also pull the dimmer channels of a colored highlight back and shift its hue.
+  //   preserve -> "was this channel very bright?" (smoothstep on the exposed channel)
+  //   shoulder -> "did the compression squeeze it heavily?" (smoothstep on the LDR channel)
   if (cb.enableHighlightRecovery)
   {
     const float3 originalLdr = linearToGamma(originalToneMapped);
-    const float hdrIntensity = max(toneMappingInput.x, max(toneMappingInput.y, toneMappingInput.z));
-    const float shoulderSignal = max(originalLdr.x, max(originalLdr.y, originalLdr.z));
-
-    const float preserve = orderedSmoothstep(
+    const float3 preserve = orderedSmoothstep(
       cb.highlightRecoveryThresholds.x,
       cb.highlightRecoveryThresholds.y,
-      hdrIntensity);
-    const float shoulder = orderedSmoothstep(
+      toneMappingInput);
+    const float3 shoulder = orderedSmoothstep(
       cb.highlightRecoveryThresholds.z,
       cb.highlightRecoveryThresholds.w,
-      shoulderSignal);
-    const float highlightMask = preserve * shoulder;
+      originalLdr);
 
-    outputColor = lerp(outputColor, originalHdrColor, highlightMask);
+    outputColor = lerp(outputColor, originalHdrColor, preserve * shoulder);
   }
 
   const bool isValidOutputColor = isValidValue(outputColor);
