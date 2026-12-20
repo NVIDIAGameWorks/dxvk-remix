@@ -105,6 +105,16 @@ namespace dxvk {
   }
 
 
+  // NV-DXVK start: HDR output
+  void DxvkSwapchainBlitter::setHdrOutput(
+          uint32_t            mode,
+          float               paperWhiteNits) {
+    m_outputMode = mode;
+    m_paperWhiteNits = paperWhiteNits;
+  }
+  // NV-DXVK end
+
+
   void DxvkSwapchainBlitter::draw(
           DxvkContext*        ctx,
     const Rc<DxvkShader>&     fs,
@@ -126,7 +136,9 @@ namespace dxvk {
     rsState.depthClipEnable    = VK_FALSE;
     rsState.depthBiasEnable    = VK_FALSE;
     rsState.conservativeMode   = VK_CONSERVATIVE_RASTERIZATION_MODE_DISABLED_EXT;
-    rsState.sampleCount        = VK_SAMPLE_COUNT_1_BIT;
+    // NV-DXVK start: HDR back-buffer migration
+    rsState.sampleCount        = dstView->imageInfo().sampleCount;
+    // NV-DXVK end
     ctx->setRasterizerState(rsState);
     
     DxvkMultisampleState msState;
@@ -210,6 +222,11 @@ namespace dxvk {
       args.dstOffset = dstRect.offset;
     else
       args.srcExtent = srcRect.extent;
+
+    // NV-DXVK start: HDR output
+    args.outputMode = m_outputMode;
+    args.paperWhiteNits = m_paperWhiteNits;
+    // NV-DXVK end
 
     ctx->setPushConstantBank(DxvkPushConstantBank::RTX);
 

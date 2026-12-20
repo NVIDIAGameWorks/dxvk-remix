@@ -265,6 +265,12 @@ namespace dxvk {
       return VkConservativeRasterizationModeEXT(m_conservativeMode);
     }
 
+    // NV-DXVK start: Attachmentless MSAA UI blending
+    void setSampleCount(VkSampleCountFlags sampleCount) {
+      m_sampleCount = uint32_t(sampleCount);
+    }
+    // NV-DXVK end
+
     void setViewportCount(uint32_t viewportCount) {
       m_viewportCount = viewportCount;
     }

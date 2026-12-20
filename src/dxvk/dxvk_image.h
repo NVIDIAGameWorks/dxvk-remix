@@ -1,5 +1,9 @@
 #pragma once
 
+// NV-DXVK start: Concurrent image sharing
+#include <vector>
+// NV-DXVK end
+
 #include "dxvk_descriptor.h"
 #include "dxvk_format.h"
 #include "dxvk_memory.h"
@@ -70,6 +74,11 @@ namespace dxvk {
     const VkFormat* viewFormats     = nullptr;
 
 
+    // NV-DXVK start: Concurrent image sharing
+    // Two or more unique queue families select concurrent sharing.
+    std::vector<uint32_t> queueFamilyIndices;
+    // NV-DXVK end
+
     // Shared handle info
     DxvkSharedHandleInfo sharing;
     
@@ -91,6 +100,12 @@ namespace dxvk {
       result.add(std::hash<VkImageType>()(type));
       result.add(std::hash<uint32_t>()(mipLevels));
       result.add(std::hash<uint32_t>()(numLayers));
+      // NV-DXVK start: Concurrent image sharing
+      result.add(std::hash<size_t>()(queueFamilyIndices.size()));
+      for (uint32_t family : queueFamilyIndices) {
+        result.add(std::hash<uint32_t>()(family));
+      }
+      // NV-DXVK end
       return result;
     }
   };

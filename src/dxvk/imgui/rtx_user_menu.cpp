@@ -26,6 +26,7 @@
 #include "rtx_render/rtx_imgui.h"
 #include "dxvk_device.h"
 #include "rtx_render/rtx_context.h"
+#include "rtx_render/rtx_hdr_output.h"
 #include "rtx_render/rtx_options.h"
 #include "rtx_render/rtx_dlss.h"
 #include "rtx_render/rtx_dlfg.h"
@@ -189,12 +190,6 @@ namespace dxvk {
       const static ImGuiTabBarFlags tab_bar_flags = ImGuiTabBarFlags_NoCloseWithMiddleMouseButton;
       const static ImGuiTabItemFlags tab_item_flags = ImGuiTabItemFlags_NoCloseWithMiddleMouseButton;
 
-      {
-        ImGui::TextSeparator("Display Settings");
-        RemixGui::SliderInt("Brightness##user", &RtxOptions::userBrightnessObject(), 0, 100, "%d", ImGuiSliderFlags_AlwaysClamp);
-        ImGui::Dummy({ 0.f, 4.f });
-      }
-
       ImGui::PopStyleVar();
 
       auto beginTabChild = [&windowPaddingHalfX, &childSize, &itemWidth](const char* tabID) -> void {
@@ -226,6 +221,13 @@ namespace dxvk {
         if (ImGui::BeginTabItem("Graphics", nullptr, tab_item_flags)) {
           beginTabChild("##tab_child_graphics");
           showUserRenderingSettings(ctx, subItemWidth, subItemIndent);
+          endTabChild();
+          ImGui::EndTabItem();
+        }
+
+        if (ImGui::BeginTabItem("Display", nullptr, tab_item_flags)) {
+          beginTabChild("##tab_child_display");
+          showUserDisplaySettings(ctx);
           endTabChild();
           ImGui::EndTabItem();
         }
@@ -318,6 +320,25 @@ namespace dxvk {
     }
 
     ImGui::PopStyleVar();
+  }
+
+  void ImGUI::showUserDisplaySettings(const Rc<DxvkContext>& ctx) {
+    DxvkHdrOutput& hdrOutput = ctx->getCommonObjects()->metaHdrOutput();
+
+    // Describe the tab
+
+    ImGui::TextWrapped("Display settings. Set these to match your monitor. The graphics presets do not change them.");
+
+    ImGui::Dummy(ImVec2(0.0f, 5.0f));
+
+    ImGui::TextSeparator("Display Settings");
+
+    hdrOutput.showImguiSettings();
+
+    // HDR output sets brightness with paper white, so the SDR brightness slider is hidden then.
+    if (!hdrOutput.active()) {
+      RemixGui::SliderInt("Brightness##user", &RtxOptions::userBrightnessObject(), 0, 100, "%d", ImGuiSliderFlags_AlwaysClamp);
+    }
   }
 
   void ImGUI::showUserGeneralSettings(

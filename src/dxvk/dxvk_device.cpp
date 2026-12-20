@@ -578,6 +578,9 @@ namespace dxvk {
     m_autoExposure(device),
     m_toneMapping(device),
     m_localToneMapping(device),
+    // NV-DXVK start: HDR output
+    m_hdrOutput(device),
+    // NV-DXVK end
     m_bloom(device),
     m_geometryUtils(device),
     m_imageUtils(device),
