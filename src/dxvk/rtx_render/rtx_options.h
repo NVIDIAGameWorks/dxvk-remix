@@ -118,7 +118,8 @@ namespace dxvk {
 
   enum class TonemappingMode : int {
     Global = 0,
-    Local
+    Local = 1,
+    Nova = 2,
   };
 
   enum class UIType : int {
@@ -1214,15 +1215,15 @@ namespace dxvk {
                "Should only be set to false for debugging purposes if the partial DDS loader's logic is suspected to be incorrect to compare against GLI's implementation.");
 
     RTX_OPTION("rtx", TonemappingMode, tonemappingMode, TonemappingMode::Local,
-               "The tonemapping type to use, 0 for Global, 1 for Local (Default).\n"
+               "The tonemapping type: 0: Global, 1: Local (Default), 2: Nova.\n"
                "Global tonemapping tonemaps the image with respect to global parameters, usually based on statistics about the rendered image as a whole.\n"
                "Local tonemapping on the other hand uses more spatially-local parameters determined by regions of the rendered image rather than the whole image.\n"
-               "Local tonemapping can result in better preservation of highlights and shadows in scenes with high amounts of dynamic range whereas global tonemapping may have to comprimise between over or underexposure.");
-    RTX_OPTION("rtx", bool, useLegacyACES, true,
-               "Use a luminance-only approximation of ACES that over-saturates the highlights. If false, use a refined ACES transform that converts between color spaces with more precision.");
-    RTX_OPTION("rtx", bool, showLegacyACESOption, false,
-               "Show \'rtx.useLegacyACES\' in the developer menu. Default is OFF, as the non-legacy ACES is currently experimental and the implementation is a subject to change.");
+               "Local tonemapping can result in better preservation of highlights and shadows in scenes with high amounts of dynamic range whereas global tonemapping may have to comprimise between over or underexposure.\n"
+               "Nova selects the Nova curve with global exposure and the rtx.novaTonemap exposure bias.\n"
+               "This option sets the Game default of rtx.tonemap.exposureMode and rtx.tonemap.curve, which select the exposure adaptation and the tone curve independently.");
 
+    RTX_OPTION("rtx", bool, useLegacyACES, true,
+               "Selects the ACES fit of the Game default tone curve and of the local exposure analysis: true is the per-channel Narkowicz fit, false the Hill fit with its input and output color matrices. rtx.tonemap.acesFit selects the fit of an explicit ACES curve.");
     // Capture Options
     //   General
     RTX_OPTION("rtx", bool, captureShowMenuOnHotkey, true,
@@ -1315,9 +1316,9 @@ namespace dxvk {
     RTX_OPTION("rtx.terrain", bool, terrainAsDecalsEnabledIfNoBaker, false, "If terrain baker is disabled, attempt to blend with the decals.");
     RTX_OPTION("rtx.terrain", bool, terrainAsDecalsAllowOverModulate, false, "Set to true, if it's known that terrain layers with ModulateX2 / ModulateX4 flags do not contain a lighting info, but ModulateX2 / ModulateX4 are used only to blend layers.");
 
-    RTX_OPTION_ARGS("rtx.userBrightness", int, userBrightness, 50, "How bright the final image should be. [0,100] range.",
+    RTX_OPTION_ARGS("rtx.userBrightness", int, userBrightness, 50, "Display middle-gray brightness. 50 is neutral; 0 to 100 shifts middle gray while preserving black and the output peak. Ignored while HDR output is active, where rtx.hdr.paperWhiteNits sets brightness.",
                     args.flags = RtxOptionFlags::UserSetting);
-    RTX_OPTION("rtx.userBrightnessEVRange", float, userBrightnessEVRange, 3.f, "The exposure value (EV) range for \'rtx.userBrightness\' slider, i.e. how much of EV there is between 0 and 100 slider values.");
+    RTX_OPTION("rtx.userBrightnessEVRange", float, userBrightnessEVRange, 3.f, "The middle-gray scaling range in stops for \'rtx.userBrightness\' slider, i.e. how much of EV there is between 0 and 100 slider values.");
 
     struct Eye {
       RTX_OPTION("rtx.eye", bool, showOptions, false, "Show eye options in the developer menu.");

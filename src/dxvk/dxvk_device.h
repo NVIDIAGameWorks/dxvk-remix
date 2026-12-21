@@ -572,6 +572,19 @@ namespace dxvk {
       m_submissionQueue.unlockDeviceQueue();
     }
 
+    // NV-DXVK start: HDR output
+    /**
+     * \brief Waits for all queued submissions
+     *
+     * Also waits for any external submission that
+     * currently holds the device queue lock.
+     */
+    void synchronizeSubmissions() {
+      lockSubmission();
+      unlockSubmission();
+    }
+    // NV-DXVK end
+
     /**
      * \brief Number of pending submissions
      * 

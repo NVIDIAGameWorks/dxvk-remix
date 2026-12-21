@@ -47,6 +47,12 @@ namespace dxvk {
     
     explicit SpirvModule(uint32_t version);
 
+    // NV-DXVK start: Augment an existing fragment shader
+    explicit SpirvModule(SpirvCodeBuffer source);
+    void opBeginInvocationInterlock();
+    void opEndInvocationInterlock();
+    // NV-DXVK end
+
     ~SpirvModule();
     
     SpirvCodeBuffer compile() const;

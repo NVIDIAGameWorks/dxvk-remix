@@ -3642,41 +3642,16 @@ namespace dxvk {
 
       if (RemixGui::CollapsingHeader("Tonemapping", collapsingHeaderClosedFlags))
       {
-        RemixGui::SliderInt("User Brightness", &RtxOptions::userBrightnessObject(), 0, 100, "%d");
-        RemixGui::DragFloat("User Brightness EV Range", &RtxOptions::userBrightnessEVRangeObject(), 0.5f, 0.f, 10.f, "%.1f");
-        RemixGui::Separator();
-        RemixGui::Combo("Tonemapping Mode", &RtxOptions::tonemappingModeObject(), "Global\0Local\0");
-        if (RtxOptions::tonemappingMode() == TonemappingMode::Global) {
-          common->metaToneMapping().showImguiSettings();
-        } else {
-          common->metaLocalToneMapping().showImguiSettings();
-        }
-        // Color grading applies after either tonemapper.
-        RemixGui::Separator();
-        RemixGui::Checkbox("Color Grading Enabled", &DxvkToneMapping::colorGradingEnabledObject());
-        if (DxvkToneMapping::colorGradingEnabled()) {
-          ImGui::Indent();
-          RemixGui::DragFloat("Contrast", &DxvkToneMapping::contrastObject(), 0.01f, 0.f, 1.f);
-          RemixGui::DragFloat("Saturation", &DxvkToneMapping::saturationObject(), 0.01f, 0.f, 1.f);
-          RemixGui::DragFloat3("Color Balance", &DxvkToneMapping::colorBalanceObject(), 0.01f, 0.f, 1.f);
-          ImGui::Unindent();
-        }
-        if (RtxOptions::showLegacyACESOption()) {
+        common->metaHdrOutput().showImguiSettings();
+        if (common->metaHdrOutput().available()) {
           RemixGui::Separator();
-          RemixGui::Checkbox("Use Legacy ACES", &RtxOptions::useLegacyACESObject());
-          if (!RtxOptions::useLegacyACES()) {
-            ImGui::Indent();
-            ImGui::TextWrapped("WARNING: Non-legacy ACES is currently experimental and the implementation is a subject to change.");
-            ImGui::Unindent();
-          }
         }
+        common->metaToneMapping().showImguiSettings();
+        common->metaSRGBDither().showImguiSettings();
       }
 
       if (RemixGui::CollapsingHeader("Post FX", collapsingHeaderClosedFlags))
         common->metaPostFx().showImguiSettings();
-
-      if (RemixGui::CollapsingHeader("sRGB + Dither", collapsingHeaderClosedFlags))
-        common->metaSRGBDither().showImguiSettings();
 
       ImGui::Unindent();
     }
