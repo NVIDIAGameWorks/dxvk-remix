@@ -12,11 +12,11 @@ For other changes, start with the high-level idea. Include a section or detail o
 
 Keep each section focused on its stated purpose. Introduce concepts where they first appear, without assuming the reader has read another section.
 
-1. **Summary**, without a heading. Write a few sentences that stand on their own. Explain why the change is needed. If behavior changes, say what happened before and what happens now. Say whether anything changes with default options. Mention breaking changes and significant limitations. Leave implementation details, testing and open questions to their respective sections. Link the relevant `documentation/` file.
-2. **Decisions.** The choices that a reviewer would likely question, one item each, with the reason. Name the rejected alternative when one was considered.
-3. **Architecture.** Describe API changes, what each new or changed component does and how it connects to the existing code.
-4. **Review focus.** Ask only about architectural decisions, trade-offs or assumptions that require another developer's judgment or expertise. Explain what remains uncertain and why it matters. Omit this section if you have no such questions.
-5. **Known issues and follow-ups.** Known shortcomings, deliberate exclusions and the work that is planned next.
+1. **Summary**, without a heading. Write a few sentences that stand on their own. Explain why the change is needed. If behavior changes, say what happened before and what happens now. Say whether anything changes with default options. Mention breaking changes. Leave implementation details, testing and open questions to their respective sections. Link the relevant `documentation/` file.
+2. **Known issues, limitations and follow-ups.** Describe known problems and limitations, their impact, deliberate exclusions that reviewers might otherwise question, and any planned follow-up work. Keep this information here without repeating it in the summary. Omit this section when there is nothing relevant to report.
+3. **Decisions.** The choices that a reviewer would likely question, one item each, with the reason. Name the rejected alternative when one was considered.
+4. **Architecture.** Describe API changes, what each new or changed component does and how it connects to the existing code.
+5. **Review focus.** Ask only about architectural decisions, trade-offs or assumptions that require another developer's judgment or expertise. Explain what remains uncertain and why it matters. Omit this section if you have no such questions.
 6. **Testing.** Describe the functional tests added and what they cover.
    - For each run outside CI, give the command or setup, configuration and result. Quote only the output that helps explain a failure.
    - For intentional visual changes, put before-and-after images in a two-column table. For changes best seen in motion, include short before-and-after videos.
@@ -28,11 +28,14 @@ Format any included parts from 2 to 7 as [collapsible sections](#collapsible-sec
 
 ## Rules
 
+- Read the full diff and the current description before writing.
 - Describe the final change. Leave out the sequence of commits, temporary solutions and problems that only existed during development. Do not retell the diff.
 - State constraints as facts that a reviewer can check, such as "Images are unchanged with the option off." Do not ask the reviewer to accept a conclusion, such as "The indexing is correct."
+- Investigate correctness questions yourself before asking a reviewer. Read the relevant code and documentation, and write or run tests where appropriate. If you cannot establish the answer, explain what you checked and what prevents you from resolving it. Do not turn missing validation into a review request.
 - Do not write filler or general review instructions, such as "Please review the MR as a whole." or a reading order. The author gives non-obvious review instructions to the reviewer directly.
 - Do not repeat CI results or other information already visible on the MR or PR page, such as commit hashes and the list of changed files.
 - Report only tests and measurements that were run.
+- Never invent rationale, test results or measurements. Ask the author when the intent is not clear, and mark what is unknown.
 - Put lasting explanations in `documentation/` or in code comments, and link them with a one-line summary.
 - Update the description after a push that changes behavior, test results or scope.
 
@@ -67,10 +70,3 @@ Remix API 0.6.12 appends the functions for retained instances, and changes no st
 
 - State the outcome in the title. When there is a Jira ticket, prefix the title with its ID, as in `[REMIX-1234] Outcome of the change`. Do not link the ticket in the description.
 - The squash commit message uses the title as its subject line. Its body summarizes what changed and why in plain text.
-
-## For agents
-
-- Read the full diff and the current description before writing.
-- Investigate correctness questions yourself before asking a reviewer. Read the relevant code and documentation, and write or run tests where appropriate. If you cannot establish the answer, explain what you checked and what prevents you from resolving it. Do not turn missing validation into a review request.
-- Never invent rationale, test results or measurements. Ask the author when the intent is not clear, and mark what is unknown.
-- Create or edit an MR only when asked.
