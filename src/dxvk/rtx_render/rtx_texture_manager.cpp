@@ -208,11 +208,8 @@ namespace dxvk {
         /* .stagingbuf = */ (RtxStagingRing*)(std::is_same_v<Allocator, RtxStagingRing> ? (void*)&allocator : nullptr),
       };
 
-      try {
-        ready.mips = dmaCopyDataToStaging(stagingDst, *tex->m_assetData, mip_begin, mip_end);
-      } catch (const DxvkError& e) {
-        // Only this texture fails, so that the textures queued behind it are still uploaded.
-        Logger::err(str::format("Unable to read texture data: ", tex->m_assetData->info().filename, ". ", e.message()));
+      // Only this texture fails, so that the textures queued behind it are still uploaded.
+      const auto failTexture = [&](const char* reason) {
         tex->m_state = ManagedTexture::State::kFailed;
 
         // Nothing will be submitted from the slice, so its temporary reference is released here.
@@ -220,6 +217,15 @@ namespace dxvk {
           ready.stagingbuf->onSliceSubmitToCmd();
         }
         ready.failed = true;
+        Logger::err(str::format("Unable to read texture data: ", tex->m_assetData->info().filename, ". ", reason));
+      };
+
+      try {
+        ready.mips = dmaCopyDataToStaging(stagingDst, *tex->m_assetData, mip_begin, mip_end);
+      } catch (const DxvkError& e) {
+        failTexture(e.message().c_str());
+      } catch (const std::exception& e) {
+        failTexture(e.what());
       }
 
       // Evict all but the tail.
@@ -498,8 +504,12 @@ namespace dxvk {
         erase_ifv(m_readyTextures, [&tex](const ReadyToCopy& r) { return r.dstTexture == tex; });
         tex->m_state = ManagedTexture::State::kVidMem;
       }
-      m_readyTextures.push_back(makeStagingForTextureAsset(m_synchronousAlloc, tex));
-      assert(m_readyTextures.back().dstTexture.ptr());
+      try {
+        m_readyTextures.push_back(makeStagingForTextureAsset(m_synchronousAlloc, tex));
+        assert(m_readyTextures.back().dstTexture.ptr());
+      } catch (...) {
+        tex->m_state = ManagedTexture::State::kFailed;
+      }
     }
   }
 
@@ -559,7 +569,7 @@ namespace dxvk {
         }
 
         ReadyToCopy ready;
-        {
+        try {
           {
             // we need to lock, as 'makeStagingForTextureAsset' need to access 'ManagedTexture::m_assetData'
             // which may be modified by other threads (e.g. file hot reload)
@@ -585,11 +595,15 @@ namespace dxvk {
             auto lockAssetInfo = std::unique_lock{ m_assetInfoMutex };
             ready = makeStagingForTextureAsset(m_ringbuf, itemToProcess);
           }
-        }
 
-        {
           auto l = std::unique_lock{ m_readyTextures_mutex };
           m_readyTextures.push_back(std::move(ready));
+        } catch (...) {
+          itemToProcess->m_state = ManagedTexture::State::kFailed;
+          if (ready.dstTexture.ptr() != nullptr && !ready.failed) {
+            // The slice was not queued, so its temporary reference is released here.
+            ready.stagingbuf->onSliceSubmitToCmd();
+          }
         }
       }
     } catch (const DxvkError& e) {
@@ -1563,6 +1577,10 @@ namespace dxvk {
       texture->m_canDemote = true;
       texture->requestMips(1);
       scheduleTextureLoad(texture, false);
+    }
+
+    if (texture->m_state == ManagedTexture::State::kFailed) {
+      return {};
     }
 
     {
