@@ -10,10 +10,12 @@ If the title fully explains a trivial change, omit the explanatory text.
 
 For other changes, start with the high-level idea. Include a section or detail only if it helps a human or AI reviewer understand the change, assess a risk, or verify the result. Leave implementation details in the code unless they affect that judgment.
 
-1. **Summary**, without a heading. In a few sentences, explain why the change is needed. If behavior changes, say what happened before and what happens now. Say whether anything changes with default options. Link the ticket and the `documentation/` file.
+Keep each section focused on its stated purpose. Introduce concepts where they first appear, without assuming the reader has read another section.
+
+1. **Summary**, without a heading. Write a few sentences that stand on their own. Explain why the change is needed. If behavior changes, say what happened before and what happens now. Say whether anything changes with default options. Mention breaking changes and significant limitations. Leave implementation details, testing and open questions to their respective sections. Link the relevant `documentation/` file.
 2. **Decisions.** The choices that a reviewer would likely question, one item each, with the reason. Name the rejected alternative when one was considered.
 3. **Architecture.** Describe API changes, what each new or changed component does and how it connects to the existing code.
-4. **Review focus.** Concrete questions and risks for the reviewer to challenge.
+4. **Review focus.** Ask only about architectural decisions, trade-offs or assumptions that require another developer's judgment or expertise. Explain what remains uncertain and why it matters. Omit this section if you have no such questions.
 5. **Known issues and follow-ups.** Known shortcomings, deliberate exclusions and the work that is planned next.
 6. **Testing.** Describe the functional tests added and what they cover.
    - For each run outside CI, give the command or setup, configuration and result. Quote only the output that helps explain a failure.
@@ -29,8 +31,6 @@ Format any included parts from 2 to 7 as [collapsible sections](#collapsible-sec
 - Describe the final change. Leave out the sequence of commits, temporary solutions and problems that only existed during development. Do not retell the diff.
 - State constraints as facts that a reviewer can check, such as "Images are unchanged with the option off." Do not ask the reviewer to accept a conclusion, such as "The indexing is correct."
 - Do not write filler or general review instructions, such as "Please review the MR as a whole." or a reading order. The author gives non-obvious review instructions to the reviewer directly.
-- Ask for specific feedback. "Is falling back to the legacy path on device loss correct?" is more useful than "Please review carefully."
-- State breaking changes, risks and untested paths in a short summary or in a summary line, so that they are visible while everything is collapsed.
 - Do not repeat CI results or other information already visible on the MR or PR page, such as commit hashes and the list of changed files.
 - Report only tests and measurements that were run.
 - Put lasting explanations in `documentation/` or in code comments, and link them with a one-line summary.
@@ -65,11 +65,12 @@ Remix API 0.6.12 appends the functions for retained instances, and changes no st
 
 ## Title and squash commit message
 
-- The title is `[REMIX-1234] Outcome of the change`, with the Jira ticket when there is one.
+- State the outcome in the title. When there is a Jira ticket, prefix the title with its ID, as in `[REMIX-1234] Outcome of the change`. Do not link the ticket in the description.
 - The squash commit message uses the title as its subject line. Its body summarizes what changed and why in plain text.
 
 ## For agents
 
 - Read the full diff and the current description before writing.
+- Investigate correctness questions yourself before asking a reviewer. Read the relevant code and documentation, and write or run tests where appropriate. If you cannot establish the answer, explain what you checked and what prevents you from resolving it. Do not turn missing validation into a review request.
 - Never invent rationale, test results or measurements. Ask the author when the intent is not clear, and mark what is unknown.
 - Create or edit an MR only when asked.
