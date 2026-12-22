@@ -284,4 +284,19 @@ namespace RemixGui {
 
     return value_changed;
   }
+
+  ImVec2 GetWindowAnchor(WindowAnchorMode anchorMode) {
+    switch (anchorMode) {
+      case WindowAnchorMode::Top:         return ImVec2(0.5f, 0.0f);
+      case WindowAnchorMode::TopRight:    return ImVec2(1.0f, 0.0f);
+      case WindowAnchorMode::Right:       return ImVec2(1.0f, 0.5f);
+      case WindowAnchorMode::BottomRight: return ImVec2(1.0f, 1.0f);
+      case WindowAnchorMode::Bottom:      return ImVec2(0.5f, 1.0f);
+      case WindowAnchorMode::BottomLeft:  return ImVec2(0.0f, 1.0f);
+      case WindowAnchorMode::Left:        return ImVec2(0.0f, 0.5f);
+      case WindowAnchorMode::TopLeft:     return ImVec2(0.0f, 0.0f);
+      case WindowAnchorMode::Center:
+      default:                            return ImVec2(0.5f, 0.5f);
+    }
+  }
 }

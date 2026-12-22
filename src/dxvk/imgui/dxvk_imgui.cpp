@@ -883,6 +883,7 @@ namespace dxvk {
     m_capture->update(ctx);
 
     showDebugVisualizations(ctx);
+    showHudMessages(ctx);
 
     // On first frame, check if the first-use guide should be shown (overrides loaded showUI).
     {
@@ -931,8 +932,6 @@ namespace dxvk {
         while (ShowCursor(TRUE) < 0) {  }
       }
     }
-
-    showHudMessages(ctx);
 
 #ifdef REMIX_DEVELOPMENT
     // Show visual indicator when crash hotkeys are armed (one option arms both CPU and GPU crash hotkeys)

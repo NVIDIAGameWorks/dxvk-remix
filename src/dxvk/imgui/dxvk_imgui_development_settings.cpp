@@ -25,6 +25,7 @@
 
 #include "imgui.h"
 #include "dxvk_imgui.h"
+#include "dxvk_imgui_first_use_guide.h"
 #include "rtx_render/rtx_imgui.h"
 #include "dxvk_device.h"
 #include "dxvk_memory_tracker.h"
@@ -153,6 +154,20 @@ namespace dxvk {
       {ImGUI::Theme::Legacy,   "Legacy Theme"},
       {ImGUI::Theme::Nvidia,   "NVIDIA Theme"},
   });
+
+  static auto firstUseGuideAnchorCombo = RemixGui::ComboWithKey<RemixGui::WindowAnchorMode>(
+    "First Use Guide Anchor",
+    {
+      { RemixGui::WindowAnchorMode::Center,      "Center" },
+      { RemixGui::WindowAnchorMode::Top,         "Top" },
+      { RemixGui::WindowAnchorMode::TopRight,    "Top Right" },
+      { RemixGui::WindowAnchorMode::Right,       "Right" },
+      { RemixGui::WindowAnchorMode::BottomRight, "Bottom Right" },
+      { RemixGui::WindowAnchorMode::Bottom,      "Bottom" },
+      { RemixGui::WindowAnchorMode::BottomLeft,  "Bottom Left" },
+      { RemixGui::WindowAnchorMode::Left,        "Left" },
+      { RemixGui::WindowAnchorMode::TopLeft,     "Top Left" },
+    });
 
   // Styles
   constexpr ImGuiSliderFlags sliderFlags = ImGuiSliderFlags_AlwaysClamp;
@@ -709,6 +724,8 @@ namespace dxvk {
         ImGui::PopItemWidth();
         ImGui::PopID();
       }
+
+      firstUseGuideAnchorCombo.getKey(&ImGuiFirstUseGuide::firstUseGuideAnchorObject());
 
       ImGui::Unindent();
     }
