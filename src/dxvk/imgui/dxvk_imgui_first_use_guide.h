@@ -23,12 +23,17 @@
 
 #include "../../util/rc/util_rc.h"
 #include "../../util/rc/util_rc_ptr.h"
+#include "../rtx_render/rtx_imgui.h"
 #include "imgui.h"
 
 namespace dxvk {
 
   class ImGuiFirstUseGuide : public RcObject {
   public:
+    RTX_OPTION("rtx.gui", RemixGui::WindowAnchorMode, firstUseGuideAnchor, RemixGui::WindowAnchorMode::Center,
+               "Sets where the Welcome to RTX Remix window appears on screen.\n"
+               "0: Center, 1: Top, 2: Top Right, 3: Right, 4: Bottom Right, 5: Bottom, 6: Bottom Left, 7: Left, 8: Top Left.");
+
     ImGuiFirstUseGuide() { }
 
     ImGuiFirstUseGuide(const ImGuiFirstUseGuide& other) = delete;
@@ -38,7 +43,7 @@ namespace dxvk {
     // Call once during init, before the first frame.
     static bool shouldShow();
 
-    // Renders the first-use guide popup. Returns true if the user closed it.
+    // Renders the first-use guide popup. Returns true when the user closes the guide.
     bool show(ImFont* boldFont);
 
     // Renders the permission checkboxes (crash + performance reporting).

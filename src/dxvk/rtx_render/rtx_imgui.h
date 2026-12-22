@@ -447,4 +447,18 @@ namespace RemixGui {
     const char* m_widgetName;
     std::unordered_map<T /*key*/, int /*comboIdx*/> m_keyToComboIdx;
   };
+
+  enum class WindowAnchorMode {
+    Center = 0,
+    Top,
+    TopRight,
+    Right,
+    BottomRight,
+    Bottom,
+    BottomLeft,
+    Left,
+    TopLeft
+  };
+
+  IMGUI_API ImVec2 GetWindowAnchor(WindowAnchorMode anchorMode);
 }
