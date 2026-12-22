@@ -31,6 +31,8 @@
 #include "../util/util_matrix.h"
 #include "rtx_options.h"
 
+struct LocalExposureArgs;
+
 namespace dxvk {
 
   class DxvkDevice;
@@ -40,19 +42,24 @@ namespace dxvk {
     explicit DxvkLocalToneMapping(DxvkDevice* device);
     ~DxvkLocalToneMapping();
 
-    void dispatch(
+    void dispatchAnalysis(
       Rc<RtxContext> ctx,
       Rc<DxvkSampler> linearSampler,
       Rc<DxvkImageView> exposureView,
       const Resources::RaytracingOutput& rtOutput,
-      const float frameTimeMilliseconds,
       bool enableAutoExposure = true);
 
+    void bindExposureResources(Rc<RtxContext> ctx, LocalExposureArgs& args) const;
+
     void showImguiSettings();
+
+    static bool gameFinalizesWithACES() { return finalizeWithACES(); }
+    static float exposureFactor() { return std::max(1e-10f, exposure()); }
 
   private:
 
     virtual bool isEnabled() const override;
+    int clampedDisplayMip() const;
 
     virtual void createTargetResource(Rc<DxvkContext>& ctx, const VkExtent3D& targetExtent) override;
     virtual void releaseTargetResource() override;
@@ -62,12 +69,12 @@ namespace dxvk {
     RtxMipmap::Resource m_mipsAssemble;
 
     // Tone curve settings
-    RTX_OPTION("rtx.localtonemap", int, mip, 3, "Top mip level of tone map pyramid.");
+    RTX_OPTION("rtx.localtonemap", int, mip, 3, "Coarsest local exposure mip at the 1440-pixel reference height. The actual level adds log2(height / 1440), with fractional blending.");
     RTX_OPTION("rtx.localtonemap", int, displayMip, 0, "Bottom mip level of tone map pyramid.");
     RTX_OPTION("rtx.localtonemap", bool, boostLocalContrast, false, "Boosts contrast on local features.");
     RTX_OPTION("rtx.localtonemap", bool, useGaussian, true, "Uses gaussian kernel to generate tone map pyramid.");
     RTX_OPTION("rtx.localtonemap", bool, finalizeWithACES, true, "Applies ACES tone mapping on final result.");
-    RTX_OPTION("rtx.localtonemap", float, exposure, 0.75, "Exposure factor applied on average exposure.");
+    RTX_OPTION("rtx.localtonemap", float, exposure, 0.75, "Exposure multiplier applied on top of the average exposure, as a linear factor: 1 is neutral and 0.5 is one stop darker. The developer menu shows it in stops (EV), as log2 of this value.");
     RTX_OPTION("rtx.localtonemap", float, shadows, 2.0, "Shadow area strength. Higher values cause brighter shadows.");
     RTX_OPTION("rtx.localtonemap", float, highlights, 4.0, "Highlight area strength. Higher values cause darker highlight.");
     RTX_OPTION("rtx.localtonemap", float, exposurePreferenceSigma, 4.0, "Transition sharpness between different areas of exposure. Smaller values result in sharper transitions.");

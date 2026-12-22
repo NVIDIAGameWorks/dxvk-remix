@@ -31,29 +31,46 @@ static const float3x3 ACESOutputMat =
     {-0.00327, -0.07276,  1.07602}
 };
 
-float3 RRTAndODTFit(float3 v, bool suppressBlackLevelClamp)
+// BT.709 => "in" primaries (BT.2020, blue rotated 2.058° around D65, scaled outward)
+// This set of custom primaries follows the general hill aces shape but does not have the blue -> purple shift the original has 
+static const float3x3 CustomInputMat =
 {
-    // NOTE: ACES with 'suppressBlackLevelClamp=true' is only used in the local tonemapper
-    //       to calculate a multiplier for a given pixel to evaluate its local intensity
-    //       to apply per-pixel exposure normalization to preserve more details, and
-    //       only after that, the actual ACES is applied over that normalized color.
-    //       Without 'suppressBlackLevelClamp=true', the local tonemapper will
-    //       incorrectly crash the almost-black colors because of the local intensity evaluation.
-    //       Look the comments in 'final_combine.comp.slang'
+    {0.598980328, 0.373243580, 0.027776092},
+    {0.074383002, 0.887852524, 0.037764474},
+    {0.027460524, 0.147568264, 0.824971212}
+};
 
-    float3 a = v * (v + 0.0245786f) - (suppressBlackLevelClamp ? 0.f : 0.000090537f);
-    float3 b = v * (0.983729f * v + 0.4329510f) + 0.238081f;
-    return a / b;
+// "out" primaries => BT.709
+static const float3x3 CustomOutputMat =
+{
+    { 1.596487848, -0.578507554, -0.017980293},
+    {-0.101197120,  1.140718293, -0.039521174},
+    {-0.000004406, -0.091817626,  1.091822032}
+};
+
+
+// Hill's published fit subtracts a constant black offset, which pushes the darkest inputs below zero
+// and clips them away. The offset fades in with a smootherstep while the numerator is below three offsets,
+// so black maps to zero, the shadows stay monotonic, and the curve above that range is unchanged.
+float3 RRTAndODTFit(float3 v)
+{
+    const float shadowOffset = 0.000090537f;
+    const float3 numerator = v * (v + 0.0245786f);
+    const float3 denominator = v * (0.983729f * v + 0.4329510f) + 0.238081f;
+
+    const float3 t = saturate(numerator / (3.0f * shadowOffset));
+    const float3 offsetWeight = t * t * t * (t * (6.0f * t - 15.0f) + 10.0f);
+    return (numerator - shadowOffset * offsetWeight) / denominator;
 }
 
-float3 ACESFitted(float3 color, bool suppressBlackLevelClamp)
+float3 ACESFitted(float3 color)
 {
-    color = mul(ACESInputMat, color);
+    color = mul(CustomInputMat, color);
 
     // Apply RRT and ODT
-    color = RRTAndODTFit(color, suppressBlackLevelClamp);
+    color = RRTAndODTFit(color);
 
-    color = mul(ACESOutputMat, color);
+    color = mul(CustomOutputMat, color);
 
     // Clamp to [0, 1]
     color = saturate(color);

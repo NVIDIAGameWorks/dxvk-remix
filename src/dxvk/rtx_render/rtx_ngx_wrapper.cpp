@@ -1055,20 +1055,33 @@ namespace dxvk
                                                           VkCommandBuffer clientCommandList,
                                                           Rc<DxvkImageView> interpolatedOutput,
                                                           Rc<DxvkImageView> compositedColorBuffer,
+                                                          Rc<DxvkImageView> hudless,
                                                           Rc<DxvkImageView> motionVectors,
                                                           Rc<DxvkImageView> depth,
                                                           const RtCamera& camera,
                                                           Vector2 motionVectorScale,
                                                           uint32_t interpolatedFrameIndex,
                                                           uint32_t interpolatedFrameCount,
+                                                          bool isContentHdr,
                                                           bool resetHistory) {
     ScopedCpuProfileZone();
 
     if (m_feature == nullptr || m_parameters == nullptr || clientCommandList == VK_NULL_HANDLE
-        || interpolatedOutput == nullptr || compositedColorBuffer == nullptr || motionVectors == nullptr || depth == nullptr) {
+        || interpolatedOutput == nullptr || compositedColorBuffer == nullptr || hudless == nullptr || motionVectors == nullptr || depth == nullptr) {
       return EvaluateResult::Failure;
     }
 
+    if (hudless->imageInfo().format != compositedColorBuffer->imageInfo().format ||
+        hudless->imageInfo().extent != compositedColorBuffer->imageInfo().extent) {
+      const auto& clean = hudless->imageInfo();
+      const auto& composed = compositedColorBuffer->imageInfo();
+      Logger::err(str::format("NGX DLFG HUD-less image must match the composited frame format and extent: clean=",
+        clean.format, " ", clean.extent.width, "x", clean.extent.height, "; composed=",
+        composed.format, " ", composed.extent.width, "x", composed.extent.height));
+      return EvaluateResult::Failure;
+    }
+
+    auto ngxHudless = ViewToResourceVK(hudless, false);
     auto ngxColorBuffer = ViewToResourceVK(compositedColorBuffer, true);
     auto ngxMVec = ViewToResourceVK(motionVectors, false);
     auto ngxDepth = ViewToResourceVK(depth, false);
@@ -1076,6 +1089,7 @@ namespace dxvk
 
     NVSDK_NGX_VK_DLSSG_Eval_Params evalParams = {};
     evalParams.pBackbuffer = &ngxColorBuffer;
+    evalParams.pHudless = &ngxHudless;
     evalParams.pMVecs = &ngxMVec;
     evalParams.pDepth = &ngxDepth;
     evalParams.pOutputInterpFrame = &ngxOutput;
@@ -1109,7 +1123,7 @@ namespace dxvk
     decomposeProjection(viewToProjection, consts.cameraAspectRatio, consts.cameraFOV, consts.cameraNear, consts.cameraFar, shearX, shearY, isLHS, isReverseZ);
 
     //consts.numberOfFramesToGenerate = 1;  // xxxnsubtil: this doesn't do anything, each eval call always generates one frame only
-    consts.colorBuffersHDR = false;
+    consts.colorBuffersHDR = isContentHdr;
     consts.depthInverted = false;
     consts.cameraMotionIncluded = true;
     consts.reset = resetHistory;
@@ -1128,7 +1142,6 @@ namespace dxvk
       Logger::err(str::format("NGX_VK_EVALUATE_DLSSG failed: ", resultToString(result)));
       return EvaluateResult::Failure;
     }
-    
     return EvaluateResult::Success;
   }
 

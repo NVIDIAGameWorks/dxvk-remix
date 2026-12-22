@@ -20,6 +20,7 @@
 * DEALINGS IN THE SOFTWARE.
 */
 #include "rtx_tone_mapping.h"
+#include "rtx_local_tone_mapping.h"
 #include "rtx_dlss_neural_rendering.h"
 #include "dxvk_device.h"
 #include "dxvk_scoped_annotation.h"
@@ -30,18 +31,38 @@
 #include <rtx_shaders/auto_exposure.h>
 #include <rtx_shaders/auto_exposure_histogram.h>
 #include <rtx_shaders/tonemapping_histogram.h>
+#include <rtx_shaders/tonemapping_histogram_local.h>
 #include <rtx_shaders/tonemapping_tone_curve.h>
 #include <rtx_shaders/tonemapping_apply_tonemapping.h>
+#include <rtx_shaders/tonemapping_apply_tonemapping_local.h>
 #include <rtx_shaders/tonemapping_fast_tonemapping.h>
 #include <rtx_shaders/tonemapping_inverse_tonemapping.h>
 #include "rtx_imgui.h"
 #include "rtx/utility/debug_view_indices.h"
 
+static_assert(sizeof(DisplayToneMappingArgs) <= 128, "Push constants are limited to 128 bytes.");
+static_assert(sizeof(ToneMappingHistogramArgs) == 48);
+
 static_assert((TONEMAPPING_TONE_CURVE_SAMPLE_COUNT & 1) == 0, "The shader expects a sample count that is a multiple of 2.");
 
 namespace dxvk {
+
   // Defined within an unnamed namespace to ensure unique definition across binary
   namespace {
+    class DisplayTonemappingShader : public ManagedShader {
+      SHADER_SOURCE(DisplayTonemappingShader, VK_SHADER_STAGE_COMPUTE_BIT, tonemapping_apply_tonemapping)
+      PUSH_CONSTANTS(DisplayToneMappingArgs)
+      BEGIN_PARAMETER()
+        RW_TEXTURE2D(DISPLAY_TONEMAPPING_COLOR_INPUT_OUTPUT)
+        RW_TEXTURE1D_READONLY(DISPLAY_TONEMAPPING_EXPOSURE_INPUT)
+        SAMPLER1D(DISPLAY_TONEMAPPING_TONE_CURVE_INPUT)
+        SAMPLER2D(LOCAL_EXPOSURE_ASSEMBLED_INPUT)
+        SAMPLER2D(LOCAL_EXPOSURE_GUIDANCE_INPUT)
+        TEXTURE2D(LOCAL_EXPOSURE_LUMINANCE_INPUT)
+        TEXTURE2D(LOCAL_EXPOSURE_WEIGHT_INPUT)
+      END_PARAMETER()
+    };
+
     class HistogramShader : public ManagedShader
     {
       SHADER_SOURCE(HistogramShader, VK_SHADER_STAGE_COMPUTE_BIT, tonemapping_histogram)
@@ -52,6 +73,10 @@ namespace dxvk {
         RW_TEXTURE1D(TONEMAPPING_HISTOGRAM_HISTOGRAM_INPUT_OUTPUT)
         RW_TEXTURE2D_READONLY(TONEMAPPING_HISTOGRAM_COLOR_INPUT)
         RW_TEXTURE1D_READONLY(TONEMAPPING_HISTOGRAM_EXPOSURE_INPUT)
+        SAMPLER2D(LOCAL_EXPOSURE_ASSEMBLED_INPUT)
+        SAMPLER2D(LOCAL_EXPOSURE_GUIDANCE_INPUT)
+        TEXTURE2D(LOCAL_EXPOSURE_LUMINANCE_INPUT)
+        TEXTURE2D(LOCAL_EXPOSURE_WEIGHT_INPUT)
       END_PARAMETER()
     };
 
@@ -64,20 +89,6 @@ namespace dxvk {
       BEGIN_PARAMETER()
         RW_TEXTURE1D(TONEMAPPING_TONE_CURVE_HISTOGRAM_INPUT_OUTPUT)
         RW_TEXTURE1D(TONEMAPPING_TONE_CURVE_TONE_CURVE_INPUT_OUTPUT)
-      END_PARAMETER()
-    };
-
-    class ApplyTonemappingShader : public ManagedShader
-    {
-      SHADER_SOURCE(ApplyTonemappingShader, VK_SHADER_STAGE_COMPUTE_BIT, tonemapping_apply_tonemapping)
-
-      PUSH_CONSTANTS(ToneMappingApplyToneMappingArgs)
-
-      BEGIN_PARAMETER()
-        RW_TEXTURE2D(TONEMAPPING_APPLY_TONEMAPPING_COLOR_INPUT)
-        SAMPLER1D(TONEMAPPING_APPLY_TONEMAPPING_TONE_CURVE_INPUT)
-        RW_TEXTURE1D_READONLY(TONEMAPPING_APPLY_TONEMAPPING_EXPOSURE_INPUT)
-        RW_TEXTURE2D(TONEMAPPING_APPLY_TONEMAPPING_COLOR_OUTPUT)
       END_PARAMETER()
     };
 
@@ -108,10 +119,51 @@ namespace dxvk {
   }
 
   DxvkToneMapping::DxvkToneMapping(DxvkDevice* device)
-  : CommonDeviceObject(device), m_vkd(device->vkd())  {
+  : CommonDeviceObject(device)  {
   }
 
   DxvkToneMapping::~DxvkToneMapping()  {  }
+
+  DxvkToneMapping::ExposureMode DxvkToneMapping::resolvedExposureMode(ExposureMode selected) {
+    if (selected >= ExposureMode::Global && selected <= ExposureMode::None) {
+      return selected;
+    }
+    return RtxOptions::tonemappingMode() == TonemappingMode::Local ? ExposureMode::Local : ExposureMode::Global;
+  }
+
+  DxvkToneMapping::CurveSettings DxvkToneMapping::resolveCurve(Curve selected) {
+    if (selected > Curve::GameDefault && selected <= Curve::Adaptive) {
+      const bool narkowicz = selected == Curve::Aces ? acesFit() == AcesFit::Narkowicz : RtxOptions::useLegacyACES();
+      return { selected, narkowicz, selected == Curve::Adaptive };
+    }
+
+    const bool narkowicz = RtxOptions::useLegacyACES();
+    switch (RtxOptions::tonemappingMode()) {
+    case TonemappingMode::Local:
+      return { DxvkLocalToneMapping::gameFinalizesWithACES() ? Curve::Aces : Curve::None, narkowicz, false };
+    case TonemappingMode::Nova:
+      return { Curve::Nova, narkowicz, false };
+    default:
+      // The original global mapper applies the adaptive histogram before its optional ACES fit.
+      if (!tonemappingEnabled()) {
+        return { Curve::None, narkowicz, false };
+      }
+      return { finalizeWithACES() ? Curve::Aces : Curve::Adaptive, narkowicz, true };
+    }
+  }
+
+  bool DxvkToneMapping::useNovaExposureBias() {
+    return exposureMode() == ExposureMode::GameDefault && RtxOptions::tonemappingMode() == TonemappingMode::Nova;
+  }
+
+  float DxvkToneMapping::globalExposureFactor() {
+    return exp2f(useNovaExposureBias() ? NovaTonemap::exposureBias() : exposureBias());
+  }
+
+  float DxvkToneMapping::neuralRenderingExposureFactor() {
+    // Both DLSS-NR passes use the game's bias independently of the final display exposure override.
+    return exp2f(RtxOptions::tonemappingMode() == TonemappingMode::Nova ? NovaTonemap::exposureBias() : exposureBias());
+  }
 
   void DxvkToneMapping::prewarmShaders(DxvkPipelineManager& pipelineManager) const {
     const auto& dlssNeuralRendering = m_device->getCommon()->metaDlssNeuralRendering();
@@ -122,46 +174,176 @@ namespace dxvk {
       InverseTonemappingShader::getShader();
     }
 
-    if (RtxOptions::tonemappingMode() != TonemappingMode::Global) {
+    DisplayTonemappingShader::getShader();
+    GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, DisplayTonemappingShader, tonemapping_apply_tonemapping_local);
+    if (!resolveCurve(curve()).adaptive) {
       return;
     }
 
     HistogramShader::getShader();
+    GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, HistogramShader, tonemapping_histogram_local);
     ToneCurveShader::getShader();
-    ApplyTonemappingShader::getShader();
   }
 
   void DxvkToneMapping::showImguiSettings() {
+    // HDR output sets brightness with paper white, so the SDR brightness slider is hidden and ignored then.
+    if (!m_device->getCommon()->metaHdrOutput().active()) {
+      RemixGui::SliderInt("Brightness", &RtxOptions::userBrightnessObject(), 0, 100, "%d");
+    }
 
-    RemixGui::DragFloat("Global Exposure", &exposureBiasObject(), 0.01f, -4.f, 4.f);
+    // The Game default entries name what the game's configuration resolves to. The arrays are indexed by enum value.
+    static const char* const kCurveNames[] = { "Game default", "None", "ACES", "Nova", "Adaptive Histogram (luminance)" };
+    static const char* const kExposureNames[] = { "Game default", "Global", "Local", "None" };
+    static_assert(IM_ARRAYSIZE(kCurveNames) == uint32_t(Curve::Adaptive) + 1);
+    static_assert(IM_ARRAYSIZE(kExposureNames) == uint32_t(ExposureMode::None) + 1);
 
-    RemixGui::Checkbox("Tonemapping Enabled", &tonemappingEnabledObject());
-    if (tonemappingEnabled()) {
-      ImGui::Indent();
-      RemixGui::Checkbox("Finalize With ACES", &finalizeWithACESObject());
+    const auto game = resolveCurve(Curve::GameDefault);
+    std::string gameCurveDetail = game.curve == Curve::Aces
+      ? str::format("ACES, ", game.useNarkowiczFit ? "Narkowicz" : "Hill", " fit")
+      : std::string(kCurveNames[uint32_t(game.curve)]);
+    if (game.adaptive && game.curve != Curve::Adaptive) {
+      gameCurveDetail += ", adaptive histogram";
+    }
+    const std::string gameCurveName = str::format("Game default (", gameCurveDetail, ")");
 
-      RemixGui::Checkbox("Tuning Mode", &tuningModeObject());
+    // Each ACES fit has its own tone mapper entry, which sets both rtx.tonemap.curve and rtx.tonemap.acesFit.
+    // Entries after the Narkowicz entry are offset by one from their Curve value.
+    constexpr int kAcesNarkowiczEntry = int(Curve::Aces) + 1;
+    const char* curveEntries[] = {
+      gameCurveName.c_str(), "None", "ACES (Hill fit)", "ACES (Narkowicz fit)", "Nova", "Adaptive Histogram (luminance)"
+    };
+    static_assert(IM_ARRAYSIZE(curveEntries) == IM_ARRAYSIZE(kCurveNames) + 1);
+    {
+      RemixGui::RtxOptionUxWrapper wrapper(&curveObject());
+      int entry = int(curve());
+      if (curve() > Curve::Aces || (curve() == Curve::Aces && acesFit() == AcesFit::Narkowicz)) {
+        entry += 1;
+      }
+      if (RemixGui::Combo("Tone mapper", &entry, curveEntries, IM_ARRAYSIZE(curveEntries))) {
+        if (entry < kAcesNarkowiczEntry) {
+          curveObject().setDeferred(Curve(entry));
+        } else if (entry == kAcesNarkowiczEntry) {
+          curveObject().setDeferred(Curve::Aces);
+        } else {
+          curveObject().setDeferred(Curve(entry - 1));
+        }
+        if (entry == int(Curve::Aces) || entry == kAcesNarkowiczEntry) {
+          acesFitObject().setDeferred(entry == kAcesNarkowiczEntry ? AcesFit::Narkowicz : AcesFit::Hill);
+        }
+      }
+    }
+    const auto settings = resolveCurve(curve());
+    if (settings.curve == Curve::Nova) {
+      RemixGui::Checkbox("Toe", &NovaTonemap::enableToeObject());
+      if (NovaTonemap::enableToe()) {
+        RemixGui::SliderFloat("Toe Strength", &NovaTonemap::toeStrengthObject(), 0.5f, 3.f);
+      }
+    }
+    RemixGui::Separator();
+
+    const std::string gameExposureName = str::format("Game default (", kExposureNames[uint32_t(resolvedExposureMode(ExposureMode::GameDefault))], ")");
+    const char* exposureNames[IM_ARRAYSIZE(kExposureNames)];
+    std::copy(std::begin(kExposureNames), std::end(kExposureNames), exposureNames);
+    exposureNames[0] = gameExposureName.c_str();
+    RemixGui::Combo("Exposure type", &exposureModeObject(), exposureNames, IM_ARRAYSIZE(exposureNames));
+    if (resolvedExposureMode() == ExposureMode::Local) {
+      m_device->getCommon()->metaLocalToneMapping().showImguiSettings();
+    } else if (useNovaExposureBias()) {
+      RemixGui::DragFloat("Manual Exposure (EV)", &NovaTonemap::exposureBiasObject(), 0.01f, -4.f, 4.f);
+    } else {
+      RemixGui::DragFloat("Manual Exposure (EV)", &exposureBiasObject(), 0.01f, -12.f, 12.f);
+    }
+    if (settings.adaptive) {
+      RemixGui::Checkbox("Adaptive Tone Curve Debug", &tuningModeObject());
       if (tuningMode()) {
         ImGui::Indent();
-
         RemixGui::DragFloat("Curve Shift", &curveShiftObject(), 0.01f, 0.f, 0.f);
         RemixGui::DragFloat("Shadow Min Slope", &shadowMinSlopeObject(), 0.01f, 0.f, 0.f);
         RemixGui::DragFloat("Shadow Contrast", &shadowContrastObject(), 0.01f, 0.f, 0.f);
         RemixGui::DragFloat("Shadow Contrast End", &shadowContrastEndObject(), 0.01f, 0.f, 0.f);
         RemixGui::DragFloat("Min Stops", &toneCurveMinStopsObject(), 0.01f, 0.f, 0.f);
         RemixGui::DragFloat("Max Stops", &toneCurveMaxStopsObject(), 0.01f, 0.f, 0.f);
-
         RemixGui::DragFloat("Max Exposure Increase", &maxExposureIncreaseObject(), 0.01f, 0.f, 0.f);
         RemixGui::DragFloat("Dynamic Range", &dynamicRangeObject(), 0.01f, 0.f, 0.f);
-
         ImGui::Unindent();
       }
+    }
+    RemixGui::Separator();
+
+    RemixGui::Checkbox("Color Grading", &colorGradingEnabledObject());
+    if (colorGradingEnabled()) {
+      ImGui::Indent();
+      RemixGui::SliderFloat("Grading Strength", &colorGradingStrengthObject(), 0.f, 1.f);
+      RemixGui::DragFloat("Contrast", &contrastObject(), 0.01f, 0.f, 2.f);
+      RemixGui::DragFloat("Saturation", &saturationObject(), 0.01f, 0.f, 2.f);
+      RemixGui::DragFloat3("Color Balance", &colorBalanceObject(), 0.01f, 0.f, 2.f);
       ImGui::Unindent();
     }
   }
 
+  void DxvkToneMapping::dispatchDisplayMapping(Rc<RtxContext> ctx, Rc<DxvkImageView> exposureView,
+    const Resources::RaytracingOutput& rtOutput, bool autoExposureEnabled, bool resetHistory) {
+    ScopedGpuProfileZone(ctx, "Display Tone Curve and Grading");
+    ctx->setPushConstantBank(DxvkPushConstantBank::RTX);
+    const auto hdrOutput = m_device->getCommon()->metaHdrOutput().renderState();
+    const float peak = hdrOutput.relativePeak();
+    const ExposureMode exposure = resolvedExposureMode();
+    const auto [displayCurve, useNarkowiczFit, adaptive] = resolveCurve(curve());
+    const bool localExposure = exposure == ExposureMode::Local;
+    const bool meterExposure = autoExposureEnabled && exposure != ExposureMode::None;
+    const float exposureFactor = localExposure ? DxvkLocalToneMapping::exposureFactor() : globalExposureFactor();
+    const bool modeChanged = exposure != m_previousExposureMode || displayCurve != m_previousCurve;
+    m_resetState |= resetHistory || modeChanged || peak != m_outputPeak || adaptive != m_previouslyAdaptive;
+    if (modeChanged) {
+      Logger::info(str::format("Display pipeline: exposure=", uint32_t(exposure), "; curve=", uint32_t(displayCurve), "; adaptive=", adaptive));
+    }
+    m_outputPeak = peak;
+    m_previousExposureMode = exposure;
+    m_previousCurve = displayCurve;
+    m_previouslyAdaptive = adaptive;
+    if (m_toneHistogram.image == nullptr) {
+      createResources(ctx);
+      m_resetState = true;
+    }
+    if (adaptive) {
+      dispatchHistogram(ctx, exposureView, rtOutput.m_finalOutput.resource(Resources::AccessType::Read), meterExposure, localExposure, exposureFactor);
+      dispatchToneCurve(ctx);
+      m_resetState = false;
+    }
+    DisplayToneMappingArgs args{};
+    args.curve = uint32_t(displayCurve);
+    args.acesNarkowiczFit = useNarkowiczFit;
+    args.localExposure = localExposure;
+    args.enableAutoExposure = meterExposure;
+    args.exposureFactor = exposureFactor;
+    args.outputPeak = peak;
+    args.adaptiveCurve = adaptive;
+    args.debugMode = tuningMode() && adaptive;
+    args.hdrOutput = hdrOutput.active;
+    args.novaToeStrength = NovaTonemap::enableToe() ? NovaTonemap::toeStrength() : 1.0f;
+    args.toneCurveMinStops = toneCurveMinStops();
+    args.toneCurveMaxStops = toneCurveMaxStops();
+    args.midGrayScale = hdrOutput.active ? 1.0f : exp2f(RtxOptions::calcUserEVBias());
+    args.colorGradingEnabled = colorGradingEnabled();
+    args.colorBalance = colorBalance();
+    args.contrast = contrast();
+    args.saturation = saturation();
+    args.gradingStrength = std::clamp(colorGradingStrength(), 0.0f, 1.0f);
+    if (args.localExposure) {
+      m_device->getCommon()->metaLocalToneMapping().bindExposureResources(ctx, args.localExposureArgs);
+    }
+    ctx->pushConstants(0, sizeof(args), &args);
+    ctx->bindResourceView(DISPLAY_TONEMAPPING_COLOR_INPUT_OUTPUT, rtOutput.m_finalOutput.view(Resources::AccessType::ReadWrite), nullptr);
+    ctx->bindResourceView(DISPLAY_TONEMAPPING_EXPOSURE_INPUT, exposureView, nullptr);
+    ctx->bindResourceView(DISPLAY_TONEMAPPING_TONE_CURVE_INPUT, m_toneCurve.view, nullptr);
+    ctx->bindResourceSampler(DISPLAY_TONEMAPPING_TONE_CURVE_INPUT, ctx->getResourceManager().getSampler(VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE));
+    ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, args.localExposure ? GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, DisplayTonemappingShader, tonemapping_apply_tonemapping_local) : DisplayTonemappingShader::getShader());
+    const auto groups = util::computeBlockCount(rtOutput.m_finalOutputExtent, VkExtent3D {16, 16, 1});
+    ctx->dispatch(groups.width, groups.height, groups.depth);
+  }
+
   void DxvkToneMapping::createResources(Rc<RtxContext> ctx) {
-    DxvkImageCreateInfo desc;
+    DxvkImageCreateInfo desc = {};
     desc.type = VK_IMAGE_TYPE_1D;
     desc.flags = 0;
     desc.sampleCount = VK_SAMPLE_COUNT_1_BIT;
@@ -172,14 +354,13 @@ namespace dxvk {
     desc.tiling = VK_IMAGE_TILING_OPTIMAL;
     desc.layout = VK_IMAGE_LAYOUT_UNDEFINED;
 
-    DxvkImageViewCreateInfo viewInfo;
+    DxvkImageViewCreateInfo viewInfo = {};
     viewInfo.type = VK_IMAGE_VIEW_TYPE_1D;
     viewInfo.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     viewInfo.minLevel = 0;
     viewInfo.numLevels = 1;
     viewInfo.minLayer = 0;
     viewInfo.numLayers = 1;
-    viewInfo.format = desc.format;
 
     desc.extent = VkExtent3D{ TONEMAPPING_TONE_CURVE_SAMPLE_COUNT, 1, 1 };
 
@@ -200,7 +381,9 @@ namespace dxvk {
     Rc<RtxContext> ctx,
     Rc<DxvkImageView> exposureView,
     const Resources::Resource& colorBuffer,
-    bool autoExposureEnabled) {
+    bool autoExposureEnabled,
+    bool localExposure,
+    float exposureFactor) {
 
     ScopedGpuProfileZone(ctx, "Tonemap: Generate Histogram");
 
@@ -220,9 +403,12 @@ namespace dxvk {
     // Prepare shader arguments
     ToneMappingHistogramArgs pushArgs = {};
     pushArgs.enableAutoExposure = autoExposureEnabled;
+    if (localExposure) {
+      m_device->getCommon()->metaLocalToneMapping().bindExposureResources(ctx, pushArgs.localExposure);
+    }
     pushArgs.toneCurveMinStops = toneCurveMinStops();
     pushArgs.toneCurveMaxStops = toneCurveMaxStops();
-    pushArgs.exposureFactor = exp2f(exposureBias() + RtxOptions::calcUserEVBias());
+    pushArgs.exposureFactor = exposureFactor;
 
     ctx->pushConstants(0, sizeof(pushArgs), &pushArgs);
 
@@ -231,7 +417,7 @@ namespace dxvk {
     ctx->bindResourceView(TONEMAPPING_HISTOGRAM_COLOR_INPUT, colorBuffer.view, nullptr);
     ctx->bindResourceView(TONEMAPPING_HISTOGRAM_HISTOGRAM_INPUT_OUTPUT, m_toneHistogram.view, nullptr);
     ctx->bindResourceView(TONEMAPPING_HISTOGRAM_EXPOSURE_INPUT, exposureView, nullptr);
-    ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, HistogramShader::getShader());
+    ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, localExposure ? GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, HistogramShader, tonemapping_histogram_local) : HistogramShader::getShader());
     ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
   }
 
@@ -251,88 +437,14 @@ namespace dxvk {
     pushArgs.toneCurveMinStops = toneCurveMinStops();
     pushArgs.toneCurveMaxStops = toneCurveMaxStops();
     pushArgs.needsReset = m_resetState;
-
-    VkExtent3D workgroups = VkExtent3D{ TONEMAPPING_TONE_CURVE_SAMPLE_COUNT, 1, 1 };
+    pushArgs.outputPeak = m_outputPeak;
 
     ctx->bindResourceView(TONEMAPPING_TONE_CURVE_HISTOGRAM_INPUT_OUTPUT, m_toneHistogram.view, nullptr);
     ctx->bindResourceView(TONEMAPPING_TONE_CURVE_TONE_CURVE_INPUT_OUTPUT, m_toneCurve.view, nullptr);
     ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, ToneCurveShader::getShader());
     ctx->pushConstants(0, sizeof(pushArgs), &pushArgs);
-    ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
-  }
-
-  void DxvkToneMapping::dispatchApplyToneMapping(
-    Rc<RtxContext> ctx,
-    Rc<DxvkSampler> linearSampler,
-    Rc<DxvkImageView> exposureView,
-    const Resources::Resource& inputBuffer,
-    const Resources::Resource& colorBuffer,
-    bool autoExposureEnabled) {
-
-    ScopedGpuProfileZone(ctx, "Apply Tone Mapping");
-
-    const VkExtent3D workgroups = util::computeBlockCount(colorBuffer.view->imageInfo().extent, VkExtent3D{ 16 , 16, 1 });
-
-    // Prepare shader arguments
-    ToneMappingApplyToneMappingArgs pushArgs = {};
-    pushArgs.toneMappingEnabled = tonemappingEnabled();
-    pushArgs.colorGradingEnabled = colorGradingEnabled();
-    pushArgs.enableAutoExposure = autoExposureEnabled;
-    pushArgs.finalizeWithACES = finalizeWithACES();
-    pushArgs.useLegacyACES = RtxOptions::useLegacyACES();
-
-    // Tonemap args
-    pushArgs.shadowContrast = shadowContrast();
-    pushArgs.shadowContrastEnd = shadowContrastEnd();
-    pushArgs.exposureFactor = exp2f(exposureBias() + RtxOptions::calcUserEVBias()); // ev100
-    pushArgs.toneCurveMinStops = toneCurveMinStops();
-    pushArgs.toneCurveMaxStops = toneCurveMaxStops();
-    pushArgs.debugMode = tuningMode();
-
-    // Color grad args
-    pushArgs.colorBalance = colorBalance();
-    pushArgs.contrast = contrast();
-    pushArgs.saturation = saturation();
-
-    ctx->bindResourceView(TONEMAPPING_APPLY_TONEMAPPING_COLOR_INPUT, inputBuffer.view, nullptr);
-    ctx->bindResourceView(TONEMAPPING_APPLY_TONEMAPPING_TONE_CURVE_INPUT, m_toneCurve.view, nullptr);
-    ctx->bindResourceView(TONEMAPPING_APPLY_TONEMAPPING_EXPOSURE_INPUT, exposureView, nullptr);
-    ctx->bindResourceSampler(TONEMAPPING_APPLY_TONEMAPPING_TONE_CURVE_INPUT, linearSampler);
-    ctx->bindResourceView(TONEMAPPING_APPLY_TONEMAPPING_COLOR_OUTPUT, colorBuffer.view, nullptr);
-    ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, ApplyTonemappingShader::getShader());
-    ctx->pushConstants(0, sizeof(pushArgs), &pushArgs);
-    ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
-  }
-
-  void DxvkToneMapping::dispatch(
-    Rc<RtxContext> ctx,
-    Rc<DxvkSampler> linearSampler,
-    Rc<DxvkImageView> exposureView,
-    const Resources::RaytracingOutput& rtOutput,
-    const float frameTimeMilliseconds,
-    bool resetHistory,
-    bool autoExposureEnabled) {
-
-    ScopedGpuProfileZone(ctx, "Tone Mapping");
-
-    m_resetState |= resetHistory;
-
-    ctx->setPushConstantBank(DxvkPushConstantBank::RTX);
-
-    if (m_toneHistogram.image.ptr() == nullptr) {
-      createResources(ctx);
-      m_resetState = true;
-    }
-
-    const Resources::Resource& inputColorBuffer = rtOutput.m_finalOutput.resource(Resources::AccessType::Read);
-    if (tonemappingEnabled()) {
-      dispatchHistogram(ctx, exposureView, inputColorBuffer, autoExposureEnabled);
-      dispatchToneCurve(ctx);
-    }
-
-    dispatchApplyToneMapping(ctx, linearSampler, exposureView, inputColorBuffer, rtOutput.m_finalOutput.resource(Resources::AccessType::Write), autoExposureEnabled);
-
-    m_resetState = false;
+    // One workgroup owns the complete curve and clears its histogram after reading it.
+    ctx->dispatch(1, 1, 1);
   }
 
   void DxvkToneMapping::dispatchFastToneMapping(
@@ -346,7 +458,7 @@ namespace dxvk {
     // Prepare shader arguments
     FastToneMappingArgs pushArgs = {};
     pushArgs.enableAutoExposure = autoExposureEnabled;
-    pushArgs.exposureFactor = exp2f(exposureBias() + RtxOptions::calcUserEVBias()); // ev100
+    pushArgs.exposureFactor = neuralRenderingExposureFactor();
 
     const Resources::Resource& inputColorTexture = rtOutput.m_finalOutput.resource(Resources::AccessType::Read);
     const VkExtent3D workgroups = util::computeBlockCount(inputColorTexture.view->imageInfo().extent, VkExtent3D { 16 , 16, 1 });
@@ -370,7 +482,7 @@ namespace dxvk {
     // Prepare shader arguments
     FastToneMappingArgs pushArgs = {};
     pushArgs.enableAutoExposure = autoExposureEnabled;
-    pushArgs.exposureFactor = exp2f(exposureBias() + RtxOptions::calcUserEVBias()); // ev100
+    pushArgs.exposureFactor = neuralRenderingExposureFactor();
     // Highlight recovery (inverse-tonemap only path)
     pushArgs.enableHighlightRecovery = DlssNeuralRendering::enableHighlightRecovery() ? 1u : 0u;
     {

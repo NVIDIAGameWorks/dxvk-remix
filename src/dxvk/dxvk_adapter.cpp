@@ -351,7 +351,9 @@ namespace dxvk {
           DxvkDeviceFeatures  enabledFeatures) {
     DxvkDeviceExtensions devExtensions;
 
-    std::array<DxvkExt*, 43> devExtensionList = {{
+    // NV-DXVK start: Include ordered fragment interlock
+    std::array<DxvkExt*, 44> devExtensionList = {{
+    // NV-DXVK end
       &devExtensions.amdMemoryOverallocationBehaviour,
       &devExtensions.amdShaderFragmentMask,
       &devExtensions.ext4444Formats,
@@ -359,6 +361,9 @@ namespace dxvk {
       &devExtensions.extCustomBorderColor,
       &devExtensions.extDepthClipEnable,
       &devExtensions.extExtendedDynamicState,
+      // NV-DXVK start: Ordered subtractive UI blending
+      &devExtensions.extFragmentShaderInterlock,
+      // NV-DXVK end
       &devExtensions.extFullScreenExclusive,
       &devExtensions.extMemoryBudget,
       &devExtensions.extMemoryPriority,
@@ -589,6 +594,20 @@ namespace dxvk {
       enabledFeatures.extExtendedDynamicState.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT;
       enabledFeatures.extExtendedDynamicState.pNext = std::exchange(enabledFeatures.core.pNext, &enabledFeatures.extExtendedDynamicState);
     }
+
+    // NV-DXVK start: Ordered subtractive UI blending
+    if (devExtensions.extFragmentShaderInterlock) {
+      auto& interlock = enabledFeatures.extFragmentShaderInterlock;
+      interlock.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_INTERLOCK_FEATURES_EXT;
+      interlock.pNext = std::exchange(enabledFeatures.core.pNext, &interlock);
+      interlock.fragmentShaderPixelInterlock = m_deviceFeatures.extFragmentShaderInterlock.fragmentShaderPixelInterlock;
+      interlock.fragmentShaderSampleInterlock = m_deviceFeatures.extFragmentShaderInterlock.fragmentShaderSampleInterlock;
+      interlock.fragmentShaderShadingRateInterlock = VK_FALSE;
+      enabledFeatures.core.features.fragmentStoresAndAtomics = m_deviceFeatures.core.features.fragmentStoresAndAtomics;
+      enabledFeatures.core.features.shaderStorageImageMultisample = m_deviceFeatures.core.features.shaderStorageImageMultisample;
+      enabledFeatures.core.features.sampleRateShading = m_deviceFeatures.core.features.sampleRateShading;
+    }
+    // NV-DXVK end
 
     if (devExtensions.extMemoryPriority) {
       enabledFeatures.extMemoryPriority.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PRIORITY_FEATURES_EXT;
@@ -1186,6 +1205,14 @@ namespace dxvk {
       m_deviceFeatures.extExtendedDynamicState.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT;
       m_deviceFeatures.extExtendedDynamicState.pNext = std::exchange(m_deviceFeatures.core.pNext, &m_deviceFeatures.extExtendedDynamicState);
     }
+
+    // NV-DXVK start: Ordered subtractive UI blending
+    if (m_deviceExtensions.supports(VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME)) {
+      auto& interlock = m_deviceFeatures.extFragmentShaderInterlock;
+      interlock.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_INTERLOCK_FEATURES_EXT;
+      interlock.pNext = std::exchange(m_deviceFeatures.core.pNext, &interlock);
+    }
+    // NV-DXVK end
 
     if (m_deviceExtensions.supports(VK_EXT_MEMORY_PRIORITY_EXTENSION_NAME)) {
       m_deviceFeatures.extMemoryPriority.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PRIORITY_FEATURES_EXT;
