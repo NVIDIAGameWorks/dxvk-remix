@@ -1425,6 +1425,8 @@ namespace dxvk {
     constants.enableTransmissionDiffusionProfileCorrection = RtxOptions::SubsurfaceScattering::enableTransmissionDiffusionProfileCorrection();
     constants.metersToWorldUnitScale = RtxOptions::getMeterToWorldUnitScale();
     constants.viewModelDistanceScale = getSceneManager().getInstanceManager().getViewModelDistanceScale();
+    constants.viewModelArgs.viewModelToWorld = getSceneManager().getInstanceManager().getViewModelToWorld();
+    constants.viewModelArgs.worldToViewModel = getSceneManager().getInstanceManager().getWorldToViewModel();
     constants.enableHeuristicSingleScatteringTransmission = RtxOptions::SubsurfaceScattering::enableHeuristicSingleScatteringTransmission();
     constants.sssArgs.diffusionProfileDebuggingPixel = u16vec2 {
       static_cast<uint16_t>(RtxOptions::SubsurfaceScattering::diffusionProfileDebugPixelPosition().x),

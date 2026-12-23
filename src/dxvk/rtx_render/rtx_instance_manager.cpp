@@ -60,6 +60,17 @@ namespace dxvk {
 #endif
   }
   
+  // Returns true when a transform has no projective part, so its upper 3x3 maps every direction the same way.
+  static bool isOrdinaryTransform(const Matrix4d& m) {
+    auto isCloseTo = [](auto a, auto b) {
+      return std::abs(a - b) < 0.001;
+    };
+    return isCloseTo(m[0][3], 0.0)
+      && isCloseTo(m[1][3], 0.0)
+      && isCloseTo(m[2][3], 0.0)
+      && isCloseTo(m[3][3], 1.0);
+  }
+
   static bool isMirrorTransform(const Matrix4& m) {
     // Note: Identify if the winding is inverted by checking if the z axis is ever flipped relative to what it's expected to be for clockwise vertices in a lefthanded space
     // (x cross y) through the series of transformations
@@ -1674,23 +1685,13 @@ namespace dxvk {
       const auto corrected = perspectiveCorrection * reference.getTransform();
       const auto prevCorrected = prevPerspectiveCorrection * reference.getPrevTransform();
 
-      auto isOrdinary = [](const Matrix4d& m) {
-        auto isCloseTo = [](auto a, auto b) {
-          return std::abs(a - b) < 0.001;
-        };
-        return isCloseTo(m[0][3], 0.0)
-          && isCloseTo(m[1][3], 0.0)
-          && isCloseTo(m[2][3], 0.0)
-          && isCloseTo(m[3][3], 1.0);
-      };
-
       // If matrices are not convoluted, don't modify the vertex data: just set the transforms directly
-      if (isOrdinary(corrected) && isOrdinary(prevCorrected)) {
+      if (isOrdinaryTransform(corrected) && isOrdinaryTransform(prevCorrected)) {
         viewModelInstance->teleport(corrected, prevCorrected);
 
         // The correction C turns the normals of the reference by C^-T. The reference's own normal matrix is kept,
         // as it is not always the inverse transpose of its transform (see DrawCallTransforms::normalObjectToWorld).
-        const Matrix3 eyeBasisCorrection = transpose(inverse(Matrix3(perspectiveCorrection)));
+        const Matrix3 eyeBasisCorrection = transpose(m_worldToViewModel);
         viewModelInstance->surface.normalObjectToWorld = eyeBasisCorrection * reference.surface.normalObjectToWorld;
 
         if (auto& eyeParams = viewModelInstance->surface.eyeParams) {
@@ -1738,6 +1739,8 @@ namespace dxvk {
     ScopedGpuProfileZone(ctx, "ViewModel");
     m_hasViewModelEyeCorrection = false;
     m_viewModelDistanceScale = 1.0f;
+    m_viewModelToWorld = Matrix3();
+    m_worldToViewModel = Matrix3();
 
     auto cleanupAllPersistentViewModelInstances = [this]() {
       for (auto& [ref, inst] : m_persistentViewModelInstances) {
@@ -1800,7 +1803,15 @@ namespace dxvk {
     if (RtxOptions::ViewModel::perspectiveCorrection()) {
       // The correction scales view-model geometry by the view-model scale and the FOV ratio, which can differ per axis.
       // The cube root of its determinant is the mean linear scale.
-      m_viewModelDistanceScale = static_cast<float>(std::cbrt(std::abs(determinant(perspectiveCorrection))));
+      const double correctionDeterminant = determinant(perspectiveCorrection);
+      m_viewModelDistanceScale = static_cast<float>(std::cbrt(std::abs(correctionDeterminant)));
+
+      // View-model surfaces are lit as the view-model camera sees them, see ViewModelArgs.
+      // A projective or singular correction has no linear inverse, so the frame then stays the identity.
+      if (isOrdinaryTransform(perspectiveCorrection) && std::isfinite(correctionDeterminant) && correctionDeterminant != 0.0) {
+        m_viewModelToWorld = Matrix3(perspectiveCorrection);
+        m_worldToViewModel = inverse(m_viewModelToWorld);
+      }
     }
 
     // Create any valid view model instances from the list of candidates

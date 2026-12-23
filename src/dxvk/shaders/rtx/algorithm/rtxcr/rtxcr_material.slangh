@@ -24,6 +24,8 @@ struct SssTracingResult
   vec2 textureCoordinates;
   uint subsurfaceMaterialIndex;
   bool hasHit;
+  // Set on hits of view-model surfaces, whose normals are corrected as in ViewModelArgs.
+  bool isViewModel;
   float hitDistance;
 };
 
@@ -101,6 +103,7 @@ SssTracingResult traceSssRay(
   // Construct sss tracing result
   SssTracingResult sssTracingResult;
   sssTracingResult.hasHit = rayHitInfo.hasHit;
+  sssTracingResult.isViewModel = sssSampleSurface.isViewModel;
   sssTracingResult.hitDistance = sssTracingResult.hasHit ? rayHitInfo.hitDistance : -1.0f;
   sssTracingResult.subsurfaceMaterialIndex = sssTracingResult.hasHit ? sssOpaqueSurfaceMaterial.subsurfaceMaterialIndex : SURFACE_INDEX_INVALID;
   sssTracingResult.sssMinimalSurfaceInteraction.position = surfaceInteraction.position;
@@ -254,7 +257,15 @@ SssDiffusionProfileResult evalSssDiffusionProfile(
       minimalRayInteraction.coneRadius, viewRay.spreadAngle,
       false, opaqueSurfaceMaterialInteraction.shadingNormal).direction;
     const float lightSampleThroughput = inverseSelectionPdf / sssLightSample.solidAnglePdf;
-    const float /* n.l */ normalDotInputDirection = max(dot(sssInputDirection, sssTracingResult.normal), 0.0f);
+    float /* n.l */ normalDotInputDirection = max(dot(sssInputDirection, sssTracingResult.normal), 0.0f);
+    if (sssTracingResult.isViewModel)
+    {
+      // View-model surfaces are lit in the view-model camera's world, see ViewModelArgs.
+      // The sample's own flag decides, as the disk ray can hit another instance with the same material.
+      normalDotInputDirection = max(dot(
+        normalize(mul(cb.viewModelArgs.worldToViewModel, sssInputDirection)),
+        normalize(mul(sssTracingResult.normal, cb.viewModelArgs.viewModelToWorld))), 0.0f);
+    }
     const float3 sssBssrdf = RTXCR_EvalBssrdf(subsurfaceSample, float3(sssLightSample.radiance), float(normalDotInputDirection));
 
     // Trace Visibilty Ray

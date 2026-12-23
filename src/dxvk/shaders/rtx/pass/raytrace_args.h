@@ -129,6 +129,16 @@ struct EyeArgs {
   EyeCorrectionArgs corrections[2];
 };
 
+// The view-model camera's world and the main camera's world, linked by the view-model perspective correction.
+// View-model surfaces are lit in the view-model camera's world, because the correction stretches their normals.
+// CPU-computed matrices, consumed directly by the shader in column-vector convention.
+struct ViewModelArgs {
+  mat3 viewModelToWorld;
+  mat3 worldToViewModel;
+  // Keeps the size a multiple of 16 bytes, as C++ aligns the following members to 16 bytes and the shader does not.
+  uint2 pad0;
+};
+
 struct ShadowTerminatorArgs
 {
   uint  enableOffset;
@@ -177,6 +187,7 @@ struct RaytraceArgs {
   SharcArgs sharcArgs;
   SssArgs sssArgs;
   EyeArgs eyeArgs;
+  ViewModelArgs viewModelArgs;
   ShadowTerminatorArgs shadowTerminatorArgs;
 
   Camera renderTargetCamera;
