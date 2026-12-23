@@ -982,7 +982,25 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
       tangentNormal = unsignedOctahedralToHemisphereDirection(vec2(normalSample.xy), cb.opaqueMaterialArgs.normalIntensity);
     }
     
-    const f16mat3 tangentToWorld = transpose(worldToTangent);
+    f16mat3 tangentToWorld = transpose(worldToTangent);
+
+    // View-model normal maps are applied in the view-model camera's world, where the tangents are not stretched.
+    // The result returns to the main camera's world as a normal does, by the inverse transpose.
+    if (surface.isViewModel)
+    {
+      const mat3 worldToViewModel = cb.viewModelArgs.worldToViewModel;
+      const vec3 viewModelNormal = normalize(mul(vec3(surfaceInteraction.geometryNormal), cb.viewModelArgs.viewModelToWorld));
+
+      // The tangent keeps its direction, and the bitangent is rebuilt perpendicular to it in the view-model camera's world.
+      const vec3 viewModelTangent = normalize(mul(worldToViewModel, vec3(surfaceInteraction.geometryTangent)));
+      const vec3 bitangentDirection = mul(worldToViewModel, vec3(surfaceInteraction.geometryBitangent));
+      const vec3 viewModelBitangent = cross(viewModelNormal, viewModelTangent);
+      const mat3 worldToViewModelTangent = mat3(
+        viewModelTangent,
+        viewModelBitangent * signNotZero(dot(viewModelBitangent, bitangentDirection)),
+        viewModelNormal);
+      tangentToWorld = f16mat3(mul(transpose(worldToViewModel), transpose(worldToViewModelTangent)));
+    }
 
     normal = normalize(mul(tangentToWorld, tangentNormal));
 
