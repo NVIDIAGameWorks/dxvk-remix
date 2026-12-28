@@ -449,6 +449,15 @@ SubsurfaceMaterialInteraction subsurfaceMaterialInteractionCreate(
 
 void storeColorOverlayedWithTextureResolutionCheckersInDebugView(vec3 colorValue, uint textureIndex, SurfaceInteraction surfaceInteraction)
 {
+  // Passes that define GBUFFER_FEATURE_DEBUG_VIEW as 0 compile this out. Passes that leave it undefined keep it.
+  // Ray pipeline hit shaders are shared with debug pipelines and always keep it.
+#if defined(GBUFFER_FEATURE_DEBUG_VIEW) && !defined(RAY_PIPELINE)
+  if (!GBUFFER_FEATURE_DEBUG_VIEW)
+  {
+    return;
+  }
+#endif
+
   if (textureIndex != BINDING_INDEX_INVALID)
   {
     uint2 texDims;

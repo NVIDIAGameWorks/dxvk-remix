@@ -234,6 +234,33 @@ namespace dxvk {
     }
   }
 
+  // Returns true when both geometries have no opacity micromap, or the same one with the same triangle index buffer.
+  // The old descriptor stays valid because the BLAS pins its micromap for its lifetime.
+  static bool isSameOpacityMicromapBinding(const void* pOldNext, const void* pNewNext) {
+    if (pOldNext == nullptr && pNewNext == nullptr) {
+      return true;
+    }
+
+    if (pOldNext == nullptr || pNewNext == nullptr || !AccelManager::DynamicBlasOptions::updateWithOpacityMicromap()) {
+      return false;
+    }
+
+    const auto* pOld = static_cast<const VkAccelerationStructureTrianglesOpacityMicromapEXT*>(pOldNext);
+    const auto* pNew = static_cast<const VkAccelerationStructureTrianglesOpacityMicromapEXT*>(pNewNext);
+
+    return pOld->sType == VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_TRIANGLES_OPACITY_MICROMAP_EXT &&
+           pNew->sType == VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_TRIANGLES_OPACITY_MICROMAP_EXT &&
+           pOld->pNext == nullptr && pNew->pNext == nullptr &&
+           pOld->micromap == pNew->micromap &&
+           pOld->indexType == pNew->indexType &&
+           pOld->indexBuffer.deviceAddress == pNew->indexBuffer.deviceAddress &&
+           pOld->indexStride == pNew->indexStride &&
+           pOld->baseTriangle == pNew->baseTriangle &&
+           pOld->usageCountsCount == pNew->usageCountsCount &&
+           pOld->pUsageCounts == pNew->pUsageCounts &&
+           pOld->ppUsageCounts == pNew->ppUsageCounts;
+  }
+
   uint32_t AccelManager::getBlasCount() {
     // Should never be negative, but just in case...
     return uint32_t(std::max(g_blasCount, 0));
@@ -1303,7 +1330,7 @@ namespace dxvk {
         selectedBlas = createPooledBlas(sizeInfo.accelerationStructureSize, "BLAS Dynamic");
 
         // Pin the bound micromap for as long as this BLAS is alive.
-        // Pins change only on a new BLAS, because a changed binding forces a rebuild and UPDATE excludes micromaps.
+        // Pins change only on a new BLAS, because a changed binding forces a rebuild and UPDATE keeps only an identical binding.
         selectedBlas->opacityMicromapSourceHash = boundOpacityMicromapHash;
         if (boundOmmBuffer.ptr()) {
           selectedBlas->setBoundOmms({ std::move(boundOmmBuffer) });
@@ -2628,9 +2655,9 @@ namespace dxvk {
           return false;
         }
 
-        // An opacity micromap bound before or after the update requires a full build.
-        // Updating a BLAS that contains opacity micromaps leads to sporadic device lost errors.
-        if (oldTriangles.pNext != nullptr || newTriangles.pNext != nullptr) {
+        // An update can keep an opacity micromap only when the binding is identical.
+        // Binding or unbinding one requires a full build.
+        if (!isSameOpacityMicromapBinding(oldTriangles.pNext, newTriangles.pNext)) {
           return false;
         }
         break;

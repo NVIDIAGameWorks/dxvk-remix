@@ -53,6 +53,11 @@
 #define OPAQUE_MATERIAL_USE_POM 1
 #define WATER_SIM_SAMPLE 1
 
+// Only the debug variant keeps the debug view code.
+#ifndef GBUFFER_FEATURE_DEBUG_VIEW
+#define GBUFFER_FEATURE_DEBUG_VIEW 0
+#endif
+
 #ifdef GBUFFER_PSR
 // Note: This is done in primary rays only currently so that attenuation from volumetrics can be factored in
 // similar to how it was done previously when it was simply applied in compositing via the total virtual hit
