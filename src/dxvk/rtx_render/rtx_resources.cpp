@@ -663,7 +663,6 @@ namespace dxvk {
     // Alias resources depends on RTX Denoising and GI Options
     // TODO: We should automatically assign available resources at run-time instead of manually figure it out.
     //       There are numerous option combinations, which makes it easy to miss some. Review this part of the code if the AliasedResource WAR hazard is triggered.
-    bool isConditionalAliasingsShareSameView = true;
     static bool cachedIsRayReconstructionEnabled = RtxOptions::isRayReconstructionEnabled();
     if (RtxOptions::isRayReconstructionEnabled()) {
       // Reset aliasing for m_primaryRtxdiTemporalPosition only when the RR setting is toggled between enabled and disabled.
@@ -673,35 +672,21 @@ namespace dxvk {
       } else if (cachedIsRayReconstructionEnabled != RtxOptions::isRayReconstructionEnabled() || m_raytracingOutput.m_downscaled.primaryRtxdiTemporalPosition.empty()) {
         m_raytracingOutput.m_downscaled.primaryRtxdiTemporalPosition = AliasedResource(m_raytracingOutput.m_downscaled.primaryVirtualWorldShadingNormalPerceptualRoughnessDenoising, ctx, m_downscaledExtent, VK_FORMAT_R32_UINT, "primary rtxdi temporal position", true);
       }
-
-      if (RtxOptions::integrateIndirectMode() == IntegrateIndirectMode::NeuralRadianceCache && RtxOptions::captureDebugImage() == false) {
-        m_raytracingOutput.m_downscaled.indirectRadianceHitDistance = AliasedResource(m_raytracingOutput.m_downscaled.primaryVirtualMotionVector, ctx, compactedExtent, VK_FORMAT_R16G16B16A16_SFLOAT, "Indirect Radiance Hit Distance", true);
-
-        // m_primaryRtxdiTemporalPosition and m_primaryVirtualWorldShadingNormalPerceptualRoughnessDenoising has different format, so they have different image views
-        isConditionalAliasingsShareSameView = m_raytracingOutput.m_downscaled.indirectRadianceHitDistance.sharesTheSameView(m_raytracingOutput.m_downscaled.primaryVirtualMotionVector);
-      } else {
-        // Indirect Radiance HitT can't be aliased when using ReSTIR-GI and DLSS-RR is enabled, or debug view is enabled
-        m_raytracingOutput.m_downscaled.indirectRadianceHitDistance = AliasedResource(ctx, compactedExtent, VK_FORMAT_R16G16B16A16_SFLOAT, "Indirect Radiance Hit Distance", true);
-      }
     } else {
       // Reset aliasing for m_primaryRtxdiTemporalPosition only when the RR setting is toggled between enabled and disabled
       if (cachedIsRayReconstructionEnabled != RtxOptions::isRayReconstructionEnabled() || m_raytracingOutput.m_downscaled.primaryRtxdiTemporalPosition.empty()) {
         m_raytracingOutput.m_downscaled.primaryRtxdiTemporalPosition = AliasedResource(m_raytracingOutput.m_downscaled.primaryDepthDLSSRR, ctx, m_downscaledExtent, VK_FORMAT_R32_UINT, "primary rtxdi temporal position", true);
       }
-      // Both resources are dense, because sparse rendering requires Ray Reconstruction,
-      // so nothing in this branch is compacted.
-      m_raytracingOutput.m_downscaled.indirectRadianceHitDistance = AliasedResource(m_raytracingOutput.m_downscaled.primaryWorldShadingNormalDLSSRR, ctx, m_downscaledExtent, VK_FORMAT_R16G16B16A16_SFLOAT, "Indirect Radiance Hit Distance", true);
-
-      isConditionalAliasingsShareSameView = m_raytracingOutput.m_downscaled.indirectRadianceHitDistance.sharesTheSameView(m_raytracingOutput.m_downscaled.primaryWorldShadingNormalDLSSRR);
     }
     cachedIsRayReconstructionEnabled = RtxOptions::isRayReconstructionEnabled();
+
+    keepOrCreate(m_raytracingOutput.m_downscaled.indirectRadianceHitDistance, compactedExtent, VK_FORMAT_R16G16B16A16_SFLOAT, "Indirect Radiance Hit Distance");
 
     assert(
       (!m_rtxdiGradientResourcesAllocated ||
        (m_raytracingOutput.m_downscaled.secondaryConeRadius.sharesTheSameView(m_raytracingOutput.getCurrentRtxdiConfidence()) &&
         m_raytracingOutput.m_downscaled.rayReconstructionHitDistance.sharesTheSameView(m_raytracingOutput.getCurrentRtxdiConfidence()))) &&
       m_raytracingOutput.m_downscaled.gbufferPSRData[0].sharesTheSameView(m_raytracingOutput.getCurrentPrimaryWorldPositionWorldTriangleNormal()) &&
-      isConditionalAliasingsShareSameView &&
       "New view for an aliased resource was created on the fly. Avoid doing that or ensure it has no negative side effects.");
 
     // Only create SSS Textures when there're SSS materials in the scene
