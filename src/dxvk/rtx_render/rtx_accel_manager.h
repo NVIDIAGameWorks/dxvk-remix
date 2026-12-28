@@ -74,7 +74,7 @@ class AccelManager : public CommonDeviceObject {
     // The PooledBlas assigned to this bucket by createBlasBuffersAndInstances.
     // Stored here so the per-bucket cache can capture it after buildBlases.
     PooledBlas* assignedBlas = nullptr;
-    
+
     // Tries to add a geometry instance to the bucket. The addition is successful if either:
     //   a) the bucket is empty,
     //   b) the instance has the same mask etc. as all other instances in the bucket.
@@ -157,6 +157,13 @@ public:
     RTX_OPTION("rtx.staticBlas", uint32_t, minStaticFrames, 60, "The number of frames a mesh must go without changes to its vertices before it gets its own compact ray tracing data. A replacement mesh whose vertices have not changed since it was created skips this wait. Values below 1 count as 1.");
     RTX_OPTION("rtx.staticBlas", uint32_t, compactionBudgetMB, 32, "The maximum size in MB of the ray tracing data that one frame compacts, counting its size before compaction. The rest is compacted in later frames. Data larger than this limit is compacted alone in a frame. 0 removes the limit.");
   };
+
+  struct DynamicBlasOptions {
+    RTX_OPTION("rtx.dynamicBlas", bool, updateWithOpacityMicromap, true, "Refits animated meshes that use an opacity micromap, such as skinned characters with alpha-tested textures, instead of rebuilding their ray tracing data every frame. This lowers the GPU cost of animated meshes. Turn it off if it causes GPU crashes or missing alpha cutouts on animated meshes.");
+  };
+
+  // Returns true when a BLAS built with oldInfo can be updated in place with newInfo instead of rebuilt.
+  static bool validateUpdateMode(const VkAccelerationStructureBuildGeometryInfoKHR& oldInfo, const VkAccelerationStructureBuildGeometryInfoKHR& newInfo);
 
   // Merged BLASes: geometry that changed recently is merged apart from static geometry.
   // A merged BLAS is rebuilt whenever any of its geometry changes, so mixing the two would rebuild the static geometry with every change.
@@ -300,8 +307,6 @@ private:
   void internalBuildTlas(Rc<DxvkContext> ctx, size_t& totalScratchSize);
 
   void buildParticleSurfaceMapping(std::vector<uint32_t>& surfaceIndexMapping);
-
-  bool validateUpdateMode(const VkAccelerationStructureBuildGeometryInfoKHR& oldInfo, const VkAccelerationStructureBuildGeometryInfoKHR& newInfo);
 
   std::vector<RtInstance*> m_reorderedSurfaces;
   std::vector<uint32_t> m_reorderedSurfacesFirstIndexOffset;

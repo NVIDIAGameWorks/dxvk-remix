@@ -291,6 +291,11 @@ exe = executable('test_alpha_blend_dissolve', files('test_alpha_blend_dissolve.c
 test('test_alpha_blend_dissolve', exe, env: test_env)
 tests += exe
 
+exe = executable('test_blas_omm_update', files('test_blas_omm_update.cpp'),
+  include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_blas_omm_update', exe, env: test_env)
+tests += exe
+
 exe = executable('test_texture_factor_fade', files('test_texture_factor_fade.cpp'),
   include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_texture_factor_fade', exe, env: test_env)

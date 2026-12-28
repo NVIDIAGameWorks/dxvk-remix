@@ -389,8 +389,16 @@ float resolveVertex<T: IBasePayloadState>(
     false, kFootprintFromRayDirection, computePreviousTextureBasis);
 
   // Process user clip planes and view distance
+  // Note: The clip plane is read from the buffer after the enable check, not from surface.
+  // Otherwise the driver loads it with the rest of the surface and holds it through surface interaction creation.
 
-  if (isSurfaceClipped(surface, surfaceInteraction) && resolveVertexState.continueResolving)
+  bool isClipped = false;
+  if (surface.isClipPlaneEnabled)
+  {
+    isClipped = isPositionClipped(surfaces[uint(rayInteraction.surfaceIndex)].clipPlane, surfaceInteraction.position);
+  }
+
+  if (isClipped && resolveVertexState.continueResolving)
   {
     // Continue resolving when we hit a clipped geometry to find possible objects behind it.
     resolveVertexFinalContinue(ray, surfaceInteraction, teleport, teleportMatrix, resolveVertexState);

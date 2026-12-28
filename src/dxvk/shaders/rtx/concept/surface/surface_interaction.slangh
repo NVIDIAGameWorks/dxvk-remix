@@ -113,6 +113,13 @@ void computeAnisotropicEllipseAxes(
 
 // Surface Interaction Functions
 
+bool isPositionClipped(vec4 clipPlane, vec3 position)
+{
+  const float clipDistance = dot(clipPlane.xyz, position) + clipPlane.w;
+
+  return clipDistance < 0.0;
+}
+
 bool isSurfaceClipped(Surface surface, MinimalSurfaceInteraction surfaceInteraction)
 {
   if (!surface.isClipPlaneEnabled)
@@ -120,9 +127,7 @@ bool isSurfaceClipped(Surface surface, MinimalSurfaceInteraction surfaceInteract
     return false;
   }
 
-  const float clipDistance = dot(surface.clipPlane.xyz, surfaceInteraction.position) + surface.clipPlane.w;
-
-  return clipDistance < 0.0;
+  return isPositionClipped(surface.clipPlane, surfaceInteraction.position);
 }
 
 // <0, 1> -> <-0.5, 0.5>
@@ -382,6 +387,59 @@ SurfaceInteraction surfaceInteractionCreateImpl<let GenerateTangents : bool, let
     worldPositions[2] = mul(surface.objectToWorld, vec4(positions[2], 1.0f));
   }
 
+  // Compute motion
+  // Note: This stays next to the world positions so the unpacked object to world matrix is dead before the normal code.
+  // Note: Ignore the motion if the caller needs previous positions, we don't know it.
+
+  vec3 previousWorldPositions[3];
+  if (computePreviousTextureBasis)
+  {
+    previousWorldPositions = worldPositions;
+  }
+
+  if (ComputeMotionAndShadowTerminator && !surface.isStatic && !usePreviousPositions)
+  {
+    const vec3 objectPosition = interpolateHitAttribute(positions, bary);
+    vec3 prevPositions[3] = positions;
+
+    if (surface.previousPositionBufferIndex != BINDING_INDEX_INVALID)
+    {
+      for (uint i = 0; i < 3; i++)
+      {
+        const uint currentIndex = idx[i];
+
+        const uint previousPositionBufferIndex = surface.previousPositionBufferIndex;
+        const uint previousPositionElementIndex = (currentIndex * uint(surface.positionStride) + surface.positionOffset) / 4;
+
+        prevPositions[i].x = BUFFER_ARRAY(geometries, previousPositionBufferIndex, previousPositionElementIndex + 0);
+        prevPositions[i].y = BUFFER_ARRAY(geometries, previousPositionBufferIndex, previousPositionElementIndex + 1);
+        prevPositions[i].z = BUFFER_ARRAY(geometries, previousPositionBufferIndex, previousPositionElementIndex + 2);
+      }
+
+    }
+
+    if (computePreviousTextureBasis)
+    {
+      for (uint i = 0; i < 3; ++i)
+      {
+        previousWorldPositions[i] = mul(surface.prevObjectToWorld, vec4(prevPositions[i], 1.0f));
+      }
+    }
+    const vec3 prevObjectPosition = interpolateHitAttribute(prevPositions, bary);
+
+    // Translation and local-position deltas are formed separately so the world-sized translations cancel before rounding.
+    const vec3 translationDelta =
+      mul(surface.prevObjectToWorld, vec4(0.0f, 0.0f, 0.0f, 1.0f)) - mul(surface.objectToWorld, vec4(0.0f, 0.0f, 0.0f, 1.0f));
+    const vec3 rotatedDelta =
+      mul(surface.prevObjectToWorld, vec4(prevObjectPosition, 0.0f)) - mul(surface.objectToWorld, vec4(objectPosition, 0.0f));
+
+    surfaceInteraction.motion = translationDelta + rotatedDelta;
+  }
+  else
+  {
+    surfaceInteraction.motion = vec3(0.0);
+  }
+
   // Calculate the approximate position error in object space
   surfaceInteraction.positionError = max(
     calculatePositionError(positions[0]),
@@ -404,6 +462,110 @@ SurfaceInteraction surfaceInteractionCreateImpl<let GenerateTangents : bool, let
 
   // Update the position error because it might be larger in world space than in object space
   surfaceInteraction.positionError = max(surfaceInteraction.positionError, calculatePositionError(hitPosition));
+
+  // Compute vertex texture coordinates
+  // Note: This stays before the normal code, so the surface's texture coordinate fields and normal matrix are dead in the
+  // shadow terminator code, where register pressure peaks. The rest of the texture coordinate work follows the normals.
+
+  const bool hasTextureCoordinates =
+    surface.texcoordBufferIndex != BINDING_INDEX_INVALID || surface.texcoordGenerationMode != uint(TexGenMode::None);
+  // Note: This can be potentially extended to vec3 or vec4 if we ever want to support more than 2 texture transform elements
+  // (potentially useful for say cubemap sampling, but Remix has little use to actually render cubemaps properly outside
+  // of say sky capturing since ray traced reflections will replace most cubemap effects).
+  vec2 texcoords[3];
+
+  if (hasTextureCoordinates)
+  {
+    for (uint i = 0; i < 3; i++)
+    {
+      vec4 rawTextureCoordinate;
+
+      if (surface.texcoordGenerationMode == uint(TexGenMode::ViewPositions) ||
+          // For now, calculate texcoords for the first cascade. The texcoords for an appropriate cascade will get adjusted based on the interpolated texcoord later
+          surface.texcoordGenerationMode == uint(TexGenMode::CascadedViewPositions))
+      {
+        const float4 viewPos = mul(cb.camera.worldToView, float4(worldPositions[i], 1.f));
+
+        rawTextureCoordinate = viewPos;
+      }
+      else if (surface.texcoordGenerationMode == uint(TexGenMode::ViewNormals))
+      {
+        const uint currentIndex = idx[i];
+        const uint normalBufferIndex = surface.normalBufferIndex;
+        const uint normalElementIndex = (currentIndex * uint(surface.normalStride) + surface.normalOffset) / 4;
+
+        float3 normal;
+        normal.x = BUFFER_ARRAY(geometries, normalBufferIndex, normalElementIndex + 0);
+        normal.y = BUFFER_ARRAY(geometries, normalBufferIndex, normalElementIndex + 1);
+        normal.z = BUFFER_ARRAY(geometries, normalBufferIndex, normalElementIndex + 2);
+
+        normal = normalize(mul(surface.normalObjectToWorld, normal));
+
+        const float4 viewPos = mul(cb.camera.worldToView, float4(normal, 0.f));
+
+        // Todo: Use the full vec4 viewPos here if rawTextureCoordinate is ever expanded to be a vec4 (right
+        // now the other 2 components will never matter in our current implementation).
+        rawTextureCoordinate = viewPos;
+      }
+      else
+      {
+        const uint currentIndex = idx[i];
+        uint texcoordBufferIndex = surface.texcoordBufferIndex;
+        const uint texcoordElementIndex = (currentIndex * uint(surface.texcoordStride) + surface.texcoordOffset) / 4;
+
+        const vec2 loadedTextureCoordinate = vec2(
+          BUFFER_ARRAY(geometries, texcoordBufferIndex, texcoordElementIndex + 0),
+          BUFFER_ARRAY(geometries, texcoordBufferIndex, texcoordElementIndex + 1)
+        );
+
+        // Todo: This will likely need to load more than a vec2 of texture coordinates too if we ever support anything more complex.
+        // A value of 1 is added to every component beyond what is loaded, though it really should be a value of 0 up to the texture
+        // transform element count and 1 past that I think, check DXVK's d3d9_fixed_function.cpp for more info.
+        rawTextureCoordinate = float4(loadedTextureCoordinate, 1.0f, 1.0f);
+      }
+
+      const vec2 transformedTextureCoordinate = mul(surface.textureTransform, rawTextureCoordinate);
+
+      // Todo: Perspective division here on the proper component (as specified by the number of elements the transform is expected to output)
+      // when projective texture transforms are enabled.
+
+      // Todo: Use the full vec4 here if transformedTextureCoordinate is ever expanded to be a vec4 (right
+      // now the other 2 components will never matter in our current implementation, and this covers the
+      // 1 component case as sampling from a 1D texture will just ignore the second coordinate, though not sure
+      // what would happen with a 2D texture given only a 1D transform result...).
+      texcoords[i] = transformedTextureCoordinate;
+    }
+
+    if (computePreviousTextureBasis)
+    {
+      vec2 previousTexcoords[3] = texcoords;
+      for (uint i = 0; i < 3; ++i)
+      {
+        if (surface.texcoordGenerationMode == uint(TexGenMode::ViewPositions))
+        {
+          previousTexcoords[i] = mul(surface.textureTransform,
+            mul(cb.camera.worldToView, float4(previousWorldPositions[i], 1.0f)));
+        }
+        if (cb.eyeArgs.enableEyes && surface.isEye)
+        {
+          const EyeData eye = eyes[surface.eyeDataIndex];
+          previousTexcoords[i] = eyeCalcUvWhites(previousWorldPositions[i], eye.basisU, eye.basisV, eye.origin);
+        }
+        previousTexcoords[i] = sanitize(previousTexcoords[i], vec2(0.0f));
+        if (!surface.skipSurfaceInteractionSpritesheetAdjustment)
+        {
+          vec2 gradientX = 0.0f;
+          vec2 gradientY = 0.0f;
+          calcSpriteSheetAdjustment(previousTexcoords[i], gradientX, gradientY, cb.timeSinceStartSeconds,
+            surface.spriteSheetRows, surface.spriteSheetCols, surface.spriteSheetFPS);
+        }
+      }
+      surfaceInteraction.previousTextureBasisValid = renderTargetTextureBasis(previousWorldPositions, previousTexcoords,
+        surfaceInteraction.previousTextureDpDu, surfaceInteraction.previousTextureDpDv);
+      // Terrain cascade selection is non-affine and does not define one screen-image basis.
+      surfaceInteraction.previousTextureBasisValid &= surface.texcoordGenerationMode != uint(TexGenMode::CascadedViewPositions);
+    }
+  }
 
   // Compute various normals
 
@@ -524,157 +686,10 @@ SurfaceInteraction surfaceInteractionCreateImpl<let GenerateTangents : bool, let
     surfaceInteraction.geometryNormal = geometryNormal;
   }
 
-  vec3 previousWorldPositions[3];
-  if (computePreviousTextureBasis)
-  {
-    previousWorldPositions = worldPositions;
-  }
-
-  // Compute motion
-  // Note: Ignore the motion if the caller needs previous positions, we don't know it.
-
-  if (ComputeMotionAndShadowTerminator && !surface.isStatic && !usePreviousPositions)
-  {
-    const vec3 objectPosition = interpolateHitAttribute(positions, bary);
-    vec3 prevPositions[3] = positions;
-
-    if (surface.previousPositionBufferIndex != BINDING_INDEX_INVALID)
-    {
-      for (uint i = 0; i < 3; i++)
-      {
-        const uint currentIndex = idx[i];
-
-        const uint previousPositionBufferIndex = surface.previousPositionBufferIndex;
-        const uint previousPositionElementIndex = (currentIndex * uint(surface.positionStride) + surface.positionOffset) / 4;
-
-        prevPositions[i].x = BUFFER_ARRAY(geometries, previousPositionBufferIndex, previousPositionElementIndex + 0);
-        prevPositions[i].y = BUFFER_ARRAY(geometries, previousPositionBufferIndex, previousPositionElementIndex + 1);
-        prevPositions[i].z = BUFFER_ARRAY(geometries, previousPositionBufferIndex, previousPositionElementIndex + 2);
-      }
-
-    }
-
-    if (computePreviousTextureBasis)
-    {
-      for (uint i = 0; i < 3; ++i)
-      {
-        previousWorldPositions[i] = mul(surface.prevObjectToWorld, vec4(prevPositions[i], 1.0f));
-      }
-    }
-    const vec3 prevObjectPosition = interpolateHitAttribute(prevPositions, bary);
-
-    // Translation and local-position deltas are formed separately so the world-sized translations cancel before rounding.
-    const vec3 translationDelta =
-      mul(surface.prevObjectToWorld, vec4(0.0f, 0.0f, 0.0f, 1.0f)) - mul(surface.objectToWorld, vec4(0.0f, 0.0f, 0.0f, 1.0f));
-    const vec3 rotatedDelta =
-      mul(surface.prevObjectToWorld, vec4(prevObjectPosition, 0.0f)) - mul(surface.objectToWorld, vec4(objectPosition, 0.0f));
-
-    surfaceInteraction.motion = translationDelta + rotatedDelta;
-  }
-  else
-  {
-    surfaceInteraction.motion = vec3(0.0);
-  }
-
   // Compute texture coordinates
 
-  if (surface.texcoordBufferIndex != BINDING_INDEX_INVALID || surface.texcoordGenerationMode != uint(TexGenMode::None))
+  if (hasTextureCoordinates)
   {
-    // Note: This can be potentially extended to vec3 or vec4 if we ever want to support more than 2 texture transform elements
-    // (potentially useful for say cubemap sampling, but Remix has little use to actually render cubemaps properly outside
-    // of say sky capturing since ray traced reflections will replace most cubemap effects).
-    vec2 texcoords[3];
-
-    for (uint i = 0; i < 3; i++)
-    {
-      vec4 rawTextureCoordinate;
-
-      if (surface.texcoordGenerationMode == uint(TexGenMode::ViewPositions) ||
-          // For now, calculate texcoords for the first cascade. The texcoords for an appropriate cascade will get adjusted based on the interpolated texcoord later
-          surface.texcoordGenerationMode == uint(TexGenMode::CascadedViewPositions))
-      {
-        const float4 viewPos = mul(cb.camera.worldToView, float4(worldPositions[i], 1.f));
-
-        rawTextureCoordinate = viewPos;
-      }
-      else if (surface.texcoordGenerationMode == uint(TexGenMode::ViewNormals))
-      {
-        const uint currentIndex = idx[i];
-        const uint normalBufferIndex = surface.normalBufferIndex;
-        const uint normalElementIndex = (currentIndex * uint(surface.normalStride) + surface.normalOffset) / 4;
-
-        float3 normal;
-        normal.x = BUFFER_ARRAY(geometries, normalBufferIndex, normalElementIndex + 0);
-        normal.y = BUFFER_ARRAY(geometries, normalBufferIndex, normalElementIndex + 1);
-        normal.z = BUFFER_ARRAY(geometries, normalBufferIndex, normalElementIndex + 2);
-
-        normal = normalize(mul(surface.normalObjectToWorld, normal));
-
-        const float4 viewPos = mul(cb.camera.worldToView, float4(normal, 0.f));
-
-        // Todo: Use the full vec4 viewPos here if rawTextureCoordinate is ever expanded to be a vec4 (right
-        // now the other 2 components will never matter in our current implementation).
-        rawTextureCoordinate = viewPos;
-      }
-      else
-      {
-        const uint currentIndex = idx[i];
-        uint texcoordBufferIndex = surface.texcoordBufferIndex;
-        const uint texcoordElementIndex = (currentIndex * uint(surface.texcoordStride) + surface.texcoordOffset) / 4;
-
-        const vec2 loadedTextureCoordinate = vec2(
-          BUFFER_ARRAY(geometries, texcoordBufferIndex, texcoordElementIndex + 0),
-          BUFFER_ARRAY(geometries, texcoordBufferIndex, texcoordElementIndex + 1)
-        );
-
-        // Todo: This will likely need to load more than a vec2 of texture coordinates too if we ever support anything more complex.
-        // A value of 1 is added to every component beyond what is loaded, though it really should be a value of 0 up to the texture
-        // transform element count and 1 past that I think, check DXVK's d3d9_fixed_function.cpp for more info.
-        rawTextureCoordinate = float4(loadedTextureCoordinate, 1.0f, 1.0f);
-      }
-
-      const vec2 transformedTextureCoordinate = mul(surface.textureTransform, rawTextureCoordinate);
-
-      // Todo: Perspective division here on the proper component (as specified by the number of elements the transform is expected to output)
-      // when projective texture transforms are enabled.
-
-      // Todo: Use the full vec4 here if transformedTextureCoordinate is ever expanded to be a vec4 (right
-      // now the other 2 components will never matter in our current implementation, and this covers the
-      // 1 component case as sampling from a 1D texture will just ignore the second coordinate, though not sure
-      // what would happen with a 2D texture given only a 1D transform result...).
-      texcoords[i] = transformedTextureCoordinate;
-    }
-
-    if (computePreviousTextureBasis)
-    {
-      vec2 previousTexcoords[3] = texcoords;
-      for (uint i = 0; i < 3; ++i)
-      {
-        if (surface.texcoordGenerationMode == uint(TexGenMode::ViewPositions))
-        {
-          previousTexcoords[i] = mul(surface.textureTransform,
-            mul(cb.camera.worldToView, float4(previousWorldPositions[i], 1.0f)));
-        }
-        if (cb.eyeArgs.enableEyes && surface.isEye)
-        {
-          const EyeData eye = eyes[surface.eyeDataIndex];
-          previousTexcoords[i] = eyeCalcUvWhites(previousWorldPositions[i], eye.basisU, eye.basisV, eye.origin);
-        }
-        previousTexcoords[i] = sanitize(previousTexcoords[i], vec2(0.0f));
-        if (!surface.skipSurfaceInteractionSpritesheetAdjustment)
-        {
-          vec2 gradientX = 0.0f;
-          vec2 gradientY = 0.0f;
-          calcSpriteSheetAdjustment(previousTexcoords[i], gradientX, gradientY, cb.timeSinceStartSeconds,
-            surface.spriteSheetRows, surface.spriteSheetCols, surface.spriteSheetFPS);
-        }
-      }
-      surfaceInteraction.previousTextureBasisValid = renderTargetTextureBasis(previousWorldPositions, previousTexcoords,
-        surfaceInteraction.previousTextureDpDu, surfaceInteraction.previousTextureDpDv);
-      // Terrain cascade selection is non-affine and does not define one screen-image basis.
-      surfaceInteraction.previousTextureBasisValid &= surface.texcoordGenerationMode != uint(TexGenMode::CascadedViewPositions);
-    }
-
     const vec2 interpolatedTextureCoordinates = interpolateHitAttribute(texcoords, bary);
     // Note: This is done due to input data from source applications potentially containing NaNs/Infs and thus needing to be sanitized before being
     // used in Remix. This is done here rather than earlier when texture coordinates are read from the buffer to only sanitize once rather than for
