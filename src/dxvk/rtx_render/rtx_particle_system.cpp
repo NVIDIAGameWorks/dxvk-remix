@@ -63,6 +63,8 @@ namespace dxvk {
         END_PARAMETER()
     };
 
+    PREWARM_SHADER_PIPELINE(ParticleSystemSpawn);
+
     class ParticleSystemBuildSpawnDistribution : public ManagedShader {
       SHADER_SOURCE(ParticleSystemBuildSpawnDistribution, VK_SHADER_STAGE_COMPUTE_BIT, particle_system_build_spawn_distribution)
 
@@ -74,6 +76,8 @@ namespace dxvk {
         RW_STRUCTURED_BUFFER(PARTICLE_SYSTEM_BINDING_SPAWN_DISTRIBUTION_OUTPUT)
         END_PARAMETER()
     };
+
+    PREWARM_SHADER_PIPELINE(ParticleSystemBuildSpawnDistribution);
 
     class ParticleSystemEvolve : public ManagedShader {
       SHADER_SOURCE(ParticleSystemEvolve, VK_SHADER_STAGE_COMPUTE_BIT, particle_system_evolve)
@@ -94,6 +98,8 @@ namespace dxvk {
         END_PARAMETER()
     };
 
+    PREWARM_SHADER_PIPELINE(ParticleSystemEvolve);
+
     class ParticleSystemGenerateGeometry : public ManagedShader {
       SHADER_SOURCE(ParticleSystemGenerateGeometry, VK_SHADER_STAGE_COMPUTE_BIT, particle_system_generate_geometry)
 
@@ -112,6 +118,8 @@ namespace dxvk {
         RW_STRUCTURED_BUFFER(PARTICLE_SYSTEM_BINDING_OBJECT_PICKING_OUTPUT)
         END_PARAMETER()
     };
+
+    PREWARM_SHADER_PIPELINE(ParticleSystemGenerateGeometry);
 
     class ParticleSystemPopulateObjectPicking : public ManagedShader {
       SHADER_SOURCE(ParticleSystemPopulateObjectPicking, VK_SHADER_STAGE_COMPUTE_BIT, particle_system_populate_object_picking)
