@@ -46,6 +46,8 @@ namespace dxvk {
       END_PARAMETER()
     };
 
+    PREWARM_SHADER_PIPELINE(PointInstancerCullingShader);
+
     // Grows the buffer in 512 KB steps to fit the size; it never shrinks. True for a new buffer.
     bool fitBuffer(const Rc<DxvkDevice>& device, Rc<DxvkBuffer>& buffer, size_t size, const char* name) {
       if (buffer.ptr() != nullptr && buffer->info().size >= size) {
