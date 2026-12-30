@@ -92,7 +92,9 @@ initialiazation, resource registration (meshes, materials, lights), and submitti
 
     * Initialization writes only the part of `remixapi_Interface` that the target app's version knows.
 
-    * The version in `remixapi_InitializeLibraryInfo` is process-global, so the most recent initialization wins.
+    * Each `remixapi_Interface` keeps the version it was initialized with. Several apps or plugins built against different patch versions can share a process, and each one's structs are read with its own version.
+      The runtime wraps every function in `remixapi_Interface` with `remixapi_version::withClientVersion`, which sets the caller's version for the duration of the call.
+      Code that reads a versioned field gets it from `remixapi_version::getCallerVersion()`, and must do so on the calling thread, before handing work to the render thread.
 
     </details>
 

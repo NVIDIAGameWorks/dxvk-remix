@@ -226,6 +226,12 @@ namespace dxvk {
       return Future<AxisAlignedBoundingBox>();
     }
 
+    // The loops below read three floats per vertex.
+    const VkFormat positionFormat = geoData.positionBuffer.vertexFormat();
+    if (positionFormat != VK_FORMAT_R32G32B32_SFLOAT && positionFormat != VK_FORMAT_R32G32B32A32_SFLOAT) {
+      return Future<AxisAlignedBoundingBox>();
+    }
+
     const void* pVertexData = geoData.positionBuffer.mapPtr((size_t)geoData.positionBuffer.offsetFromSlice());
     const uint32_t vertexCount = geoData.vertexCount;
     const size_t vertexStride = geoData.positionBuffer.stride();

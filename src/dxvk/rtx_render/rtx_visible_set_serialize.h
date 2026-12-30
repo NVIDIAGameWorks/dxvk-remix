@@ -212,27 +212,6 @@ namespace dxvk {
     return true;
   }
 
-  // Bounds a GPU-skinned draw by the union of its bind-pose box under each of its bones.
-  // Skinning blends a vertex's positions under its bones with weights that sum to one,
-  // so every skinned vertex lies inside that union.
-  // Returns an invalid box when bindBox is invalid or there are no bones.
-  inline AxisAlignedBoundingBox skinBoundingBox(const AxisAlignedBoundingBox& bindBox,
-                                                const Matrix4* pBones, size_t boneCount) {
-    AxisAlignedBoundingBox skinned;
-    if (!bindBox.isValid()) {
-      return skinned;
-    }
-    const Vector3& mn = bindBox.minPos;
-    const Vector3& mx = bindBox.maxPos;
-    for (size_t b = 0; b < boneCount; ++b) {
-      for (int i = 0; i < 8; ++i) {
-        const Vector3 p = (pBones[b] * Vector4((i & 1) ? mx.x : mn.x, (i & 2) ? mx.y : mn.y, (i & 4) ? mx.z : mn.z, 1.f)).xyz();
-        skinned.unionWith(AxisAlignedBoundingBox { p, p });
-      }
-    }
-    return skinned;
-  }
-
   // Holds the position of one camera that was valid on the snapshot's frame.
   struct VisibleSetCamera {
     const char* pName = "";

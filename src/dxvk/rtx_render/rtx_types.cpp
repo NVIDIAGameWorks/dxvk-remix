@@ -324,6 +324,21 @@ namespace dxvk {
     return true;
   }
 
+  AxisAlignedBoundingBox DrawCallState::calcPosedBoundingBox() const {
+    // The conditions match the ones under which SceneManager dispatches skinning.
+    // The bone range is the one boneHash covers, because matrices below minBoneIndex are not the draw's bones.
+    const SkinningData& skinning = getSkinningState();
+    const RasterGeometry& geometry = getGeometryData();
+    const bool isGpuSkinned = skinning.numBones > skinning.minBoneIndex &&
+                              skinning.numBones <= skinning.pBoneMatrices.size() &&
+                              geometry.numBonesPerVertex > 0 &&
+                              geometry.blendWeightBuffer.defined();
+    return isGpuSkinned
+      ? skinBoundingBox(geometry.boundingBox, skinning.pBoneMatrices.data() + skinning.minBoneIndex,
+                        skinning.numBones - skinning.minBoneIndex)
+      : geometry.boundingBox;
+  }
+
   void DrawCallState::finalizeGeometryBoundingBox() {
     if (geometryData.futureBoundingBox.valid())
       geometryData.boundingBox = geometryData.futureBoundingBox.get();

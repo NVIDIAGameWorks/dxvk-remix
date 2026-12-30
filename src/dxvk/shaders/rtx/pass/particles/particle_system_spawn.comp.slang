@@ -46,6 +46,9 @@ StructuredBuffer<float> SpawnDistribution;
 layout(binding = PARTICLE_SYSTEM_BINDING_PARTICLES_BUFFER_INPUT_OUTPUT)
 RWStructuredBuffer<GpuParticle> Particles;
 
+layout(binding = PARTICLE_SYSTEM_BINDING_THINNING_SCALES_OUTPUT)
+RWStructuredBuffer<float16_t> ThinningScales;
+
 
 f16vec3 sampleDirectionInCone(f16vec3 axis, float cosConeHalfAngle, float2 rndUV)
 {
@@ -237,5 +240,6 @@ void main(uint2 threadIdx : SV_DispatchThreadID)
   {
     const GpuParticle particle = respawn(particleIdx, spawnCtxIdx, particleSystem);
     Particles[particleIdx] = particle;
+    ThinningScales[particleIdx] = float16_t(SpawnContexts[spawnCtxIdx].thinningScale);
   }
 }

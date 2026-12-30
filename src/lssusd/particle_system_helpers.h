@@ -45,6 +45,7 @@
 #include <pxr/usd/usd/schemaRegistry.h>
 #include "usd_include_end.h"
 #include "../../public/include/remix/remix_c.h"
+#include "../dxvk/rtx_render/rtx_particle_thinning.h"
 #include "../dxvk/shaders/rtx/pass/particles/particle_system_enums.h"
 
 #define LIST_PARTICLE_SCREEN_SIZE_PROPERTIES(FLOAT) \
@@ -52,8 +53,12 @@
   FLOAT(maxScreenSize, 0.0f) \
   FLOAT(screenSizeCoverage, 1.0f)
 
+#define LIST_PARTICLE_THINNING_PROPERTIES(FLOAT) \
+  FLOAT(thinBelowScreenSize, dxvk::kParticleThinningDefaultScreenSize) \
+  FLOAT(maxThinningScale, dxvk::kParticleThinningDefaultMaxScale)
+
 namespace lss {
-  inline constexpr std::size_t kParticleSystemSchemaPropertyCount = 136;
+  inline constexpr std::size_t kParticleSystemSchemaPropertyCount = 138;
 
   template<typename TDest, typename TSrc>
   inline TDest AssignFromPrimvar(const TSrc& src) {

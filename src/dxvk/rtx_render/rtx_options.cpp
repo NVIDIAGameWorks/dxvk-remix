@@ -623,7 +623,8 @@ namespace dxvk {
            TerrainBaker::needsTerrainBaking() ||
            enableAlwaysCalculateAABB() ||
            NeeCachePass::enable() ||
-           VisibleSetExporter::enable();
+           VisibleSetExporter::enable() ||
+           (RtxParticleSystemManager::enable() && RtxParticleSystemManager::enableThinning());
   }
 
   void RtxOptions::resolveTransparencyThresholdOnChange(DxvkDevice* device) {

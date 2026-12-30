@@ -720,6 +720,8 @@ namespace remix {
       spriteSheetMode = 0;
       collisionMode = 0;
       randomFlipAxis = 0;
+      thinBelowScreenSize = 3.f;
+      maxThinningScale = 4.f;
     }
   };
 

@@ -25,6 +25,9 @@
 #include "rtx/utility/shader_types.h"
 #include "particle_system_enums.h"
 
+#ifdef __cplusplus
+#include "../../../../rtx_render/rtx_particle_thinning.h"
+#endif
 
 enum class ParticleAnimationDataRows {
   MinColor = 0,
@@ -61,7 +64,7 @@ struct GpuSpawnContext {
   uint16_t spawnMeshIndexIdx;
   uint16_t spawnMeshTexcoordsIdx;
   uint emitterObjectPickingValue;
-  uint pad0;
+  float thinningScale;
   uint pad1;
   uint pad2;
 
@@ -158,7 +161,11 @@ struct RtxParticleSystemDesc : GpuParticleSystemDesc {
   std::vector<float> minRotationSpeed;
   std::vector<float> maxRotationSpeed;
 
-  RtxParticleSystemDesc() 
+  // Spawning reads these per emitter, so emitters that differ only in thinning share a particle system.
+  float thinBelowScreenSize = dxvk::kParticleThinningDefaultScreenSize;
+  float maxThinningScale = dxvk::kParticleThinningDefaultMaxScale;
+
+  RtxParticleSystemDesc()
     : GpuParticleSystemDesc{}
   {
     attractorPosition = {0.0f, 0.0f, 0.0f};

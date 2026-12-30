@@ -72,6 +72,8 @@ namespace {
       "primvars:particle:minScreenSize",
       "primvars:particle:maxScreenSize",
       "primvars:particle:screenSizeCoverage",
+      "primvars:particle:thinBelowScreenSize",
+      "primvars:particle:maxThinningScale",
       "primvars:particle:collisionThickness",
       "primvars:particle:collisionRestitution",
       "primvars:particle:initialRotationDeviationDegrees",
@@ -227,6 +229,32 @@ namespace {
         || invalidValueDestination != 0.75f) {
       std::cerr << "A nonnumeric screen-size value must not overwrite the existing value.\n";
       return false;
+    }
+    return true;
+  }
+
+  bool testThinningSchemaDefaults(const pxr::UsdPrimDefinition& definition) {
+    struct ExpectedProperty {
+      const char* name;
+      const char* displayName;
+      float fallback;
+    };
+    const ExpectedProperty expected[] = {
+      { "thinBelowScreenSize", "Thin Below Screen Size (Pixels)", dxvk::kParticleThinningDefaultScreenSize },
+      { "maxThinningScale", "Max Thinning Scale", dxvk::kParticleThinningDefaultMaxScale },
+    };
+    for (const auto& property : expected) {
+      const pxr::TfToken name(std::string("primvars:particle:") + property.name);
+      float fallback = -1.f;
+      std::string group;
+      std::string displayName;
+      if (!definition.GetAttributeFallbackValue(name, &fallback) || fallback != property.fallback
+          || !definition.GetPropertyMetadata(name, pxr::TfToken("displayGroup"), &group) || group != "Visual"
+          || !definition.GetPropertyMetadata(name, pxr::TfToken("displayName"), &displayName) || displayName != property.displayName) {
+        std::cerr << "Thinning schema fallback must match the runtime default, with Visual Properties metadata: " << name
+          << ", fallback=" << fallback << ", group=" << group << ", displayName=" << displayName << "\n";
+        return false;
+      }
     }
     return true;
   }
@@ -387,5 +415,6 @@ int main(int argc, char* argv[]) {
     return -1;
   }
   return testScreenSizeSchemaAndAuthoredValues(*primDef, schemaLayer)
+    && testThinningSchemaDefaults(*primDef)
     && testMaskSchemaAndAuthoredValues(*primDef) ? 0 : -1;
 }

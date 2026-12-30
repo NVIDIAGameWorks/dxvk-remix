@@ -60,6 +60,7 @@ namespace dxvk {
       uint32_t particleOffset;
       uint32_t particleMapOffset;
       uint32_t emitterObjectPickingValue;
+      float thinningScale = 1.f;
     };
 
     static const RtInstance* resolveSpawnInstance(const SpawnContext& spawn, const std::vector<RtInstance*>& instances,
@@ -90,6 +91,8 @@ namespace dxvk {
     struct ParticleSystem {
     private:
       Rc<DxvkBuffer> m_particles;
+      // Holds each particle's half-precision thinning size multiplier, written when it spawns.
+      Rc<DxvkBuffer> m_thinningScales;
       Rc<DxvkBuffer> m_spawnContextParticleMapBuffer;
       Rc<DxvkBuffer> m_vb;
       Rc<DxvkBuffer> m_ib;
@@ -112,6 +115,8 @@ namespace dxvk {
       const bool isExternalDraw;
 
       uint64_t lastSpawnTimeMs;
+      // Keeps the system alive while an emitter is drawn, even when thinning leaves it no births for a while.
+      uint64_t lastEmitterDrawTimeMs;
 
       GpuParticleSystem context;
 
@@ -133,6 +138,9 @@ namespace dxvk {
 
       uint32_t generationIdx = 0;
 
+      // Longest edge any particle reaches during its life, in authored centimeters.
+      float maxParticleSize = 0.f;
+
       ParticleSystem() = delete;
       ParticleSystem(const RtxParticleSystemDesc& desc, const MaterialData& matData, const LegacyMaterialData& legacyMatData, const CategoryFlags& cats, const bool isExternal, const uint32_t seed);
 
@@ -150,6 +158,10 @@ namespace dxvk {
 
       const Rc<DxvkBuffer>& getParticlesBuffer() const {
         return m_particles;
+      }
+
+      const Rc<DxvkBuffer>& getThinningScalesBuffer() const {
+        return m_thinningScales;
       }
 
       const Rc<DxvkBuffer>& getSpawnContextMappingBuffer() const {
@@ -237,6 +249,8 @@ namespace dxvk {
     RTX_OPTION("rtx.particles", bool, enable, true, "Enables particle simulation and rendering.");
     RTX_OPTION("rtx.particles", bool, enableSpawning, true, "Controls whether or not any particle system can currently spawn new particles.");
     RTX_OPTION("rtx.particles", float, timeScale, 1.f, "Time modifier, can be used to slow/speed up time.");
+    RTX_OPTION("rtx.particles", bool, enableThinning, true, "Thins out emitters that are far from every camera, spawning fewer, larger particles while keeping a similar on-screen density. This lowers the simulation and acceleration structure cost of distant effects. Each particle system sets its own threshold with particle:thinBelowScreenSize. See documentation/particle-thinning.md.");
+    RTX_OPTION_ARGS("rtx.particles", float, thinBelowScreenSizeScale, 1.f, "Multiplies every particle system's thinBelowScreenSize. Higher values thin distant emitters sooner, which improves performance but makes distant effects coarser. 0 disables particle thinning.", args.minValue = 0.f);
 
     RTX_OPTION("rtx.particles", bool, enableDiscontinuityGuard, false, "ON: when an emitter's one-frame motion deviates from a moving average of its recent velocity (swap / teleport / loop restart), collapse the spawn prev transform to the current one to kill the spawn ghost trail. This may fix bugs where particles seems to blur across large distances for one frame. Option may be removed when instance tracking becomes more reliable.");
     RTX_OPTION_ARGS("rtx.particles", float, discontinuityFactor, 3.0f, "Multiplier on an emitter's recent velocity (plus the floor) above which a one-frame deviation is treated as a discontinuity (swap / teleport), collapsing the spawn context's prev transform to the current one. Higher = more tolerant before snapping. Only used when rtx.particles.enableDiscontinuityGuard is ON.", args.minValue = 1.0f);
@@ -313,7 +327,10 @@ namespace dxvk {
 
     bool fetchParticleSystem(DxvkContext* ctx, const DrawCallState& drawCallState, RtxParticleSystemDesc desc, const MaterialData& renderMaterialData, ParticleSystem** materialSystem);
 
-    static uint32_t getNumberOfParticlesToSpawn(ParticleSystem* materialSystem, const DrawCallState& drawCallState);
+    // Returns the fraction of an emitter's births to keep, from its distance to the frame's cameras.
+    float calcThinningSpawnFraction(const RtxParticleSystemDesc& desc, const ParticleSystem& particleSystem, const RtInstance& instance) const;
+
+    static uint32_t getNumberOfParticlesToSpawn(ParticleSystem* materialSystem, const DrawCallState& drawCallState, float spawnFraction);
 
   public:
     RtxParticleSystemManager(DxvkDevice* device);

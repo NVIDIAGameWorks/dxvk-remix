@@ -75,7 +75,7 @@
 
 #define REMIXAPI_VERSION_MAJOR 0
 #define REMIXAPI_VERSION_MINOR 7
-#define REMIXAPI_VERSION_PATCH 6
+#define REMIXAPI_VERSION_PATCH 7
 
 
 // External
@@ -761,6 +761,11 @@ extern "C" {
     uint8_t             spriteSheetMode;
     uint8_t             collisionMode;
     uint8_t             randomFlipAxis;
+    // Distant emitters spawn fewer, larger particles. See documentation/particle-thinning.md.
+    // Internal render-resolution pixels. Zero disables thinning for the emitter. (0.7.7)
+    float               thinBelowScreenSize;
+    // Largest particle size multiplier. Values of 1 or less disable thinning, and values above 32 act as 32. (0.7.7)
+    float               maxThinningScale;
   } remixapi_InstanceInfoParticleSystemEXT;
 
   typedef enum remixapi_ParticleSpawnDistribution {

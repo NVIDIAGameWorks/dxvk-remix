@@ -88,7 +88,6 @@ namespace dxvk {
 }
 
 namespace {
-  uint64_t s_apiVersion{ 0 };
   IDirect3D9Ex* s_dxvkD3D9 { nullptr };
   dxvk::D3D9DeviceEx* s_dxvkDevice { nullptr };
   dxvk::mutex s_mutex {};
@@ -262,7 +261,7 @@ namespace {
           extSubsurface ? extSubsurface->subsurfaceTransmittanceTexture : nullptr,
           extSubsurface ? extSubsurface->subsurfaceThicknessTexture : nullptr,
           extSubsurface ? extSubsurface->subsurfaceSingleScatteringAlbedoTexture : nullptr,
-          (s_apiVersion >= REMIXAPI_VERSION_MAKE(0, 5, 1) && extSubsurface) ? extSubsurface->subsurfaceRadiusTexture : nullptr,
+          (remixapi_version::getCallerVersion() >= REMIXAPI_VERSION_MAKE(0, 5, 1) && extSubsurface) ? extSubsurface->subsurfaceRadiusTexture : nullptr,
         };
       }
       if (auto extTranslucent = pnext::find<remixapi_MaterialInfoTranslucentEXT>(&info)) {
@@ -462,7 +461,7 @@ namespace {
           static_cast<AlphaTestType>(extOpaque->alphaTestType),
           extOpaque->alphaReferenceValue,
           extOpaque->displaceIn,
-          (s_apiVersion >= REMIXAPI_VERSION_MAKE(0, 4, 2)) ? extOpaque->displaceOut : 0.f,
+          (remixapi_version::getCallerVersion() >= REMIXAPI_VERSION_MAKE(0, 4, 2)) ? extOpaque->displaceOut : 0.f,
           extSubsurface ? tovec3(extSubsurface->subsurfaceTransmittanceColor) : Vector3{ 0.5f, 0.5f, 0.5f },
           extSubsurface ? extSubsurface->subsurfaceMeasurementDistance : 0.f,
           extSubsurface ? tovec3(extSubsurface->subsurfaceSingleScatteringAlbedo) : Vector3{ 0.5f, 0.5f, 0.5f },
@@ -688,7 +687,7 @@ namespace {
     std::optional<RtLight> toRtLight(const remixapi_LightInfo& info) {
       std::optional<RtLight> rtLight = toRtLightShape(info);
       if (rtLight.has_value()) {
-        const remixapi_LightInfoFlags flags = remixapi_version::clientLightInfoFlags(info, s_apiVersion);
+        const remixapi_LightInfoFlags flags = remixapi_version::clientLightInfoFlags(info, remixapi_version::getCallerVersion());
 
         uint32_t shadowExcludedRayMask = 0;
         if (flags & REMIXAPI_LIGHT_INFO_FLAG_BIT_NO_PLAYER_MODEL_SHADOW) {
@@ -802,6 +801,7 @@ namespace {
       desc.billboardType = static_cast<ParticleBillboardType>(info.billboardType);
       desc.spriteSheetMode = ParticleSpriteSheetMode::UseMaterialSpriteSheet;
       desc.randomFlipAxis = ParticleRandomFlipAxis::None;
+      desc.thinBelowScreenSize = 0.f;
 
       return desc;
     }
@@ -850,6 +850,12 @@ namespace {
       desc.restrictVelocityX = static_cast<uint8_t>(info.restrictVelocityX);
       desc.restrictVelocityY = static_cast<uint8_t>(info.restrictVelocityY);
       desc.restrictVelocityZ = static_cast<uint8_t>(info.restrictVelocityZ);
+      if (remixapi_version::clientHasParticleThinning(remixapi_version::getCallerVersion())) {
+        desc.thinBelowScreenSize = info.thinBelowScreenSize;
+        desc.maxThinningScale = info.maxThinningScale;
+      } else {
+        desc.thinBelowScreenSize = 0.f;
+      }
 
       return desc;
     }
@@ -907,7 +913,7 @@ std::unique_ptr<dxvk::ExternalDrawState> dxvk::RemixAPIPrivateAccessor::toRtDraw
     prototype.materialData.textureAlphaArg2Source = (RtTextureArgSource) extBlend->textureAlphaArg2Source;
     prototype.materialData.tFactor = extBlend->tFactor;
     prototype.materialData.isTextureFactorBlend = extBlend->isTextureFactorBlend;
-    prototype.materialData.isVertexColorBakedLighting = (s_apiVersion >= REMIXAPI_VERSION_MAKE(0, 5, 2)) ? extBlend->isVertexColorBakedLighting : RtxOptions::vertexColorIsBakedLighting();
+    prototype.materialData.isVertexColorBakedLighting = (remixapi_version::getCallerVersion() >= REMIXAPI_VERSION_MAKE(0, 5, 2)) ? extBlend->isVertexColorBakedLighting : RtxOptions::vertexColorIsBakedLighting();
     prototype.materialData.blendMode.colorSrcFactor = (VkBlendFactor) extBlend->srcColorBlendFactor;
     prototype.materialData.blendMode.colorDstFactor = (VkBlendFactor) extBlend->dstColorBlendFactor;
     prototype.materialData.blendMode.colorBlendOp = (VkBlendOp) extBlend->colorBlendOp;
@@ -976,7 +982,7 @@ namespace {
       return std::nullopt;
     }
     remixapi_InstanceInfoBlendEXT blend {};
-    if (s_apiVersion >= REMIXAPI_VERSION_MAKE(0, 5, 2)) {
+    if (remixapi_version::getCallerVersion() >= REMIXAPI_VERSION_MAKE(0, 5, 2)) {
       blend = *source;
     } else {
       std::memcpy(&blend, source, offsetof(remixapi_InstanceInfoBlendEXT, isVertexColorBakedLighting));
@@ -1571,6 +1577,11 @@ namespace {
     }
 
     auto dst = dxvk::RasterGeometry {};
+    for (size_t vertexIndex = 0; vertexIndex < src.vertices_count; ++vertexIndex) {
+      const float* position = src.vertices_values[vertexIndex].position;
+      const dxvk::Vector3 point { position[0], position[1], position[2] };
+      dst.boundingBox.unionWith(dxvk::AxisAlignedBoundingBox { point, point });
+    }
     dst.externalMaterial = src.material;
     dst.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     dst.cullMode = VK_CULL_MODE_NONE; // this will be overwritten by the instance info at draw time
@@ -1605,15 +1616,12 @@ namespace {
     return dst;
   }
 
-  // Unlike the hash-keyed path, the GPU-resident scene rejects meshes without surfaces.
+  // The caller validates the surfaces.
   remixapi_ErrorCode createGpuResidentMesh(
     dxvk::D3D9DeviceEx* remixDevice,
     dxvk::GpuResidentScene& scene,
     const remixapi_MeshInfo& info,
     remixapi_MeshHandle* out_handle) {
-    if (info.surfaces_count == 0 || info.surfaces_values == nullptr) {
-      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
-    }
     std::vector<dxvk::RasterGeometry> surfaces;
     surfaces.reserve(info.surfaces_count);
     for (size_t i = 0; i < info.surfaces_count; i++) {
@@ -1658,9 +1666,6 @@ namespace {
     if (!out_handle || !info || info->sType != REMIXAPI_STRUCT_TYPE_MESH_INFO) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
-    if (dxvk::GpuResidentScene* scene = tryGpuResidentScene(remixDevice)) {
-      return createGpuResidentMesh(remixDevice, *scene, *info, out_handle);
-    }
     if (info->surfaces_count == 0 || info->surfaces_values == nullptr) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
@@ -1668,6 +1673,9 @@ namespace {
       if (!validateSurface(info->surfaces_values[i])) {
         return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
       }
+    }
+    if (dxvk::GpuResidentScene* scene = tryGpuResidentScene(remixDevice)) {
+      return createGpuResidentMesh(remixDevice, *scene, *info, out_handle);
     }
 
     auto allocatedSurfaces = std::vector<dxvk::RasterGeometry> {};
@@ -1807,7 +1815,7 @@ namespace {
     disturbance.position = dxvk::Vector3(info->position.x, info->position.y, info->position.z);
     disturbance.radius = std::max(info->radius, 0.f);
     disturbance.strength = info->strength;
-    const bool hasFlags = remixapi_version::clientHasWaterDisturbanceFlags(s_apiVersion);
+    const bool hasFlags = remixapi_version::clientHasWaterDisturbanceFlags(remixapi_version::getCallerVersion());
     disturbance.clearStrength = hasFlags && (info->flags & REMIXAPI_WATER_DISTURBANCE_BIT_SLUDGE_CLEAR_ENABLED)
       ? info->sludgeClearStrength
       : std::abs(info->strength);
@@ -1857,6 +1865,13 @@ namespace {
       if (uint32_t(mask->maskSource) > REMIXAPI_PARTICLE_SPAWN_MASK_SOURCE_ALPHA_TIMES_LUMINANCE
           || uint32_t(mask->maskResponse) > REMIXAPI_PARTICLE_SPAWN_MASK_RESPONSE_CUTOUT
           || !std::isfinite(mask->maskThreshold) || mask->maskThreshold < 0.f || mask->maskThreshold > 1.f) {
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+    }
+
+    if (auto particles = pnext::find<remixapi_InstanceInfoParticleSystemEXT>(info)) {
+      if (remixapi_version::clientHasParticleThinning(remixapi_version::getCallerVersion()) && (!std::isfinite(particles->thinBelowScreenSize) || particles->thinBelowScreenSize < 0.f
+          || !std::isfinite(particles->maxThinningScale) || particles->maxThinningScale < 0.f)) {
         return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
       }
     }
@@ -2922,51 +2937,51 @@ extern "C"
     if (!isVersionCompatible(info->version)) {
       return REMIXAPI_ERROR_CODE_INCOMPATIBLE_VERSION;
     }
-    // The version is process-global, so the most recent initialize wins.
-    s_apiVersion = info->version;
-
+    // Each function carries the client's version, which the versioned fields are read by.
     auto interf = remixapi_Interface {};
-    {
-      interf.Startup = remixapi_Startup;
-      interf.Shutdown = remixapi_Shutdown;
-      interf.Present = remixapi_Present;
-      interf.CreateMaterial = remixapi_CreateMaterial;
-      interf.DestroyMaterial = remixapi_DestroyMaterial;
-      interf.CreateMesh = remixapi_CreateMesh;
-      interf.DestroyMesh = remixapi_DestroyMesh;
-      interf.SetupCamera = remixapi_SetupCamera;
-      interf.SetCameraMediumMaterial = remixapi_SetCameraMediumMaterial;
-      interf.SetWaterSim = remixapi_SetWaterSim;
-      interf.AddWaterDisturbance = remixapi_AddWaterDisturbance;
-      interf.DrawInstance = remixapi_DrawInstance;
-      interf.CreateLight = remixapi_CreateLight;
-      interf.DestroyLight = remixapi_DestroyLight;
-      interf.DrawLightInstance = remixapi_DrawLightInstance;
-      interf.SetConfigVariable = remixapi_SetConfigVariable;
-      interf.dxvk_CreateD3D9 = remixapi_dxvk_CreateD3D9_legacy;
-      interf.dxvk_RegisterD3D9Device = remixapi_dxvk_RegisterD3D9Device;
-      interf.dxvk_GetExternalSwapchain = remixapi_dxvk_GetExternalSwapchain;
-      interf.dxvk_GetVkImage = remixapi_dxvk_GetVkImage;
-      interf.dxvk_CopyRenderingOutput = remixapi_dxvk_CopyRenderingOutput;
-      interf.dxvk_SetDefaultOutput = remixapi_dxvk_SetDefaultOutput;
-      interf.pick_RequestObjectPicking = remixapi_pick_RequestObjectPicking;
-      interf.pick_HighlightObjects = remixapi_pick_HighlightObjects;
-      interf.SceneInstanceAdd = remixapi_SceneInstanceAdd;
-      interf.SceneInstanceUpdate = remixapi_SceneInstanceUpdate;
-      interf.SceneInstanceRemove = remixapi_SceneInstanceRemove;
-      interf.UpdateMaterial = remixapi_UpdateMaterial;
-      interf.SceneLightAdd = remixapi_SceneLightAdd;
-      interf.SceneLightUpdate = remixapi_SceneLightUpdate;
-      interf.SceneLightRemove = remixapi_SceneLightRemove;
-      interf.CreateTextureFromFile = remixapi_CreateTextureFromFile;
-      interf.DestroyTexture = remixapi_DestroyTexture;
-      interf.AcquireConfigLayer = remixapi_AcquireConfigLayer;
-      interf.SetConfigLayerBlending = remixapi_SetConfigLayerBlending;
-      interf.ReleaseConfigLayer = remixapi_ReleaseConfigLayer;
-      interf.CreateTextureFromMemory = remixapi_CreateTextureFromMemory;
-      interf.UpdateTextureFromMemory = remixapi_UpdateTextureFromMemory;
-      interf.GetConfigVariableResolved = remixapi_GetConfigVariableResolved;
-    }
+    remixapi_version::visitClientVersion(info->version, [&interf](auto clientVersion) {
+      constexpr uint64_t v = decltype(clientVersion)::value;
+      using remixapi_version::withClientVersion;
+      interf.Startup = withClientVersion<v, remixapi_Startup>;
+      interf.Shutdown = withClientVersion<v, remixapi_Shutdown>;
+      interf.Present = withClientVersion<v, remixapi_Present>;
+      interf.CreateMaterial = withClientVersion<v, remixapi_CreateMaterial>;
+      interf.DestroyMaterial = withClientVersion<v, remixapi_DestroyMaterial>;
+      interf.CreateMesh = withClientVersion<v, remixapi_CreateMesh>;
+      interf.DestroyMesh = withClientVersion<v, remixapi_DestroyMesh>;
+      interf.SetupCamera = withClientVersion<v, remixapi_SetupCamera>;
+      interf.SetCameraMediumMaterial = withClientVersion<v, remixapi_SetCameraMediumMaterial>;
+      interf.SetWaterSim = withClientVersion<v, remixapi_SetWaterSim>;
+      interf.AddWaterDisturbance = withClientVersion<v, remixapi_AddWaterDisturbance>;
+      interf.DrawInstance = withClientVersion<v, remixapi_DrawInstance>;
+      interf.CreateLight = withClientVersion<v, remixapi_CreateLight>;
+      interf.DestroyLight = withClientVersion<v, remixapi_DestroyLight>;
+      interf.DrawLightInstance = withClientVersion<v, remixapi_DrawLightInstance>;
+      interf.SetConfigVariable = withClientVersion<v, remixapi_SetConfigVariable>;
+      interf.dxvk_CreateD3D9 = withClientVersion<v, remixapi_dxvk_CreateD3D9_legacy>;
+      interf.dxvk_RegisterD3D9Device = withClientVersion<v, remixapi_dxvk_RegisterD3D9Device>;
+      interf.dxvk_GetExternalSwapchain = withClientVersion<v, remixapi_dxvk_GetExternalSwapchain>;
+      interf.dxvk_GetVkImage = withClientVersion<v, remixapi_dxvk_GetVkImage>;
+      interf.dxvk_CopyRenderingOutput = withClientVersion<v, remixapi_dxvk_CopyRenderingOutput>;
+      interf.dxvk_SetDefaultOutput = withClientVersion<v, remixapi_dxvk_SetDefaultOutput>;
+      interf.pick_RequestObjectPicking = withClientVersion<v, remixapi_pick_RequestObjectPicking>;
+      interf.pick_HighlightObjects = withClientVersion<v, remixapi_pick_HighlightObjects>;
+      interf.SceneInstanceAdd = withClientVersion<v, remixapi_SceneInstanceAdd>;
+      interf.SceneInstanceUpdate = withClientVersion<v, remixapi_SceneInstanceUpdate>;
+      interf.SceneInstanceRemove = withClientVersion<v, remixapi_SceneInstanceRemove>;
+      interf.UpdateMaterial = withClientVersion<v, remixapi_UpdateMaterial>;
+      interf.SceneLightAdd = withClientVersion<v, remixapi_SceneLightAdd>;
+      interf.SceneLightUpdate = withClientVersion<v, remixapi_SceneLightUpdate>;
+      interf.SceneLightRemove = withClientVersion<v, remixapi_SceneLightRemove>;
+      interf.CreateTextureFromFile = withClientVersion<v, remixapi_CreateTextureFromFile>;
+      interf.DestroyTexture = withClientVersion<v, remixapi_DestroyTexture>;
+      interf.AcquireConfigLayer = withClientVersion<v, remixapi_AcquireConfigLayer>;
+      interf.SetConfigLayerBlending = withClientVersion<v, remixapi_SetConfigLayerBlending>;
+      interf.ReleaseConfigLayer = withClientVersion<v, remixapi_ReleaseConfigLayer>;
+      interf.CreateTextureFromMemory = withClientVersion<v, remixapi_CreateTextureFromMemory>;
+      interf.UpdateTextureFromMemory = withClientVersion<v, remixapi_UpdateTextureFromMemory>;
+      interf.GetConfigVariableResolved = withClientVersion<v, remixapi_GetConfigVariableResolved>;
+    });
     static_assert(sizeof(interf) == 39 * sizeof(void*), "Add/remove function registration");
 
     remixapi_version::writeClientInterface(interf, info->version, out_result);

@@ -23,6 +23,7 @@
 #define RTX_REMIX_PNEXT_CHECK_STRUCTS
 
 #include "../../../src/dxvk/rtx_render/rtx_remix_pnext.h"
+#include "../../../src/dxvk/rtx_render/rtx_particle_thinning.h"
 
 // Note: including C++ wrapper to check consistency with C API
 #include <remix/remix.h>
@@ -355,6 +356,14 @@ namespace pnext_test_app {
     }
   }
 
+  void test_particleThinning() {
+    const auto particles = remix::InstanceInfoParticleSystemEXT {};
+    if (particles.thinBelowScreenSize != dxvk::kParticleThinningDefaultScreenSize
+        || particles.maxThinningScale != dxvk::kParticleThinningDefaultMaxScale) {
+      throw dxvk::DxvkError { ERROR_INTRO "Particle system wrapper must default to the runtime's thinning settings" };
+    }
+  }
+
   namespace test_apiVersionOrdering {
     static_assert(REMIXAPI_VERSION_MAKE(0, 0, 0) < REMIXAPI_VERSION_MAKE(1, 0, 0));
     static_assert(REMIXAPI_VERSION_MAKE(0, 0, 0) < REMIXAPI_VERSION_MAKE(0, 1, 0));
@@ -378,6 +387,7 @@ int main() {
     pnext_test_app::test_wrapper();
     pnext_test_app::test_particleSpawnDistribution();
     pnext_test_app::test_particleScreenSize();
+    pnext_test_app::test_particleThinning();
     pnext_test_app::test_materialTextureTransforms<remix::MaterialInfoOpaqueEXT>();
     pnext_test_app::test_materialTextureTransforms<remix::MaterialInfoTranslucentEXT>();
   }

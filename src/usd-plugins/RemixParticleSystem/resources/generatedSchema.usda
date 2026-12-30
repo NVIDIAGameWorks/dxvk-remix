@@ -975,6 +975,36 @@ class "ParticleSystemAPI" (
             }
         )
 
+    float primvars:particle:thinBelowScreenSize = 3.0 (
+            doc = "Improves performance for distant effects. When the emitter's largest particle would appear smaller than this many internal render-resolution pixels to every camera, the emitter is thinned out: it spawns fewer particles and enlarges them to keep a similar on-screen density. Zero disables thinning for this particle system. Particles keep the size they spawn with, so changes blend in over one particle lifetime. Systems whose spawn rate is at least their maximum particle count are never thinned."
+            displayGroup = "Visual"
+            displayName = "Thin Below Screen Size (Pixels)"
+            customData = {
+                dictionary limits = {
+                    dictionary hard = {
+                        float minimum = 0
+                        float maximum = 100000
+                        float step = 0.05
+                    }
+                }
+            }
+        )
+
+    float primvars:particle:maxThinningScale = 4.0 (
+            doc = "Largest size multiplier that thinning may apply to a particle. The spawn rate drops by at most the square of this value, so the default of 4 allows up to 16 times fewer particles. Higher values save more performance on distant effects but make them coarser. One disables thinning."
+            displayGroup = "Visual"
+            displayName = "Max Thinning Scale"
+            customData = {
+                dictionary limits = {
+                    dictionary hard = {
+                        float minimum = 1
+                        float maximum = 32
+                        float step = 0.05
+                    }
+                }
+            }
+        )
+
     bool primvars:particle:hideEmitter = false (
             doc = "Hide or show the particle emitter in the rendered output."
             displayGroup = "Spawn"

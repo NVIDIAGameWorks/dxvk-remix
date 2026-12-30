@@ -845,6 +845,10 @@ struct DrawCallState {
     return skinningData;
   }
 
+  // Returns the object-space bounds of the draw's vertices after skinning.
+  // A GPU-skinned draw's bind-pose box is widened to cover every bone.
+  AxisAlignedBoundingBox calcPosedBoundingBox() const;
+
   const FogState& getFogState() const {
     return fogState;
   }

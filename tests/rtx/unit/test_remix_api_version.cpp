@@ -164,6 +164,33 @@ namespace dxvk {
       }
     }
 
+    // Each interface must keep its own version, whichever client initialized last.
+    void testMixedVersionClients() {
+      remixapi_Interface legacyApi = {};
+      remixapi_Interface currentApi = {};
+
+      remixapi_WaterDisturbanceInfo info = {};
+      info.sType = REMIXAPI_STRUCT_TYPE_WATER_DISTURBANCE_INFO;
+      info.radius = 1.0f;
+      info.strength = 1.0f;
+      info.flags = REMIXAPI_WATER_DISTURBANCE_BIT_SLUDGE_CLEAR_ENABLED;
+      info.sludgeClearStrength = std::numeric_limits<float>::quiet_NaN();
+      const auto accepted = REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+      const auto invalid = REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+
+      for (bool legacyFirst : { true, false }) {
+        if (legacyFirst) {
+          require(initialize(REMIXAPI_VERSION_MAKE(0, 7, 5), &legacyApi) == REMIXAPI_ERROR_CODE_SUCCESS, "legacy client initializes");
+          require(initialize(kRuntimeVersion, &currentApi) == REMIXAPI_ERROR_CODE_SUCCESS, "current client initializes");
+        } else {
+          require(initialize(kRuntimeVersion, &currentApi) == REMIXAPI_ERROR_CODE_SUCCESS, "current client initializes");
+          require(initialize(REMIXAPI_VERSION_MAKE(0, 7, 5), &legacyApi) == REMIXAPI_ERROR_CODE_SUCCESS, "legacy client initializes");
+        }
+        require(legacyApi.AddWaterDisturbance(&info) == accepted, "a legacy client's padding is ignored after any initialization");
+        require(currentApi.AddWaterDisturbance(&info) == invalid, "a current client's fields are read after any initialization");
+      }
+    }
+
     void testClientLightInfoFlags() {
       using remixapi_version::clientLightInfoFlags;
 
@@ -172,6 +199,14 @@ namespace dxvk {
       require(clientLightInfoFlags(info, REMIXAPI_VERSION_MAKE(0, 7, 4)) == 0, "a 0.7.4 client's light flags are padding and read as 0");
       require(clientLightInfoFlags(info, REMIXAPI_VERSION_MAKE(0, 7, 5)) == info.flags, "a 0.7.5 client's light flags are read");
       require(clientLightInfoFlags(info, kRuntimeVersion) == info.flags, "a current client's light flags are read");
+    }
+
+    void testClientParticleThinning() {
+      using remixapi_version::clientHasParticleThinning;
+
+      require(!clientHasParticleThinning(REMIXAPI_VERSION_MAKE(0, 7, 6)), "a 0.7.6 client's particle struct ends before the thinning fields");
+      require(clientHasParticleThinning(REMIXAPI_VERSION_MAKE(0, 7, 7)), "a 0.7.7 client's thinning fields are read");
+      require(clientHasParticleThinning(kRuntimeVersion), "a current client's thinning fields are read");
     }
 
     void testClientInterfaceSizes() {
@@ -194,7 +229,9 @@ namespace dxvk {
     testCompatibilityRule();
     testClientInterfaceSizes();
     testWaterDisturbanceVersions();
+    testMixedVersionClients();
     testClientLightInfoFlags();
+    testClientParticleThinning();
 
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(0, 7, 0), kPreConfigLayerInterfaceBytes, "0.7.0 client keeps its canary");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(0, 7, 1), kPreTextureFromMemoryInterfaceBytes, "0.7.1 client keeps its canary");

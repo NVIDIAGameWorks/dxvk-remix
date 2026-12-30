@@ -34,6 +34,9 @@
 layout(binding = PARTICLE_SYSTEM_BINDING_PARTICLES_BUFFER_INPUT)
 StructuredBuffer<GpuParticle> Particles;
 
+layout(binding = PARTICLE_SYSTEM_BINDING_THINNING_SCALES_INPUT)
+StructuredBuffer<float16_t> ThinningScales;
+
 layout(binding = PARTICLE_SYSTEM_BINDING_VERTEX_BUFFER_OUTPUT)
 RWStructuredBuffer<ParticleVertex> Vertices;
 
@@ -221,6 +224,7 @@ void main(uint2 threadIdx : SV_DispatchThreadID)
     rot2D = float2x2(c, -s, s, c);
   }
 
+  float thinningScale = ThinningScales[particleIdx];
   if (screenSizeEnabled) {
     const float4 centerClip = mul(particleCb.worldToProjection, float4(particle.position, 1.f));
     float3 rotatedRight = basisRight * rot2D[0][0] + basisUp * rot2D[1][0];
@@ -249,6 +253,8 @@ void main(uint2 threadIdx : SV_DispatchThreadID)
         screenSizeSettings.x, screenSizeSettings.y, screenSizeSettings.z);
       color.w *= particleScreenSizeOpacity(adjustment.scale, screenSizeSettings.z, abs(size.y), trailLength);
       size *= adjustment.scale;
+      thinningScale = capParticleThinningScale(thinningScale, measurement.projectedSize * adjustment.scale,
+        particleScreenSizeLimit(screenSizeSettings.x, screenSizeSettings.y));
     }
     // NV-DXVK end
   } else {
@@ -262,6 +268,11 @@ void main(uint2 threadIdx : SV_DispatchThreadID)
       return;
     }
   }
+
+  // Thinning enlarges the particle after culling and the screen-size bounds.
+  // Culling therefore never reveals a particle, and the minimum screen size cannot absorb the enlargement.
+  // The maximum screen size still caps the enlarged particle.
+  size *= thinningScale;
   
   
   float2 baseUvMin = particle.uvMinMax.xy;

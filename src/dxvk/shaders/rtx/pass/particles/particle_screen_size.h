@@ -108,6 +108,23 @@ inline bool particleScreenSizeEnabled(float minimum, float maximum) {
   return particleScreenSizeBound(minimum) > 0.f || particleScreenSizeBound(maximum) > 0.f;
 }
 
+// Returns the largest screen size the bounds allow, which is never below the minimum.
+// Returns 0 when there is no maximum.
+inline float particleScreenSizeLimit(float minimum, float maximum) {
+  minimum = particleScreenSizeBound(minimum);
+  maximum = particleScreenSizeBound(maximum);
+  return maximum > 0.f ? max(maximum, minimum) : 0.f;
+}
+
+// Returns the thinning enlargement, reduced so that a particle of adjustedSize pixels stays within limit.
+// A limit of 0 leaves the enlargement unchanged.
+inline float capParticleThinningScale(float thinningScale, float adjustedSize, float limit) {
+  if (limit > 0.f && adjustedSize * thinningScale > limit) {
+    return max(limit / adjustedSize, 1.f);
+  }
+  return thinningScale;
+}
+
 inline float particleScreenSizeOpacity(float scale, float coverage, float baseHeight, float trailLength) {
   if (!particleScreenSizeFinite(scale) || scale <= 1.f) {
     return 1.f;
@@ -141,11 +158,8 @@ inline ParticleScreenSizeAdjustment adjustParticleScreenSize(float projectedSize
     return adjustment;
   }
 
+  maximum = particleScreenSizeLimit(minimum, maximum);
   minimum = particleScreenSizeBound(minimum);
-  maximum = particleScreenSizeBound(maximum);
-  if (maximum > 0.f && maximum < minimum) {
-    maximum = minimum;
-  }
   float target = max(projectedSize, minimum);
   if (maximum > 0.f) {
     target = min(target, maximum);

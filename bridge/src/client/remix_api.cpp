@@ -41,9 +41,6 @@ namespace remixapi {
 
 namespace {
 
-// The API version that the app passed to remixapi_InitializeLibrary.
-uint64_t s_appApiVersion = 0;
-
 bool isRemixApiVersionCompatible(uint64_t appVersion) {
   constexpr uint64_t kCompiledVersion = REMIXAPI_VERSION_MAKE(
     REMIXAPI_VERSION_MAJOR,
@@ -193,9 +190,14 @@ void sendInstanceInfo(ClientMessage& c, const remixapi_InstanceInfo& info, const
       }
       case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_PARTICLE_SYSTEM_EXT:
       {
-        auto* pParticle = static_cast<const remixapi_InstanceInfoParticleSystemEXT* const>(infoItr);
+        // Only the fields that the client's version knows are read, and the rest stay zero.
+        auto particle = remixapi_InstanceInfoParticleSystemEXT {};
+        const size_t knownSize = remixapi_version::clientHasParticleThinning(remixapi_version::getCallerVersion())
+          ? sizeof(particle)
+          : offsetof(remixapi_InstanceInfoParticleSystemEXT, thinBelowScreenSize);
+        memcpy(&particle, infoItr, knownSize);
         send(c, Bool::True);
-        serializeAndSend<serialize::InstanceInfoParticleSystem>(c, *pParticle);
+        serializeAndSend<serialize::InstanceInfoParticleSystem>(c, particle);
         break;
       }
       case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_PARTICLE_SPAWN_DISTRIBUTION_EXT:
@@ -398,7 +400,7 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_SceneInstanceRemove(remixapi_SceneInst
 void sendLightInfo(ClientMessage& c, const remixapi_LightInfo& info, const char* pCaller) {
   // The server's runtime reads the flags, so an app older than the field must send 0.
   remixapi_LightInfo sentInfo = info;
-  sentInfo.flags = remixapi_version::clientLightInfoFlags(info, s_appApiVersion);
+  sentInfo.flags = remixapi_version::clientLightInfoFlags(info, remixapi_version::getCallerVersion());
   serializeAndSend<serialize::LightInfo>(c, sentInfo);
 
   const void* infoItr = &info;
@@ -838,7 +840,7 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_AddWaterDisturbance(const remixapi_Wat
     return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
   }
   {
-    const bool hasFlags = remixapi_version::clientHasWaterDisturbanceFlags(s_appApiVersion);
+    const bool hasFlags = remixapi_version::clientHasWaterDisturbanceFlags(remixapi_version::getCallerVersion());
     const remixapi_WaterDisturbanceFlags flags = hasFlags ? info->flags : 0;
     const float clearStrength = (flags & REMIXAPI_WATER_DISTURBANCE_BIT_SLUDGE_CLEAR_ENABLED)
       ? info->sludgeClearStrength : 0.0f;
@@ -928,50 +930,52 @@ extern "C" {
       return status;
     }
 
+    // Each function carries the app's version, which the versioned fields are read by.
     auto interf = remixapi_Interface {};
-    {
+    remixapi_version::visitClientVersion(info->version, [&interf](auto clientVersion) {
+      constexpr uint64_t v = decltype(clientVersion)::value;
+      using remixapi_version::withClientVersion;
       // interf.Startup = remixapi_Startup;
       // interf.Shutdown = remixapi_Shutdown;
       // interf.Present = remixapi_Present;
-      interf.CreateMaterial = remixapi_CreateMaterial;
-      interf.DestroyMaterial = remixapi_DestroyMaterial;
-      interf.CreateMesh = remixapi_CreateMesh;
-      interf.DestroyMesh = remixapi_DestroyMesh;
+      interf.CreateMaterial = withClientVersion<v, remixapi_CreateMaterial>;
+      interf.DestroyMaterial = withClientVersion<v, remixapi_DestroyMaterial>;
+      interf.CreateMesh = withClientVersion<v, remixapi_CreateMesh>;
+      interf.DestroyMesh = withClientVersion<v, remixapi_DestroyMesh>;
       // interf.SetupCamera = remixapi_SetupCamera;
-      interf.DrawInstance = remixapi_DrawInstance;
-      interf.CreateLight = remixapi_CreateLight;
-      interf.DestroyLight = remixapi_DestroyLight;
-      interf.DrawLightInstance = remixapi_DrawLightInstance;
-      interf.SetConfigVariable = remixapi_SetConfigVariable;
-      interf.SetWaterSim = remixapi_SetWaterSim;
-      interf.AddWaterDisturbance = remixapi_AddWaterDisturbance;
-      interf.SceneInstanceAdd = remixapi_SceneInstanceAdd;
-      interf.SceneInstanceUpdate = remixapi_SceneInstanceUpdate;
-      interf.SceneInstanceRemove = remixapi_SceneInstanceRemove;
-      interf.UpdateMaterial = remixapi_UpdateMaterial;
-      interf.SceneLightAdd = remixapi_SceneLightAdd;
-      interf.SceneLightUpdate = remixapi_SceneLightUpdate;
-      interf.SceneLightRemove = remixapi_SceneLightRemove;
-      interf.CreateTextureFromFile = remixapi_CreateTextureFromFile;
-      interf.DestroyTexture = remixapi_DestroyTexture;
-      interf.AcquireConfigLayer = remixapi_AcquireConfigLayer;
-      interf.SetConfigLayerBlending = remixapi_SetConfigLayerBlending;
-      interf.ReleaseConfigLayer = remixapi_ReleaseConfigLayer;
-      interf.CreateTextureFromMemory = remixapi_CreateTextureFromMemory;
-      interf.UpdateTextureFromMemory = remixapi_UpdateTextureFromMemory;
-      interf.GetConfigVariableResolved = remixapi_GetConfigVariableResolved;
-      interf.dxvk_CreateD3D9 = remixapi_dxvk_CreateD3D9;
-      interf.dxvk_RegisterD3D9Device = remixapi_dxvk_RegisterD3D9Device;
+      interf.DrawInstance = withClientVersion<v, remixapi_DrawInstance>;
+      interf.CreateLight = withClientVersion<v, remixapi_CreateLight>;
+      interf.DestroyLight = withClientVersion<v, remixapi_DestroyLight>;
+      interf.DrawLightInstance = withClientVersion<v, remixapi_DrawLightInstance>;
+      interf.SetConfigVariable = withClientVersion<v, remixapi_SetConfigVariable>;
+      interf.SetWaterSim = withClientVersion<v, remixapi_SetWaterSim>;
+      interf.AddWaterDisturbance = withClientVersion<v, remixapi_AddWaterDisturbance>;
+      interf.SceneInstanceAdd = withClientVersion<v, remixapi_SceneInstanceAdd>;
+      interf.SceneInstanceUpdate = withClientVersion<v, remixapi_SceneInstanceUpdate>;
+      interf.SceneInstanceRemove = withClientVersion<v, remixapi_SceneInstanceRemove>;
+      interf.UpdateMaterial = withClientVersion<v, remixapi_UpdateMaterial>;
+      interf.SceneLightAdd = withClientVersion<v, remixapi_SceneLightAdd>;
+      interf.SceneLightUpdate = withClientVersion<v, remixapi_SceneLightUpdate>;
+      interf.SceneLightRemove = withClientVersion<v, remixapi_SceneLightRemove>;
+      interf.CreateTextureFromFile = withClientVersion<v, remixapi_CreateTextureFromFile>;
+      interf.DestroyTexture = withClientVersion<v, remixapi_DestroyTexture>;
+      interf.AcquireConfigLayer = withClientVersion<v, remixapi_AcquireConfigLayer>;
+      interf.SetConfigLayerBlending = withClientVersion<v, remixapi_SetConfigLayerBlending>;
+      interf.ReleaseConfigLayer = withClientVersion<v, remixapi_ReleaseConfigLayer>;
+      interf.CreateTextureFromMemory = withClientVersion<v, remixapi_CreateTextureFromMemory>;
+      interf.UpdateTextureFromMemory = withClientVersion<v, remixapi_UpdateTextureFromMemory>;
+      interf.GetConfigVariableResolved = withClientVersion<v, remixapi_GetConfigVariableResolved>;
+      interf.dxvk_CreateD3D9 = withClientVersion<v, remixapi_dxvk_CreateD3D9>;
+      interf.dxvk_RegisterD3D9Device = withClientVersion<v, remixapi_dxvk_RegisterD3D9Device>;
       // interf.dxvk_GetExternalSwapchain = remixapi_dxvk_GetExternalSwapchain;
       // interf.dxvk_GetVkImage = remixapi_dxvk_GetVkImage;
       // interf.dxvk_CopyRenderingOutput = remixapi_dxvk_CopyRenderingOutput;
       // interf.dxvk_SetDefaultOutput = remixapi_dxvk_SetDefaultOutput;
       // interf.pick_RequestObjectPicking = remixapi_pick_RequestObjectPicking;
       // interf.pick_HighlightObjects = remixapi_pick_HighlightObjects;
-    }
+    });
 
     remixapi_version::writeClientInterface(interf, info->version, out_result);
-    s_appApiVersion = info->version;
     remixapi::g_bInterfaceInitialized = true;
 
     return REMIXAPI_ERROR_CODE_SUCCESS;

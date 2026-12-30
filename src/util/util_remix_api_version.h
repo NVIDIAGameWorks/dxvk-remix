@@ -25,6 +25,10 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <algorithm>
+#include <type_traits>
+#include <utility>
+
 // The C header refuses to compile for 32-bit targets, but the bridge client only needs its types.
 #if _WIN64 != 1
 #define REMIX_ALLOW_X86
@@ -55,6 +59,11 @@ constexpr bool clientHasWaterDisturbanceFlags(uint64_t clientVersion) {
   return clientVersion >= REMIXAPI_VERSION_MAKE(0, 7, 6);
 }
 
+// Particle system structs of older clients end before thinBelowScreenSize, so their emitters keep thinning disabled.
+constexpr bool clientHasParticleThinning(uint64_t clientVersion) {
+  return clientVersion >= REMIXAPI_VERSION_MAKE(0, 7, 7);
+}
+
 // Returns the size in bytes of the interface that a client of the given version allocates.
 // Every version that appends a function pointer adds a branch here.
 // A client newer than the runtime gets the runtime's whole interface, and the functions that the runtime lacks stay null.
@@ -83,6 +92,51 @@ static_assert(offsetof(remixapi_Interface, GetConfigVariableResolved) == 38 * si
 // Writes only the part of the interface that the client's version knows.
 inline void writeClientInterface(const remixapi_Interface& interf, uint64_t clientVersion, remixapi_Interface* pOut) {
   memcpy(pOut, &interf, clientInterfaceSize(clientVersion));
+}
+
+// Holds the version of the client whose API call is running on this thread.
+// Several clients of different versions can share a process, so the version comes from the interface each one called through.
+// Outside an API call it is 0, so no versioned field is read.
+inline thread_local uint64_t t_callerVersion = 0;
+
+inline uint64_t getCallerVersion() {
+  return t_callerVersion;
+}
+
+template<uint64_t version, auto function, typename Signature = decltype(function)>
+struct ClientVersionCall;
+
+// Runs an API function with the version of the client whose interface holds this wrapper.
+// Nested API calls, such as from a callback, restore the outer client's version when they return.
+template<uint64_t version, auto function, typename Result, typename... Args>
+struct ClientVersionCall<version, function, Result(REMIXAPI_PTR*)(Args...)> {
+  static Result REMIXAPI_PTR call(Args... args) {
+    struct Scope {
+      uint64_t outerVersion = std::exchange(t_callerVersion, version);
+      ~Scope() { t_callerVersion = outerVersion; }
+    } scope;
+    return function(args...);
+  }
+};
+
+// Wraps an API function for the interface of a client of the given version.
+template<uint64_t version, auto function>
+constexpr auto withClientVersion = &ClientVersionCall<version, function>::call;
+
+// Calls build with the client's version as a std::integral_constant, so the interface can be built for it.
+// Every patch of the runtime's minor version gets its own interface, and a newer patch gets the runtime's.
+template<typename Build, size_t... patches>
+void visitClientVersion(uint64_t clientVersion, Build&& build, std::index_sequence<patches...>) {
+  static_assert(REMIXAPI_VERSION_MAJOR == 0, "From 1.0 on, clients of older minor versions also need their own interfaces");
+  const uint64_t patch = std::min<uint64_t>(REMIXAPI_VERSION_GET_PATCH(clientVersion), REMIXAPI_VERSION_PATCH);
+  ((patch == patches
+    ? build(std::integral_constant<uint64_t, REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR, patches)> {})
+    : void()), ...);
+}
+
+template<typename Build>
+void visitClientVersion(uint64_t clientVersion, Build&& build) {
+  visitClientVersion(clientVersion, std::forward<Build>(build), std::make_index_sequence<REMIXAPI_VERSION_PATCH + 1> {});
 }
 
 // Returns the light flags that a client of the given version set.

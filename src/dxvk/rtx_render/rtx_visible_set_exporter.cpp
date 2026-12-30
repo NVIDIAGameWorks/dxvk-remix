@@ -177,21 +177,9 @@ namespace dxvk {
       r.traced = inst->isTraced();
       const Matrix4 objectToWorld = inst->getTransform();
 
-      // A GPU-skinned draw's box is its bind pose, which the bones move, so it is widened to cover every bone.
-      // The conditions match the ones under which SceneManager dispatches skinning.
-      // The bone range is the one boneHash covers, because matrices below minBoneIndex are not the draw's bones.
       AxisAlignedBoundingBox objBox;
       if (const BlasEntry* blas = inst->getBlas()) {
-        const DrawCallState& dc = blas->input;
-        const SkinningData& skinning = dc.getSkinningState();
-        const bool isGpuSkinned = skinning.numBones > skinning.minBoneIndex &&
-                                  skinning.numBones <= skinning.pBoneMatrices.size() &&
-                                  dc.getGeometryData().numBonesPerVertex > 0 &&
-                                  dc.getGeometryData().blendWeightBuffer.defined();
-        objBox = isGpuSkinned
-          ? skinBoundingBox(dc.getGeometryData().boundingBox, skinning.pBoneMatrices.data() + skinning.minBoneIndex,
-                            skinning.numBones - skinning.minBoneIndex)
-          : dc.getGeometryData().boundingBox;
+        objBox = blas->input.calcPosedBoundingBox();
       }
       const bool hasObjectAabb = objBox.isValid();
 

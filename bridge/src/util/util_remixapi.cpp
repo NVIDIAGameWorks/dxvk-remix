@@ -742,7 +742,9 @@ void InstanceInfoBlend::_dtor() {
                                        billboardType, \
                                        spriteSheetMode, \
                                        collisionMode, \
-                                       randomFlipAxis
+                                       randomFlipAxis, \
+                                       thinBelowScreenSize, \
+                                       maxThinningScale
 #define InstanceInfoParticleSystemAnimatedVars minColor, \
                                               maxColor, \
                                               minRotationSpeed, \

@@ -903,7 +903,9 @@ using InstanceInfoParticleSystem = Expected<remixapi_InstanceInfoParticleSystemE
                                        billboardType, \
                                        spriteSheetMode, \
                                        collisionMode, \
-                                       randomFlipAxis
+                                       randomFlipAxis, \
+                                       thinBelowScreenSize, \
+                                       maxThinningScale
 void InstanceInfoParticleSystem::init() {
   sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_PARTICLE_SYSTEM_EXT;
   pNext = nullptr;

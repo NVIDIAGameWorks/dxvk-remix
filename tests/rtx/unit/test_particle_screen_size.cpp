@@ -147,6 +147,18 @@ namespace {
     }
   }
 
+  void testThinningScaleRespectsMaximum() {
+    expectNear(capParticleThinningScale(1.5f, 3.f, particleScreenSizeLimit(0.f, 3.f)), 1.f,
+      "A particle already at the maximum must not be enlarged");
+    expectNear(capParticleThinningScale(1.5f, 1.f, particleScreenSizeLimit(0.f, 3.f)), 1.5f,
+      "An enlargement within the maximum must be kept");
+    expectNear(capParticleThinningScale(4.f, 1.f, particleScreenSizeLimit(0.f, 3.f)), 3.f,
+      "An enlargement past the maximum must stop at it");
+    expectNear(capParticleThinningScale(4.f, 1.f, particleScreenSizeLimit(2.f, 0.f)), 4.f,
+      "Without a maximum the enlargement must be kept");
+    expectNear(particleScreenSizeLimit(4.f, 3.f), 4.f, "The limit must never be below the minimum");
+  }
+
   void testProjectionDecisions() {
     const float nan = std::numeric_limits<float>::quiet_NaN();
     const float infinity = std::numeric_limits<float>::infinity();
@@ -204,6 +216,7 @@ int main() {
     testCoveragePreservesAreaAndNeverBoostsOpacity();
     testInvalidSettingsAndProjectionsStayFinite();
     testMotionTrailsPreserveCoverage();
+    testThinningScaleRespectsMaximum();
     testProjectionDecisions();
     std::cout << "Particle screen-size bounds, aspect ratio, coverage, and invalid-input checks passed.\n";
     return 0;

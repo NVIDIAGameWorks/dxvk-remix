@@ -39,8 +39,12 @@
 #include <rtx_shaders/particle_system_populate_object_picking.h>
 #include "math.h"
 #include "rtx/pass/particles/particle_spawn_distribution.h"
+#include "rtx/pass/particles/particle_screen_size.h"
 
 namespace dxvk {
+
+  // Sets the width and height that an empty size curve animates at.
+  constexpr float kParticleFallbackSize = 1.f;
 
   // Defined within an unnamed namespace to ensure unique definition across binary
   namespace {
@@ -60,6 +64,7 @@ namespace dxvk {
         SAMPLER2D(PARTICLE_SYSTEM_BINDING_ANIMATION_DATA_INPUT)
 
         RW_STRUCTURED_BUFFER(PARTICLE_SYSTEM_BINDING_PARTICLES_BUFFER_INPUT_OUTPUT)
+        RW_STRUCTURED_BUFFER(PARTICLE_SYSTEM_BINDING_THINNING_SCALES_OUTPUT)
         END_PARAMETER()
     };
 
@@ -112,6 +117,7 @@ namespace dxvk {
 
         STRUCTURED_BUFFER(PARTICLE_SYSTEM_BINDING_SPAWN_CONTEXTS_INPUT)
         STRUCTURED_BUFFER(PARTICLE_SYSTEM_BINDING_PARTICLES_BUFFER_INPUT)
+        STRUCTURED_BUFFER(PARTICLE_SYSTEM_BINDING_THINNING_SCALES_INPUT)
         SAMPLER2D(PARTICLE_SYSTEM_BINDING_ANIMATION_DATA_INPUT)
 
         RW_STRUCTURED_BUFFER(PARTICLE_SYSTEM_BINDING_VERTEX_BUFFER_OUTPUT)
@@ -224,6 +230,10 @@ namespace dxvk {
       ImGui::BeginDisabled(!enable());
       RemixGui::Checkbox("Enable Spawning", &enableSpawningObject());
       RemixGui::DragFloat("Time Scale", &timeScaleObject(), 0.01f, 0.f, 1.f, "%.2f");
+      RemixGui::Checkbox("Enable Thinning", &enableThinningObject());
+      ImGui::BeginDisabled(!enableThinning());
+      RemixGui::DragFloat("Thin Below Screen Size Scale", &thinBelowScreenSizeScaleObject(), 0.01f, 0.f, 100.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+      ImGui::EndDisabled();
 
       if (RemixGui::CollapsingHeader("Emitter Discontinuity Lerp Guard", ImGuiTreeNodeFlags_CollapsingHeader)) {
         ImGui::Indent();
@@ -550,11 +560,74 @@ namespace dxvk {
     return true;
   }
 
-  uint32_t RtxParticleSystemManager::getNumberOfParticlesToSpawn(ParticleSystem* particleSystem, const DrawCallState& drawCallState) {
+  float RtxParticleSystemManager::calcThinningSpawnFraction(const RtxParticleSystemDesc& desc, const ParticleSystem& particleSystem, const RtInstance& instance) const {
+    float thinBelowScreenSize = desc.thinBelowScreenSize * thinBelowScreenSizeScale();
+    const BlasEntry* pBlas = instance.getBlas();
+    if (!enableThinning() || !particleThinningEnabled(thinBelowScreenSize, desc.maxThinningScale) || pBlas == nullptr) {
+      return 1.f;
+    }
+    const AxisAlignedBoundingBox objectBounds = pBlas->input.calcPosedBoundingBox();
+    const CameraManager& cameraManager = m_device->getCommon()->getSceneManager().getCameraManager();
+    const float renderHeight = float(cameraManager.getMainCamera().m_renderResolution[1]);
+    if (!objectBounds.isValid() || renderHeight <= 0.f) {
+      return 1.f;
+    }
+
+    // Births are placed between the previous and current transforms, so both bound them.
+    const Matrix4 objectToWorld[2] = { instance.getTransform(), instance.getPrevTransform() };
+    Vector3 worldCorners[16];
+    for (uint32_t corner = 0; corner < 16; corner++) {
+      const Vector3 objectCorner((corner & 1) ? objectBounds.maxPos.x : objectBounds.minPos.x,
+                                 (corner & 2) ? objectBounds.maxPos.y : objectBounds.minPos.y,
+                                 (corner & 4) ? objectBounds.maxPos.z : objectBounds.minPos.z);
+      worldCorners[corner] = (objectToWorld[corner >> 3] * Vector4(objectCorner, 1.f)).xyz();
+    }
+
+    // The emitter keeps full detail for whichever camera sees its particles largest.
+    // Portal cameras are set up after draw submission, so cameras of the previous frame count too.
+    const uint32_t currentFrame = m_device->getCurrentFrameId();
+    const float worldSize = particleSystem.maxParticleSize * RtxOptions::sceneScale();
+    bool measured = false;
+    float projectedSize = 0.f;
+    for (uint32_t type = 0; type < CameraType::Unknown; type++) {
+      const RtCamera& camera = cameraManager.getCamera(CameraType::Enum(type));
+      const uint32_t lastFrame = camera.getLastUpdateFrame();
+      if (lastFrame != currentFrame && lastFrame + 1 != currentFrame) {
+        continue;
+      }
+      const Vector3 position = camera.getPosition();
+      const Vector3 direction = camera.getDirection();
+      float depth = FLT_MAX;
+      for (const Vector3& corner : worldCorners) {
+        depth = std::min(depth, dot(corner - position, direction));
+      }
+      const Matrix4d& viewToProjection = camera.getViewToProjection();
+      projectedSize = std::max(projectedSize, calcParticleProjectedSize(worldSize, std::max(depth, 0.f), float(viewToProjection[1][1]),
+        float(viewToProjection[2][3]), float(viewToProjection[3][3]), renderHeight));
+      measured = true;
+    }
+    if (!measured) {
+      return 1.f;
+    }
+
+    // Geometry generation applies the thinning enlargement after the screen-size bounds.
+    // Geometry generation also caps the enlarged size at the maximum screen size.
+    // Capping thinBelowScreenSize there too keeps that cap from removing area at birth.
+    if (particleScreenSizeEnabled(desc.minScreenSize, desc.maxScreenSize)) {
+      projectedSize *= adjustParticleScreenSize(projectedSize, desc.minScreenSize, desc.maxScreenSize, 0.f).scale;
+      const float maxScreenSize = particleScreenSizeLimit(desc.minScreenSize, desc.maxScreenSize);
+      if (maxScreenSize > 0.f) {
+        thinBelowScreenSize = std::min(thinBelowScreenSize, maxScreenSize);
+      }
+    }
+    return calcParticleThinningSpawnFraction(projectedSize, thinBelowScreenSize, desc.maxThinningScale);
+  }
+
+  uint32_t RtxParticleSystemManager::getNumberOfParticlesToSpawn(ParticleSystem* particleSystem, const DrawCallState& drawCallState, float spawnFraction) {
     ScopedCpuProfileZone();
 
     const auto& desc = particleSystem->context.desc;
-    const float spawnRate = desc.spawnRatePerSecond;
+    const float spawnRate = desc.spawnRatePerSecond * spawnFraction;
     const float burstSeconds = desc.spawnBurstDuration;
 
     // How much time does this spawn step represent?
@@ -625,6 +698,7 @@ namespace dxvk {
     if (!fetchParticleSystem(ctx, drawCallState, desc, renderMaterialData, &particleSystem)) {
       return;
     }
+    particleSystem->lastEmitterDrawTimeMs = GlobalTime::get().absoluteTimeMs();
 
     const bool spawnMaskSupported = desc.spawnMaskSource != uint(ParticleSpawnMaskSource::Off) &&
                                     renderMaterialData.getType() == MaterialDataType::Opaque &&
@@ -640,12 +714,15 @@ namespace dxvk {
     }
 
     uint32_t numParticles = 0;
+    float spawnFraction = 1.f;
 
+    // Constant-count systems refill every slot each frame, so thinning does not apply to them.
     const bool isNumParticlesConstant = particleSystem->context.desc.spawnRatePerSecond >= particleSystem->context.desc.maxNumParticles;
     if (isNumParticlesConstant) {
       numParticles = particleSystem->context.desc.maxNumParticles - particleSystem->context.spawnParticleCount;
     } else {
-      numParticles = getNumberOfParticlesToSpawn(particleSystem, drawCallState);
+      spawnFraction = calcThinningSpawnFraction(desc, *particleSystem, instance);
+      numParticles = getNumberOfParticlesToSpawn(particleSystem, drawCallState, spawnFraction);
     }
 
     if (numParticles == 0 || m_spawnContexts.size() > UINT16_MAX) {
@@ -663,6 +740,7 @@ namespace dxvk {
     spawnCtx.instanceIdentity = instance.getCacheIdentity();
     spawnCtx.particleSystemHash = particleSystem->getLookupHash();
     spawnCtx.emitterObjectPickingValue = drawCallState.getParticleObjectPickingValue();
+    spawnCtx.thinningScale = calcParticleThinningScale(spawnFraction);
     if (spawnMaskSupported) {
       const auto& source = renderMaterialData.getOpaqueMaterialData();
       spawnCtx.spawnMaskSupported = true;
@@ -787,6 +865,7 @@ namespace dxvk {
           ctx->bindResourceBuffer(PARTICLE_SYSTEM_BINDING_SPAWN_CONTEXTS_INPUT, DxvkBufferSlice(m_spawnContextsBuffer));
           ctx->bindResourceBuffer(PARTICLE_SYSTEM_BINDING_SPAWN_CONTEXT_PARTICLE_MAPPING_INPUT, DxvkBufferSlice(system.second->getSpawnContextMappingBuffer()));
           ctx->bindResourceBuffer(PARTICLE_SYSTEM_BINDING_PARTICLES_BUFFER_INPUT_OUTPUT, DxvkBufferSlice(system.second->getParticlesBuffer()));
+          ctx->bindResourceBuffer(PARTICLE_SYSTEM_BINDING_THINNING_SCALES_OUTPUT, DxvkBufferSlice(system.second->getThinningScalesBuffer()));
 
           ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, ParticleSystemSpawn::getShader());
           if (particleSystem.desc.spawnDistribution == ParticleSpawnDistribution::BySurfaceArea) {
@@ -837,6 +916,7 @@ namespace dxvk {
           const VkExtent3D workgroups = util::computeBlockCount(VkExtent3D { particleSystem.particleCount, 1, 1 }, VkExtent3D { 128, 1, 1 });
 
           ctx->bindResourceBuffer(PARTICLE_SYSTEM_BINDING_PARTICLES_BUFFER_INPUT, DxvkBufferSlice(system.second->getParticlesBuffer()));
+          ctx->bindResourceBuffer(PARTICLE_SYSTEM_BINDING_THINNING_SCALES_INPUT, DxvkBufferSlice(system.second->getThinningScalesBuffer()));
           ctx->bindResourceBuffer(PARTICLE_SYSTEM_BINDING_VERTEX_BUFFER_OUTPUT, DxvkBufferSlice(system.second->getVertexBuffer()));
           const auto& pickingBuffer = system.second->getObjectPickingBuffer();
           ctx->bindResourceBuffer(PARTICLE_SYSTEM_BINDING_OBJECT_PICKING_OUTPUT,
@@ -1032,6 +1112,7 @@ namespace dxvk {
         }
       }
       gpuCtx.emitterObjectPickingValue = spawnCtx.emitterObjectPickingValue;
+      gpuCtx.thinningScale = spawnCtx.thinningScale;
     }
 
     // Send data to GPU
@@ -1206,7 +1287,8 @@ namespace dxvk {
     , legacyMaterialData(legacyMatData)
     , categories(cats)
     , isExternalDraw(isExternal)
-    , lastSpawnTimeMs(GlobalTime::get().absoluteTimeMs()) {
+    , lastSpawnTimeMs(GlobalTime::get().absoluteTimeMs())
+    , lastEmitterDrawTimeMs(lastSpawnTimeMs) {
     // Seed the RNG with a parameter from the manager, so we get unique random values for each particle system
     generator = std::default_random_engine(seed);
     // Store this hash since it cannot change now.
@@ -1223,6 +1305,15 @@ namespace dxvk {
     animationData.maxVelocity = desc.maxVelocity;
     animationData.minRotationSpeed = desc.minRotationSpeed;
     animationData.maxRotationSpeed = desc.maxRotationSpeed;
+
+    for (const auto* pSizes : { &desc.minSize, &desc.maxSize }) {
+      if (pSizes->empty()) {
+        maxParticleSize = std::max(maxParticleSize, kParticleFallbackSize);
+      }
+      for (const vec2& size : *pSizes) {
+        maxParticleSize = std::max({ maxParticleSize, std::abs(size.x), std::abs(size.y) });
+      }
+    }
 
     // classic square billboard
     static const float2 offsets[4] = {
@@ -1349,6 +1440,19 @@ namespace dxvk {
       ctx->clearBuffer(m_particles, 0, info.size, GpuParticle::kBufferClearValue);
     }
 
+    const VkDeviceSize thinningScalesSize = align(sizeof(uint16_t) * context.desc.maxNumParticles, sizeof(uint32_t));
+    if (m_thinningScales == nullptr || m_thinningScales->info().size != thinningScalesSize) {
+      DxvkBufferCreateInfo info;
+      info.size = thinningScalesSize;
+      info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+      info.stages = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+      info.access = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
+      m_thinningScales = device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXBuffer, "RTX Particles - Thinning Scales");
+
+      // Two half-precision 1.0 values per word.
+      ctx->clearBuffer(m_thinningScales, 0, info.size, 0x3C003C00);
+    }
+
     if (m_vb == nullptr || m_vb->info().size != sizeof(ParticleVertex) * getMaxVertexCount()) {
       DxvkBufferCreateInfo info;
       info.size = sizeof(ParticleVertex) * getMaxVertexCount();
@@ -1455,8 +1559,8 @@ namespace dxvk {
 
         writePixel(animData[(uint32_t) ParticleAnimationDataRows::MinColor * width + x], sampleAnimation(animationData.minColor, u, vec4(1.0f)));
         writePixel(animData[(uint32_t) ParticleAnimationDataRows::MaxColor * width + x], sampleAnimation(animationData.maxColor, u, vec4(1.0f)));
-        writePixel(animData[(uint32_t) ParticleAnimationDataRows::MinSize * width + x], vec4(sampleAnimation(animationData.minSize, u, vec2(1.0f, 1.0f)), 0, 0));
-        writePixel(animData[(uint32_t) ParticleAnimationDataRows::MaxSize * width + x], vec4(sampleAnimation(animationData.maxSize, u, vec2(1.0f, 1.0f)), 0, 0));
+        writePixel(animData[(uint32_t) ParticleAnimationDataRows::MinSize * width + x], vec4(sampleAnimation(animationData.minSize, u, vec2(kParticleFallbackSize, kParticleFallbackSize)), 0, 0));
+        writePixel(animData[(uint32_t) ParticleAnimationDataRows::MaxSize * width + x], vec4(sampleAnimation(animationData.maxSize, u, vec2(kParticleFallbackSize, kParticleFallbackSize)), 0, 0));
         writePixel(animData[(uint32_t) ParticleAnimationDataRows::MinRotationSpeed * width + x], vec4(sampleAnimation(animationData.minRotationSpeed, u, 0.0f), 0, 0, 0));
         writePixel(animData[(uint32_t) ParticleAnimationDataRows::MaxRotationSpeed * width + x], vec4(sampleAnimation(animationData.maxRotationSpeed, u, 0.0f), 0, 0, 0));
         writePixel(animData[(uint32_t) ParticleAnimationDataRows::MaxVelocity * width + x], vec4(sampleAnimation(animationData.maxVelocity, u, vec3(0.0f, 0.0f, 0.0f)), 0));
@@ -1545,7 +1649,7 @@ namespace dxvk {
 
       auto now = GlobalTime::get().absoluteTimeMs();
       const uint64_t maxTimeBetweenSpawnEventsMs = (uint64_t)((particleSystem.context.desc.spawnBurstDuration + particleSystem.context.desc.maxTimeToLive) * 1000);
-      if ((particleSystem.lastSpawnTimeMs + maxTimeBetweenSpawnEventsMs) < now) {
+      if ((particleSystem.lastEmitterDrawTimeMs + maxTimeBetweenSpawnEventsMs) < now) {
         keyPairIt = m_particleSystems.erase(keyPairIt);
         continue;
       }

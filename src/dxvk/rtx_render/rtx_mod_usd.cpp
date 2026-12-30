@@ -1581,11 +1581,12 @@ std::optional<RtxParticleSystemDesc> UsdMod::Impl::processParticleSystem(Args& a
   _SafeGetParticlePrimvar(TfToken, id, spawnDistribution, );
   particleInfo.spawnDistribution = spawnDistribution;
 
-#define READ_PARTICLE_SCREEN_SIZE_PROPERTY(name, fallback) \
+#define READ_PARTICLE_FLOAT_PROPERTY(name, fallback) \
   particleInfo.name = fallback; \
   _SafeGetParticlePrimvar(float, id, name, particleInfo.);
-  LIST_PARTICLE_SCREEN_SIZE_PROPERTIES(READ_PARTICLE_SCREEN_SIZE_PROPERTY)
-#undef READ_PARTICLE_SCREEN_SIZE_PROPERTY
+  LIST_PARTICLE_SCREEN_SIZE_PROPERTIES(READ_PARTICLE_FLOAT_PROPERTY)
+  LIST_PARTICLE_THINNING_PROPERTIES(READ_PARTICLE_FLOAT_PROPERTY)
+#undef READ_PARTICLE_FLOAT_PROPERTY
 
   ParticleSpawnMaskSource spawnMaskSource = ParticleSpawnMaskSource::Off;
   ParticleSpawnMaskResponse spawnMaskResponse = ParticleSpawnMaskResponse::Grayscale;
