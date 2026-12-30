@@ -19,7 +19,18 @@
 * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 * DEALINGS IN THE SOFTWARE.
 */
+//!variant tonemapping_histogram.comp LOCAL_EXPOSURE=0
+//!variant tonemapping_histogram_local.comp LOCAL_EXPOSURE=1
+//!end-variants
+
+#ifndef LOCAL_EXPOSURE
+#define LOCAL_EXPOSURE 0
+#endif
+
 #include "rtx/pass/tonemap/tonemapping.slangh"
+#if LOCAL_EXPOSURE
+#include "rtx/pass/local_tonemap/local_exposure.slangh"
+#endif
 
 layout(rgba32f, binding = TONEMAPPING_HISTOGRAM_COLOR_INPUT)
 RWTexture2D<float4> InColorBuffer; 
@@ -57,10 +68,11 @@ void main(uint2 threadId : SV_DispatchThreadID, uint linearIndex : SV_GroupIndex
   // Ignore pixels that are outside of the image:
   if (all(lessThan(threadId, screenSize)))
   {
-    vec3 inputColor = InColorBuffer[threadId].rgb;
-    
-    // Exposure correction
-    inputColor *= getExposure(InExposure, cb.enableAutoExposure, cb.exposureFactor);
+    const float4 source = InColorBuffer[threadId];
+    vec3 inputColor = source.rgb * getExposure(InExposure, cb.enableAutoExposure, cb.exposureFactor);
+#if LOCAL_EXPOSURE
+    inputColor *= reconstructLocalExposureGain(inputColor, threadId, screenSize, cb.localExposure);
+#endif
         
     // Compute luminance of pixel
     const float pixelLuminance = calcBt709Luminance(inputColor);

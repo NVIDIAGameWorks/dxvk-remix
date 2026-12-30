@@ -37,6 +37,10 @@
 #include "../dxvk/rtx_render/rtx_dlfg.h"
 // NV-DXVK end
 
+// NV-DXVK start: HDR output
+#include "../dxvk/rtx_render/rtx_hdr_output.h"
+// NV-DXVK end
+
 namespace dxvk {
   // NV-DXVK start: App Controlled FSE
   enum FSEState {
@@ -282,6 +286,12 @@ namespace dxvk {
       }
     }
 
+    // NV-DXVK start: HDR output
+    if (!bSkipSwapchainActions && (message == WM_DISPLAYCHANGE || message == WM_SETTINGCHANGE)) {
+      DxvkHdrOutput::notifyDisplayChange();
+    }
+    // NV-DXVK end
+
     if(!bSkipSwapchainActions) {
       if (!present_parms.Windowed && env::isRemixBridgeActive()) {
         FSEState state = ProcessFullscreenExclusiveMessages(window, message, wParam, lParam);
@@ -339,6 +349,9 @@ namespace dxvk {
     this->NormalizePresentParameters(pPresentParams);
     m_presentParams = *pPresentParams;
     m_window = m_presentParams.hDeviceWindow;
+    // NV-DXVK start: Monitor-aware HDR output
+    m_device->getCommon()->metaHdrOutput().updateDisplay(m_window);
+    // NV-DXVK end
 
     sentry::setTag("windowed", m_presentParams.Windowed ? "true" : "false");
 
@@ -533,12 +546,22 @@ namespace dxvk {
     m_dirty    |= GetPresenter() != nullptr &&
                   !GetPresenter()->hasSwapChain();
     // NV-DXVK end
+    // NV-DXVK start: HDR output
+    m_device->getCommon()->metaHdrOutput().updateDisplay(m_window);
+    const auto requestedColorSpace = WantedHdrColorSpace();
+    m_dirty    |= requestedColorSpace != m_hdrColorSpaceRequested;
+    // NV-DXVK end
 
     m_vsync     = vsync;
 
     m_lastDialog = m_dialog;
 
     try {
+      // NV-DXVK start: Monitor-aware HDR output
+      if (requestedColorSpace != VK_COLOR_SPACE_SRGB_NONLINEAR_KHR && !m_hdrBackBuffer) {
+        PromoteHdrBackBuffers();
+      }
+      // NV-DXVK end
       if (recreate)
         CreatePresenter();
 
@@ -1262,15 +1285,48 @@ namespace dxvk {
         { uint32_t(m_dstRect.right - m_dstRect.left), uint32_t(m_dstRect.bottom - m_dstRect.top) } };
       
 
+      // NV-DXVK start: HDR output
+      const bool hdr10 = m_hdrBackBuffer && info.format.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT;
+      auto& hdrOutput = m_device->getCommon()->metaHdrOutput();
+      const HdrLuminance luminance = hdrOutput.resolveLuminance();
+      if (hdrOutput.needsUpdate(hdr10, luminance)) {
+        // Drain queued scene work before publishing the next frame's output parameters.
+        m_parent->SynchronizeCsThread();
+        hdrOutput.setActive(hdr10, luminance);
+      }
+      m_blitter->setHdrOutput(hdr10 ? 1u : 0u, luminance.paperWhiteNits);
+
+      auto& gui = m_device->getCommon()->getImgui();
+
+      if (hdr10) {
+        // The HUD and the Remix menu are SDR. They are drawn into the back buffer, where 1.0 is UI white,
+        // so the PQ encode puts them at the UI brightness rather than at 10,000 nits.
+        DxvkRenderTargets renderTargets;
+        renderTargets.color[0].view   = m_backBuffers[0]->GetRenderTargetView(false);
+        renderTargets.color[0].layout = m_backBuffers[0]->GetRenderTargetLayout();
+        m_context->bindRenderTargets(renderTargets);
+
+        const VkExtent2D backBufferExtent = { swapImage->info().extent.width, swapImage->info().extent.height };
+
+        if (m_hud != nullptr)
+          m_hud->render(m_context, { swapImage->info().format, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR }, backBufferExtent);
+
+        gui.render(m_context, backBufferExtent);
+      }
+      // NV-DXVK end
+
       m_blitter->presentImage(m_context.ptr(),
         m_imageViews.at(imageIndex), dstRect,
         swapImageView, srcRect);
 
-      if (m_hud != nullptr)
-        m_hud->render(m_context, info.format, info.imageExtent);
+      // NV-DXVK start: HDR output
+      if (!hdr10) {
+        if (m_hud != nullptr)
+          m_hud->render(m_context, info.format, info.imageExtent);
 
-      auto& gui = m_device->getCommon()->getImgui();
-      gui.render(m_context, info.imageExtent);
+        gui.render(m_context, info.imageExtent);
+      }
+      // NV-DXVK end
 
       // NV-DXVK start
       m_parent->m_rtx.OnPresent(m_imageViews.at(imageIndex)->image());
@@ -1336,12 +1392,29 @@ namespace dxvk {
       cFrameId     = FrameId,
       cSync        = Sync,
       cHud         = m_hud,
+      // NV-DXVK start: HUD-less presentation
+      cHudless = m_dlfgPresenter != nullptr ? m_dlfgPresenter->getHudlessImageView(imageIndex) : nullptr,
+      cOutputSettings = m_blitter->outputSettings(),
+      cSrcRect = VkRect2D { { int32_t(m_srcRect.left), int32_t(m_srcRect.top) },
+        { uint32_t(m_srcRect.right - m_srcRect.left), uint32_t(m_srcRect.bottom - m_srcRect.top) } },
+      cDstRect = VkRect2D { { int32_t(m_dstRect.left), int32_t(m_dstRect.top) },
+        { uint32_t(m_dstRect.right - m_dstRect.left), uint32_t(m_dstRect.bottom - m_dstRect.top) } },
+      // NV-DXVK end
       cCommandList = m_context->endRecording()
     ] (DxvkContext* ctx) {
       ScopedGpuProfileZone(ctx, "Queue Present");
 
+      // NV-DXVK start: HUD-less presentation
+      Rc<DxvkCommandList> hudlessCommands = static_cast<RtxContext*>(ctx)->prepareDLFG(
+        cHudless, cOutputSettings, cDstRect, cSrcRect);
       m_device->submitCommandList(cCommandList,
-        cSync.acquire, cSync.present);
+        cSync.acquire, hudlessCommands != nullptr ? VK_NULL_HANDLE : cSync.present);
+      if (hudlessCommands != nullptr) {
+        // The gamma upload and final frame precede the clean-frame conversion on the graphics queue.
+        // Wake FG only once both color images are ready.
+        m_device->submitCommandList(hudlessCommands, VK_NULL_HANDLE, cSync.present);
+      }
+      // NV-DXVK end
       
       // NV-DXVK start: DLFG integration
       if (cHud != nullptr && !cFrameId) {
@@ -1399,6 +1472,13 @@ namespace dxvk {
 
 
   void D3D9SwapChainEx::RecreateSwapChain(BOOL Vsync) {
+    // NV-DXVK start: Drain captured HUD-less and color views before HDR recreation
+    m_parent->SynchronizeCsThread();
+    // A present status can be reused while older present jobs are still queued.
+    // Drain the submission queue and its presenter before replacing their views.
+    m_device->synchronizeSubmissions();
+    // NV-DXVK end
+
     // Ensure that we can safely destroy the swap chain
     VkResult status = m_device->waitForSubmission(&m_presentStatus);
 
@@ -1575,6 +1655,14 @@ namespace dxvk {
     desc.MipLevels          = 1;
     desc.ArraySize          = 1;
     desc.Format             = EnumerateFormat(m_presentParams.BackBufferFormat);
+    // NV-DXVK start: HDR output
+    // A float back buffer lets the image go above paper white while the game's UI still composites over it as SDR.
+    // Storage is promoted only after HDR output is requested on an active HDR display.
+    m_hdrBackBuffer         = WantedHdrColorSpace() != VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+    if (m_hdrBackBuffer) {
+      desc.Format           = D3D9Format::A16B16G16R16F;
+    }
+    // NV-DXVK end
     desc.MultiSample        = m_presentParams.MultiSampleType;
     desc.MultisampleQuality = m_presentParams.MultiSampleQuality;
     desc.Pool               = D3DPOOL_DEFAULT;
@@ -1729,6 +1817,15 @@ namespace dxvk {
           VkSurfaceFormatKHR*       pDstFormats) {
     uint32_t n = 0;
 
+    // NV-DXVK start: HDR output
+    // The SDR formats below are also the fallback for a driver that refuses the HDR10 format.
+    m_hdrColorSpaceRequested = WantedHdrColorSpace();
+    if (m_hdrColorSpaceRequested == VK_COLOR_SPACE_HDR10_ST2084_EXT) {
+      pDstFormats[n++] = { VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_COLOR_SPACE_HDR10_ST2084_EXT };
+      pDstFormats[n++] = { VK_FORMAT_A2R10G10B10_UNORM_PACK32, VK_COLOR_SPACE_HDR10_ST2084_EXT };
+    }
+    // NV-DXVK end
+
     switch (Format) {
       default:
         Logger::warn(str::format("D3D9SwapChainEx: Unexpected format: ", Format));
@@ -1762,6 +1859,44 @@ namespace dxvk {
 
     return n;
   }
+
+
+  // NV-DXVK start: HDR output
+  VkColorSpaceKHR D3D9SwapChainEx::WantedHdrColorSpace() const {
+    return m_device->getCommon()->metaHdrOutput().requestedColorSpace();
+  }
+
+  void D3D9SwapChainEx::PromoteHdrBackBuffers() {
+    m_parent->Flush();
+    m_parent->SynchronizeCsThread();
+    SynchronizePresent();
+    if (m_backBuffers.empty()) {
+      return;
+    }
+
+    std::vector<Com<D3D9Surface, false>> replacements;
+    for (const auto& surface : m_backBuffers) {
+      auto description = *surface->GetCommonTexture()->Desc();
+      description.Format = D3D9Format::A16B16G16R16F;
+      replacements.emplace_back(new D3D9Surface(m_parent, &description, nullptr, nullptr));
+    }
+
+    // Keep the game's surface objects alive and migrate their contents before rebinding.
+    Rc<DxvkSwapchainBlitter> copyBlitter = new DxvkSwapchainBlitter(m_device);
+    m_context->beginRecording(m_device->createCommandList());
+    for (size_t i = 0; i < m_backBuffers.size(); i++) {
+      const VkRect2D rectangle = { { 0, 0 }, m_backBuffers[i]->GetSurfaceExtent() };
+      copyBlitter->presentImage(m_context.ptr(), replacements[i]->GetRenderTargetView(false), rectangle,
+                               m_backBuffers[i]->GetImageView(false), rectangle);
+    }
+    m_device->submitCommandList(m_context->endRecording(), VK_NULL_HANDLE, VK_NULL_HANDLE);
+    for (size_t i = 0; i < m_backBuffers.size(); i++) {
+      m_backBuffers[i]->Swap(replacements[i].ptr());
+    }
+    m_hdrBackBuffer = true;
+    m_parent->m_flags.set(D3D9DeviceFlag::DirtyFramebuffer);
+  }
+  // NV-DXVK end
 
 
   uint32_t D3D9SwapChainEx::PickPresentModes(

@@ -178,6 +178,12 @@ namespace RemixGui {
       const bool changed = ImGui::SliderScalar("##v", type, p_data, p_min, p_max, fmt, flags);
       ImGui::PopStyleColor(2);
 
+      // While the value is typed in, the slider is a text field, and the fill and value text would cover it.
+      ImGuiContext& g = *GImGui;
+      if (TempInputIsActive(g.LastItemData.ID)) {
+        return changed;
+      }
+
       ImVec2 minP = GetItemRectMin();
       ImVec2 maxP = GetItemRectMax();
 
@@ -187,7 +193,6 @@ namespace RemixGui {
       const float t = computeNormalizedValue(type, p_data, p_min, p_max);
       renderFilledOverlay(frameBb, t, style.FrameRounding, overlayAlpha);
 
-      ImGuiContext& g = *GImGui;
       char valueBuf[64];
       const char* valueEnd = valueBuf + ImGui::DataTypeFormatString(valueBuf, IM_ARRAYSIZE(valueBuf), type, p_data, fmt);
       if (g.LogEnabled) {
@@ -226,11 +231,12 @@ namespace RemixGui {
         ImVec2 maxP = GetItemRectMax();
         const ImRect frameBb(minP, maxP);
 
-        const ImGuiStyle& style = GetStyle();
-        const float t = computeNormalizedValue(type, v, v_min, v_max);
-        renderFilledOverlay(frameBb, t, style.FrameRounding, overlayAlpha);
+        // While the value is typed in, the slider is a text field, and the fill and value text would cover it.
+        if (!TempInputIsActive(g.LastItemData.ID)) {
+          const ImGuiStyle& style = GetStyle();
+          const float t = computeNormalizedValue(type, v, v_min, v_max);
+          renderFilledOverlay(frameBb, t, style.FrameRounding, overlayAlpha);
 
-        {
           char valueBuf[64];
           const char* valueEnd = valueBuf + ImGui::DataTypeFormatString(valueBuf, IM_ARRAYSIZE(valueBuf), type, v, effFmt);
           ImGui::RenderTextClipped(frameBb.Min, frameBb.Max, valueBuf, valueEnd, nullptr, ImVec2(0.5f, 0.5f));
@@ -774,25 +780,20 @@ namespace RemixGui {
   }
 
 
+  // The getter overload lays out the labeled row itself, so these pass the label straight through.
   bool Combo(const char* label, int* currentItem, const char* const items[], int itemsCount, int heightInItems) {
-    return withLabeledRow(label, [&]() {
-      SetNextItemWidth(GetRowFieldWidth());
-      return Combo("##v", currentItem, Items_ArrayGetter, (void*) items, itemsCount, heightInItems);
-    });
+    return Combo(label, currentItem, Items_ArrayGetter, (void*) items, itemsCount, heightInItems);
   }
 
   // Combo box helper allowing to pass all items in a single string literal holding multiple zero-terminated items "item1\0item2\0"
   bool Combo(const char* label, int* currentItem, const char* itemsSeparatedByZeros, int heightInItems) {
-    return withLabeledRow(label, [&]() {
-      SetNextItemWidth(GetRowFieldWidth());
-      int itemsCount = 0;
-      const char* p = itemsSeparatedByZeros;
-      while (*p) {
-        p += strlen(p) + 1;
-        itemsCount++;
-      }
-      return Combo("##v", currentItem, Items_SingleStringGetter, (void*) itemsSeparatedByZeros, itemsCount, heightInItems);
-    });
+    int itemsCount = 0;
+    const char* p = itemsSeparatedByZeros;
+    while (*p) {
+      p += strlen(p) + 1;
+      itemsCount++;
+    }
+    return Combo(label, currentItem, Items_SingleStringGetter, (void*) itemsSeparatedByZeros, itemsCount, heightInItems);
   }
 
   void Separator() {

@@ -22,6 +22,8 @@
 #pragma once
 
 #include "../dxvk_context.h"
+#include "../dxvk_queue.h"
+#include "../dxvk_swapchain_blitter.h"
 #include "rtx_resources.h"
 #include "rtx_asset_exporter.h"
 #include "rtx_camera_manager.h"
@@ -41,6 +43,7 @@ using remixapi_LightHandle = remixapi_LightHandle_T*;
 
 namespace dxvk {
   class DxvkContext;
+  class RtxSubtractiveBlend;
   class AssetExporter;
   class SceneManager;
   class TerrainBaker;
@@ -72,6 +75,9 @@ namespace dxvk {
     RtxContext(const Rc<DxvkDevice>& device);
     ~RtxContext();
 
+    void drawSubtractive(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance);
+    void drawIndexedSubtractive(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance);
+
     float getGpuIdleTimeSinceLastCall();
 
     /**
@@ -98,6 +104,12 @@ namespace dxvk {
     void endFrame(std::uint64_t cachedReflexFrameId, Rc<DxvkImage> targetImage = nullptr, bool callInjectRtx = true);
 
     void onPresent(Rc<DxvkImage> targetImage = nullptr);
+
+    Rc<DxvkCommandList> prepareDLFG(
+      const Rc<DxvkImageView>& hudless,
+      const DxvkSwapchainBlitter::OutputSettings& outputSettings,
+      VkRect2D dstRect,
+      VkRect2D srcRect);
 
     /**
       * \brief Set D3D9 specific constant buffers
@@ -176,6 +188,9 @@ namespace dxvk {
     virtual void updateRaytracingShaderResources() override;
 
   private:
+    friend class RtxSubtractiveBlend;
+    std::unique_ptr<RtxSubtractiveBlend> m_subtractiveBlend;
+
     // This enum is for internal use only.
     // There is a mode called UpscalerType in RtxOptions, but it doesn't contain DLSS-RR because RR is considered as a special mode of DLSS.
     enum class InternalUpscaler {
@@ -223,7 +238,12 @@ namespace dxvk {
     void dispatchObjectPicking(Resources::RaytracingOutput& rtOutput, const VkExtent3D& srcExtent, const VkExtent3D& targetExtent);
     // Keeps the first-hit surface-index image alive while a request waits for it, and reads it back.
     void dispatchFirstHitSurfaceIndexReadback(Resources::RaytracingOutput& rtOutput, const VkExtent3D& srcExtent);
-    void dispatchDLFG();
+    void dispatchDLFG(const Rc<DxvkImage>& sceneImage);
+
+    DxvkFrameInterpolationInfo m_dlfgFrameInfo = {};
+    Resources::Resource m_dlfgScene;
+    Rc<DxvkContext> m_dlfgHudlessContext;
+    Rc<DxvkSwapchainBlitter> m_dlfgHudlessBlitter;
     void updateMetrics(const float gpuIdleTimeMilliseconds, const bool raytracedThisFrame);
     void rasterizeToSkyMatte(const DrawParameters& params, const DrawCallState& drawCallState);
     void initSkyProbe();

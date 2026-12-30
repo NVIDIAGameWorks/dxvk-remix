@@ -38,15 +38,30 @@
 #define TONEMAPPING_TONE_CURVE_TONE_CURVE_INPUT_OUTPUT    1
 
 #define TONEMAPPING_APPLY_TONEMAPPING_COLOR_INPUT          0
-#define TONEMAPPING_APPLY_TONEMAPPING_TONE_CURVE_INPUT     1
 #define TONEMAPPING_APPLY_TONEMAPPING_EXPOSURE_INPUT       2
 #define TONEMAPPING_APPLY_TONEMAPPING_COLOR_OUTPUT         3
+
+#define DISPLAY_TONEMAPPING_COLOR_INPUT_OUTPUT                0
+#define DISPLAY_TONEMAPPING_EXPOSURE_INPUT                    1
+#define DISPLAY_TONEMAPPING_TONE_CURVE_INPUT                  2
 
 #define TONEMAPPING_TONE_CURVE_SAMPLE_COUNT               256
 
 #define EXPOSURE_HISTOGRAM_SIZE                           256
 
+#define LOCAL_EXPOSURE_ASSEMBLED_INPUT                    3
+#define LOCAL_EXPOSURE_GUIDANCE_INPUT                     4
+#define LOCAL_EXPOSURE_LUMINANCE_INPUT                    5
+#define LOCAL_EXPOSURE_WEIGHT_INPUT                       6
+
 // Constants
+
+// Display tone curves, the values of rtx.tonemap.curve. Game default resolves to one of the others on the CPU.
+static const uint32_t kDisplayCurveGameDefault = 0;
+static const uint32_t kDisplayCurveNone = 1;
+static const uint32_t kDisplayCurveAces = 2;
+static const uint32_t kDisplayCurveNova = 3;
+static const uint32_t kDisplayCurveAdaptive = 4;
 
 static const uint32_t ditherModeNone = 0;
 static const uint32_t ditherModeSpatialOnly = 1;
@@ -71,7 +86,17 @@ struct ToneMappingAutoExposureArgs {
   uint pad2;
 };
 
+struct LocalExposureArgs {
+  vec4 mipPixelSize;
+  uint useNarkowiczFit;
+  uint debugView;
+  uint pad0;
+  uint pad1;
+};
+
 struct ToneMappingHistogramArgs {
+  LocalExposureArgs localExposure;
+
   float toneCurveMinStops;
   float toneCurveMaxStops;
   uint enableAutoExposure;
@@ -92,30 +117,9 @@ struct ToneMappingCurveArgs {
   float toneCurveMinStops;
   
   float toneCurveMaxStops;
-  uint pad0;
+  float outputPeak;
   uint pad1;
   uint pad2;
-};
-
-struct ToneMappingApplyToneMappingArgs {
-  uint toneMappingEnabled;
-  uint debugMode; // If true shows from left to right: Reinhard (0-0.25), Heji Burgess-Dawson (0.25-0.5), and dynamic tone mappers (0.5-1) along with a tone curve on the same screen.
-  uint enableAutoExposure;
-  uint colorGradingEnabled;
-
-  float shadowContrast;       // See ToneMappingCurveArgs
-  float shadowContrastEnd;    // See ToneMappingCurveArgs
-  float exposureFactor;
-  float contrast;
-
-  // Color grading
-  vec3 colorBalance;
-  float saturation;
-
-  float toneCurveMinStops;
-  float toneCurveMaxStops;
-  uint finalizeWithACES;
-  uint useLegacyACES;
 };
 
 struct FastToneMappingArgs {
@@ -124,12 +128,35 @@ struct FastToneMappingArgs {
   uint enableHighlightRecovery;
   uint pad0;
 
-  // Highlight recovery (inverse tonemap): substitute the original HDR back in for pixels that were
-  // very bright in HDR and land in the active curve's shoulder. Thresholds are smoothstep edges:
-  //   .x/.y = exposed HDR max-channel preserve range
-  //   .z/.w = exposed LDR max-channel shoulder range
+  // Smoothstep edges for highlight recovery. See rtx.dlssNeuralRendering.highlightRecoveryThresholds.
   vec4 highlightRecoveryThresholds;
 };
 
+struct DisplayToneMappingArgs {
+  LocalExposureArgs localExposureArgs;
+
+  vec3 colorBalance;
+  float contrast;
+
+  float saturation;
+  float gradingStrength;
+  uint colorGradingEnabled;
+  uint debugMode;
+
+  uint curve;                 // kDisplayCurve*, never kDisplayCurveGameDefault.
+  uint acesNarkowiczFit;      // Selects the Narkowicz fit for kDisplayCurveAces. Otherwise the Hill fit.
+  uint adaptiveCurve;         // Applies the adaptive histogram curve before `curve`.
+  uint localExposure;
+
+  uint enableAutoExposure;
+  float exposureFactor;
+  float outputPeak;           // The display peak relative to paper white. 1 in SDR.
+  float midGrayScale;
+
+  float toneCurveMinStops;
+  float toneCurveMaxStops;
+  uint hdrOutput;
+  float novaToeStrength;
+};
 
 #endif  // TONEMAPPING_H

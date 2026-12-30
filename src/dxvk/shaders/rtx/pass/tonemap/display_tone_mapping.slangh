@@ -1,0 +1,75 @@
+/*
+* Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+*
+* Permission is hereby granted, free of charge, to any person obtaining a
+* copy of this software and associated documentation files (the "Software"),
+* to deal in the Software without restriction, including without limitation
+* the rights to use, copy, modify, merge, publish, distribute, sublicense,
+* and/or sell copies of the Software, and to permit persons to whom the
+* Software is furnished to do so, subject to the following conditions:
+*
+* The above copyright notice and this permission notice shall be included in
+* all copies or substantial portions of the Software.
+*
+* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+* IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+* FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+* THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+* LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+* FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+* DEALINGS IN THE SOFTWARE.
+*/
+#pragma once
+
+#include "rtx/pass/tonemap/tonemapping.slangh"
+
+// Applies the display tone curve `curve` (kDisplayCurve*) to exposed linear Rec.709 color.
+float3 applyDisplayToneCurve(float3 color, uint curve, bool acesNarkowiczFit, float peak, float novaToeStrength)
+{
+  // Float32 curve evaluation retains exposed values beyond the FP16 storage range.
+  color = float3(isValidValue(color.r) ? clamp(color.r, -1e15f, 1e15f) : 0.0f,
+                 isValidValue(color.g) ? clamp(color.g, -1e15f, 1e15f) : 0.0f,
+                 isValidValue(color.b) ? clamp(color.b, -1e15f, 1e15f) : 0.0f);
+  if (curve == kDisplayCurveAces)
+  {
+    return ACESFilmHDR(color, acesNarkowiczFit, peak);
+  }
+  if (curve == kDisplayCurveNova)
+  {
+    return novaToneCurve(color, peak, novaToeStrength);
+  }
+  return color;
+}
+
+// A signed power moves middle gray while preserving black and the display peak.
+float3 applyDisplayBrightnessPower(float3 color, float scale, float peak)
+{
+  if (scale == 1.0f)
+  {
+    return color;
+  }
+  const float gray = 0.18f;
+  const float target = clamp(gray * scale, 1e-5f, peak - 1e-5f);
+  const float exponent = log2(target / peak) / log2(gray / peak);
+  return sign(color) * peak * pow(abs(color) / peak, float3(exponent));
+}
+
+float3 gradeDisplayColor(float3 color, float3 balance, float contrast, float saturation, float strength)
+{
+  if (strength == 0.0f)
+  {
+    return color;
+  }
+  float3 graded = color * balance;
+  // Signed power contrast preserves black and pivots around middle gray.
+  if (contrast == 0.0f)
+  {
+    graded = sign(graded) * 0.18f;
+  }
+  else if (contrast != 1.0f)
+  {
+    graded = sign(graded) * 0.18f * pow(abs(graded) / 0.18f, float3(contrast));
+  }
+  graded = lerp(float3(calcBt709Luminance(graded)), graded, saturation);
+  return lerp(color, graded, strength);
+}

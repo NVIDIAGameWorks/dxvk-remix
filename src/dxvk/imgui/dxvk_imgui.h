@@ -239,6 +239,7 @@ namespace dxvk {
       const Rc<DxvkContext>& ctx,
       const int subItemWidth,
       const int subItemIndent);
+    void showUserDisplaySettings(const Rc<DxvkContext>& ctx);
     void showUserContentSettings(
       const Rc<DxvkContext>& ctx,
       const int subItemWidth,

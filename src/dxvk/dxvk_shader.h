@@ -304,6 +304,9 @@ namespace dxvk {
     // NV-DXVK end
 
   private:
+    // NV-DXVK start: Subtractive UI shader variants
+    friend class RtxSubtractiveBlend;
+    // NV-DXVK end
     
     VkShaderStageFlagBits m_stage;
     SpirvCompressedBuffer m_code;

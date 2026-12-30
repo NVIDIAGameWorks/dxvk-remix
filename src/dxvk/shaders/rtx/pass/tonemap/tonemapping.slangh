@@ -26,7 +26,7 @@
 #include "rtx/utility/common.slangh"
 #include "rtx/utility/math.slangh"
 
-#include "ACES.hlsl"
+#include "rtx/pass/tonemap/tone_curves.slangh"
 
 static const uint kHistogramFixedPointScale = 0x100;
 
@@ -74,35 +74,4 @@ float normalizedEVToHistogramOffset(float normalizedEV)
 float histogramOffsetToNormalizedEV(float offset)
 {
   return saturate((offset - 1) / float(EXPOSURE_HISTOGRAM_SIZE - 2));
-}
-
-// Approximation of ACES
-// https://knarkowicz.wordpress.com/2016/01/06/aces-filmic-tone-mapping-curve/
-float3 ACESFilmApproximation(float3 x)
-{
-  float a = 2.51f;
-  float b = 0.03f;
-  float c = 2.43f;
-  float d = 0.59f;
-  float e = 0.14f;
-  return saturate((x*(a*x+b))/(x*(c*x+d)+e));
-}
-
-float3 ACESFilm(float3 color, bool useLegacyACES, bool suppressBlackLevelClamp = false)
-{
-  if (useLegacyACES)
-  {
-    return ACESFilmApproximation(color);
-  }
-  return ACESFitted(color, suppressBlackLevelClamp);
-}
-
-// Color grading applied after tonemapping by both the global and the local tonemapper: color balance, then contrast around
-// mid grey (0.18), then saturation. The result is clamped to [0, 1]: a saturation above 1 extrapolates away from the
-// luminance and can push channels outside that range.
-float3 colorGrading(float3 color, float3 colorBalance, float contrast, float saturation)
-{
-  color = color * colorBalance;
-  color = saturate((contrast * (color - 0.18f)) + 0.18f);
-  return saturate(mix(float3(calcBt709Luminance(color)), color, saturation));
 }

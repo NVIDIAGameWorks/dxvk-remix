@@ -199,6 +199,16 @@ namespace dxvk {
     bool                      m_dirty    = true;
     bool                      m_vsync    = true;
 
+    // NV-DXVK start: HDR output
+    // Float storage retains scene highlights while the game composites its UI.
+    bool                      m_hdrBackBuffer = false;
+    // Requested color space, including requests that fell back to SDR.
+    VkColorSpaceKHR           m_hdrColorSpaceRequested = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+
+    VkColorSpaceKHR WantedHdrColorSpace() const;
+    void PromoteHdrBackBuffers();
+    // NV-DXVK end
+
     bool                      m_dialog;
     bool                      m_lastDialog = false;
 

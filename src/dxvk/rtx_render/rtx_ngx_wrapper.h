@@ -376,12 +376,14 @@ namespace dxvk {
       VkCommandBuffer clientCommandList,
       Rc<DxvkImageView> interpolatedOutput,
       Rc<DxvkImageView> compositedColorBuffer,
+      Rc<DxvkImageView> hudless,
       Rc<DxvkImageView> motionVectors,
       Rc<DxvkImageView> depth,
       const RtCamera& camera,
       Vector2 motionVectorScale,
       uint32_t interpolatedFrameIndex,
       uint32_t interpolatedFrameCount,
+      bool isContentHdr,
       bool resetHistory);
 
     void releaseNGXFeature() override;

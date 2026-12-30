@@ -2625,6 +2625,7 @@ namespace dxvk {
         cPrimCount = PrimitiveCount,
         cStartVertex = StartVertex,
         cInstanceCount = GetInstanceCount(),
+        cSubtractiveBlend = ShouldEmulateSubtractiveBlend(),
         cDrawCall = bool( drawPrepare & PrepareDrawFlag::OriginalDrawCall )
       ](DxvkContext* ctx) {
         auto drawInfo = GenerateDrawInfo(cPrimType, cPrimCount, cInstanceCount);
@@ -2633,9 +2634,11 @@ namespace dxvk {
 
         ctx->setPushConstantBank(DxvkPushConstantBank::D3D9);
         if (cDrawCall) {
-          ctx->draw(
-            drawInfo.vertexCount, drawInfo.instanceCount,
-            cStartVertex, 0);
+          if (cSubtractiveBlend) {
+            static_cast<RtxContext*>(ctx)->drawSubtractive(drawInfo.vertexCount, drawInfo.instanceCount, cStartVertex, 0);
+          } else {
+            ctx->draw(drawInfo.vertexCount, drawInfo.instanceCount, cStartVertex, 0);
+          }
         }
       });
     }
@@ -2680,6 +2683,7 @@ namespace dxvk {
         cStartIndex = StartIndex,
         cBaseVertexIndex = BaseVertexIndex,
         cInstanceCount = GetInstanceCount(),
+        cSubtractiveBlend = ShouldEmulateSubtractiveBlend(),
         cDrawCall = bool( drawPrepare & PrepareDrawFlag::OriginalDrawCall )
       ](DxvkContext* ctx) {
         auto drawInfo = GenerateDrawInfo(cPrimType, cPrimCount, cInstanceCount);
@@ -2688,10 +2692,11 @@ namespace dxvk {
 
         ctx->setPushConstantBank(DxvkPushConstantBank::D3D9);
         if (cDrawCall) {
-          ctx->drawIndexed(
-            drawInfo.vertexCount, drawInfo.instanceCount,
-            cStartIndex,
-            cBaseVertexIndex, 0);
+          if (cSubtractiveBlend) {
+            static_cast<RtxContext*>(ctx)->drawIndexedSubtractive(drawInfo.vertexCount, drawInfo.instanceCount, cStartIndex, cBaseVertexIndex, 0);
+          } else {
+            ctx->drawIndexed(drawInfo.vertexCount, drawInfo.instanceCount, cStartIndex, cBaseVertexIndex, 0);
+          }
         }
       });
     }
@@ -2742,6 +2747,7 @@ namespace dxvk {
         cPrimCount = PrimitiveCount,
         cInstanceCount = GetInstanceCount(),
         cStride = VertexStreamZeroStride,
+        cSubtractiveBlend = ShouldEmulateSubtractiveBlend(),
         cDrawCall = bool( drawPrepare & PrepareDrawFlag::OriginalDrawCall )
       ](DxvkContext* ctx) {
         auto drawInfo = GenerateDrawInfo(cPrimType, cPrimCount, cInstanceCount);
@@ -2751,7 +2757,11 @@ namespace dxvk {
         ctx->setPushConstantBank(DxvkPushConstantBank::D3D9);
         ctx->bindVertexBuffer(0, cBufferSlice, cStride);
         if (cDrawCall) {
-          ctx->draw(drawInfo.vertexCount, drawInfo.instanceCount, 0, 0);
+          if (cSubtractiveBlend) {
+            static_cast<RtxContext*>(ctx)->drawSubtractive(drawInfo.vertexCount, drawInfo.instanceCount, 0, 0);
+          } else {
+            ctx->draw(drawInfo.vertexCount, drawInfo.instanceCount, 0, 0);
+          }
         }
         ctx->bindVertexBuffer(0, DxvkBufferSlice(), 0);
       });
@@ -2820,6 +2830,7 @@ namespace dxvk {
         cStride = VertexStreamZeroStride,
         cInstanceCount = GetInstanceCount(),
         cIndexType = DecodeIndexType(static_cast<D3D9Format>(IndexDataFormat)),
+        cSubtractiveBlend = ShouldEmulateSubtractiveBlend(),
         cDrawCall = bool( drawPrepare & PrepareDrawFlag::OriginalDrawCall )
       ](DxvkContext* ctx) {
         auto drawInfo = GenerateDrawInfo(cPrimType, cPrimCount, cInstanceCount);
@@ -2829,7 +2840,11 @@ namespace dxvk {
         ctx->bindVertexBuffer(0, cBufferSlice.subSlice(0, cVertexSize), cStride);
         ctx->bindIndexBuffer(cBufferSlice.subSlice(cVertexSize, cBufferSlice.length() - cVertexSize), cIndexType);
         if (cDrawCall) {
-          ctx->drawIndexed(drawInfo.vertexCount, drawInfo.instanceCount, 0, 0, 0);
+          if (cSubtractiveBlend) {
+            static_cast<RtxContext*>(ctx)->drawIndexedSubtractive(drawInfo.vertexCount, drawInfo.instanceCount, 0, 0, 0);
+          } else {
+            ctx->drawIndexed(drawInfo.vertexCount, drawInfo.instanceCount, 0, 0, 0);
+          }
         }
         ctx->bindVertexBuffer(0, DxvkBufferSlice(), 0);
         ctx->bindIndexBuffer(DxvkBufferSlice(), VK_INDEX_TYPE_UINT32);
@@ -6182,6 +6197,28 @@ namespace dxvk {
     });
   }
 
+
+  // NV-DXVK start: Ordered subtractive UI blending
+  bool D3D9DeviceEx::ShouldEmulateSubtractiveBlend() {
+    const auto& states = m_state.renderStates;
+    if (!states[D3DRS_ALPHABLENDENABLE] || m_state.renderTargets[0] == nullptr) {
+      return false;
+    }
+    auto subtractive = [](DWORD op) {
+      return op == D3DBLENDOP_SUBTRACT || op == D3DBLENDOP_REVSUBTRACT;
+    };
+    const DWORD mask = states[D3DRS_COLORWRITEENABLE];
+    const DWORD alphaOp = states[D3DRS_SEPARATEALPHABLENDENABLE]
+      ? states[D3DRS_BLENDOPALPHA] : states[D3DRS_BLENDOP];
+    if (!((subtractive(states[D3DRS_BLENDOP]) && (mask & 7)) ||
+          (subtractive(alphaOp) && (mask & D3DCOLORWRITEENABLE_ALPHA)))) {
+      return false;
+    }
+    const auto* texture = m_state.renderTargets[0]->GetCommonTexture();
+    return texture->Desc()->IsBackBuffer &&
+      texture->GetImage()->info().format == VK_FORMAT_R16G16B16A16_SFLOAT;
+  }
+  // NV-DXVK end
 
   void D3D9DeviceEx::BindBlendState() {
     ScopedCpuProfileZone();

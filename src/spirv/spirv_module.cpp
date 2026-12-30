@@ -10,6 +10,46 @@ namespace dxvk {
   }
   
   
+  // NV-DXVK start: Augment an existing fragment shader
+  SpirvModule::SpirvModule(SpirvCodeBuffer source)
+  : m_version(source.data()[1]), m_id(source.data()[3]) {
+    bool declarations = false;
+    for (auto instruction : source) {
+      const auto op = instruction.opCode();
+      if (op == spv::OpFunction) {
+        break;
+      }
+      if (op == spv::OpExtInstImport) {
+        if (std::strcmp(instruction.chr(2), "GLSL.std.450") == 0) {
+          m_instExtGlsl450 = instruction.arg(1);
+        }
+        for (uint32_t i = 0; i < instruction.length(); ++i) {
+          m_instExt.putWord(instruction.arg(i));
+        }
+      }
+      if (op >= spv::OpTypeVoid && op <= spv::OpTypeForwardPointer) {
+        declarations = true;
+      }
+      if (declarations) {
+        for (uint32_t i = 0; i < instruction.length(); ++i) {
+          m_typeConstDefs.putWord(instruction.arg(i));
+        }
+      }
+    }
+    if (!m_instExtGlsl450) {
+      instImportGlsl450();
+    }
+  }
+
+  void SpirvModule::opBeginInvocationInterlock() {
+    m_code.putIns(spv::OpBeginInvocationInterlockEXT, 1);
+  }
+
+  void SpirvModule::opEndInvocationInterlock() {
+    m_code.putIns(spv::OpEndInvocationInterlockEXT, 1);
+  }
+  // NV-DXVK end
+
   SpirvModule::~SpirvModule() {
     
   }

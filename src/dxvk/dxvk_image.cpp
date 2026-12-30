@@ -47,6 +47,13 @@ namespace dxvk {
     info.sharingMode           = VK_SHARING_MODE_EXCLUSIVE;
     info.queueFamilyIndexCount = 0;
     info.pQueueFamilyIndices   = nullptr;
+    // NV-DXVK start: Concurrent image sharing
+    if (createInfo.queueFamilyIndices.size() > 1) {
+      info.sharingMode = VK_SHARING_MODE_CONCURRENT;
+      info.queueFamilyIndexCount = uint32_t(createInfo.queueFamilyIndices.size());
+      info.pQueueFamilyIndices = createInfo.queueFamilyIndices.data();
+    }
+    // NV-DXVK end
     info.initialLayout         = createInfo.initialLayout;
 
     m_shared = canShareImage(info, createInfo.sharing);

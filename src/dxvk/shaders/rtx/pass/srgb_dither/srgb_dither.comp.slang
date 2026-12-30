@@ -42,14 +42,11 @@ void main(uint2 threadId : SV_DispatchThreadID)
     return;
   }
 
-  const float3 inputColor = imageLoad(InOutColorBuffer, threadId).xyz;
+  float3 inputColor = imageLoad(InOutColorBuffer, threadId).xyz;
   float3 gammaColor = 0;
   if (cb.inversionAmount > 0.0f)
   {
-    // Keep the legacy negative in display values, including for linear captures.
-    // Note for future HDR addition: linear should be normalized to 1.0 being paperwhite and then the inversion proceeds as already done here, in SDR
-    // The final linear color should be mix( inputColor, invertedColor, cb.inversionAmount ); so you get HDR values in the transition values
-    // At the end, multiply your linearColor by the number of nits for paperwhite before converting from linearNits to displayReferred space
+    // Inversion targets SDR display values relative to paper white.
     const float3 displayColor = linearToGamma(saturate(inputColor));
     float3 modeColor = 1.0f - displayColor;
     if (cb.inversionMode == inversionModeThresholdInvert)
@@ -62,12 +59,29 @@ void main(uint2 threadId : SV_DispatchThreadID)
       }
     }
 
-    const float3 invertedColor = mix(displayColor, modeColor, cb.inversionAmount);
-    gammaColor = cb.performSRGBConversion ? invertedColor : gammaToLinear(invertedColor);
+    if (cb.hdrOutput)
+    {
+      // Blend in linear light so partial inversion retains the scene's HDR range.
+      inputColor = mix(inputColor, gammaToLinear(modeColor), cb.inversionAmount);
+    }
+    else
+    {
+      const float3 invertedColor = mix(displayColor, modeColor, cb.inversionAmount);
+      gammaColor = cb.performSRGBConversion ? invertedColor : gammaToLinear(invertedColor);
+    }
   }
-  else
+  else if (!cb.hdrOutput)
   {
     gammaColor = (cb.performSRGBConversion > 0) ? linearToGamma(inputColor) : inputColor;
+  }
+
+  // Preserve signed HDR colors for gamma-space UI blending. Presentation encodes HDR10.
+  if (cb.hdrOutput)
+  {
+    const float3 linearColor = clamp(inputColor, float3(-float16Max), float3(float16Max));
+    const float3 encodedColor = cb.performSRGBConversion ? sign(linearColor) * pow(abs(linearColor), float3(1.0f / 2.2f)) : linearColor;
+    InOutColorBuffer[threadId] = float4(encodedColor, 1.0f);
+    return;
   }
 
   // Apply dithering as the last step before output to break up banding artifacts.

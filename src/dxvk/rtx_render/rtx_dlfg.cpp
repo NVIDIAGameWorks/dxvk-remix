@@ -401,6 +401,7 @@ namespace dxvk {
 
     m_backbufferImages.resize(m_appRequestedImageCount);
     m_backbufferViews.resize(m_appRequestedImageCount);
+    m_hudlessViews.resize(m_appRequestedImageCount);
     m_backbufferAcquireSemaphores.resize(m_appRequestedImageCount);
     m_backbufferPresentSemaphores.resize(m_appRequestedImageCount);
     m_backbufferInFlight.resize(m_appRequestedImageCount);
@@ -411,6 +412,25 @@ namespace dxvk {
     for (std::uint32_t i = 0; i < m_appRequestedImageCount; i++) {
       m_backbufferImages[i] = m_device->createImage(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::RTXRenderTarget, "DLFG backbuffer");
       m_backbufferViews[i] = m_device->createImageView(m_backbufferImages[i], viewInfo);
+
+      // Reuse follows the same acquire/present semaphores as the composited back buffer.
+      DxvkImageCreateInfo hudlessInfo = info;
+      hudlessInfo.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+      hudlessInfo.shared = VK_TRUE;
+      hudlessInfo.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+      hudlessInfo.stages = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+      hudlessInfo.access = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
+      const uint32_t graphicsFamily = m_device->queues().graphics.queueFamily;
+      const uint32_t fgFamily = m_device->queues().__DLFG_QUEUE.queueFamily;
+      if (graphicsFamily != fgFamily) {
+        hudlessInfo.queueFamilyIndices = { graphicsFamily, fgFamily };
+      }
+      Rc<DxvkImage> hudlessImage = m_device->createImage(hudlessInfo,
+        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::RTXRenderTarget, "DLFG HUD-less output");
+      DxvkImageViewCreateInfo hudlessViewInfo = viewInfo;
+      hudlessViewInfo.usage = hudlessInfo.usage;
+      m_hudlessViews[i] = m_device->createImageView(hudlessImage, hudlessViewInfo);
 
       char buf[32];
       snprintf(buf, sizeof(buf), "backbuffer acquire %u", i);
@@ -527,16 +547,19 @@ namespace dxvk {
     commandList->addWaitSemaphore(swapchainImage.sync.acquire);
 
     // run DLFG to populate the swapchain image
+    const bool isContentHdr = m_info.format.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT;
     const bool interpolated = dlfg.dispatch(m_ctx,
                                             commandList,
                                             present.frameInterpolation.camera,
                                             m_swapchainImageViews[swapchainImage.index],
                                             m_backbufferViews[present.acquiredImageIndex],
+                                            present.frameInterpolation.hudless,
                                             present.frameInterpolation.motionVectors,
                                             present.frameInterpolation.depth,
                                             interpolatedFrameIndex,
                                             present.frameInterpolation.interpolatedFrameCount,
-                                            false);
+                                            isContentHdr,
+                                            present.frameInterpolation.resetHistory);
 
     // The acquired image is still presented if FG fails.
     // Copy the rendered frame to provide valid contents.
@@ -1418,10 +1441,12 @@ namespace dxvk {
                           const RtCamera& camera,
                           Rc<DxvkImageView> outputImage,                       // VK_IMAGE_LAYOUT_GENERAL
                           Rc<DxvkImageView> colorBuffer,                       // VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+                          Rc<DxvkImageView> hudless,
                           Rc<DxvkImageView> primaryScreenSpaceMotionVector,    // VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
                           Rc<DxvkImageView> primaryDepth,                      // VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
                           uint32_t interpolatedFrameIndex,                     // starts at 0
                           uint32_t interpolatedFrameCount,                     // total number of frames we will interpolate before the next rendered frame
+                          bool isContentHdr,
                           bool resetHistory) {
     ScopedCpuProfileZone();
 
@@ -1468,6 +1493,11 @@ namespace dxvk {
       m_contextDirty = true;
     }
 
+    const VkFormat outputFormat = outputImage->info().format;
+    if (outputFormat != m_currentOutputFormat || isContentHdr != m_currentContentHdr) {
+      m_contextDirty = true;
+    }
+
     if (m_contextDirty) {
       assert(m_dlfgContext != nullptr);
 
@@ -1481,11 +1511,13 @@ namespace dxvk {
       if (!m_dlfgContext->initialize(ctx,
                                 commandList->getCmdBuffer(),
                                 m_currentDisplaySize,
-                                outputImage->info().format,
+                                outputFormat,
                                 s_dlfgPreset.load() == kLitePreset)) {
         markDLFGFailed();
         return false;
       }
+      m_currentOutputFormat = outputFormat;
+      m_currentContentHdr = isContentHdr;
       m_contextDirty = false;
       resetHistory = true;
     }
@@ -1494,6 +1526,8 @@ namespace dxvk {
 
     commandList->trackResource<DxvkAccess::Write>(outputImage);
     commandList->trackResource<DxvkAccess::Read>(colorBuffer);
+    commandList->trackResource<DxvkAccess::Read>(hudless);
+    commandList->trackResource<DxvkAccess::Read>(hudless->image());
 
     {
       ScopedGpuProfileZone_Present(m_device, commandList->getCmdBuffer(), "DLFG evaluate");
@@ -1504,12 +1538,14 @@ namespace dxvk {
                                                     commandList->getCmdBuffer(),
                                                     outputImage,
                                                     colorBuffer,
+                                                    hudless,
                                                     primaryScreenSpaceMotionVector,
                                                     primaryDepth,
                                                     camera,
                                                     Vector2(1.0f, 1.0f),
                                                     interpolatedFrameIndex,
                                                     interpolatedFrameCount,
+                                                    isContentHdr,
                                                     resetHistory);
 
       switch (res) {

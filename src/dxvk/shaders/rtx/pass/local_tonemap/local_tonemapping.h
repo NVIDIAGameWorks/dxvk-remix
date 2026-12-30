@@ -45,14 +45,6 @@
 #define BLEND_LAPLACIAN_OUTPUT                  4
 #define BLEND_LAPLACIAN_DEBUG_VIEW_OUTPUT       5
 
-#define FINAL_COMBINE_MIP_ASSEMBLE             0
-#define FINAL_COMBINE_ORIGINAL_MIP0            1
-#define FINAL_COMBINE_ORIGINAL_MIP             2
-#define FINAL_COMBINE_WEIGHT_MIP0              3
-#define FINAL_COMBINE_OUTPUT                   4
-#define FINAL_COMBINE_DEBUG_VIEW_OUTPUT        5
-#define FINAL_COMBINE_EXPOSURE                 6
-
 // Constant buffers
 
 struct LuminanceArgs
@@ -62,7 +54,7 @@ struct LuminanceArgs
   float highlights;
   uint debugView;
 
-  uint useLegacyACES;
+  uint useNarkowiczFit;
   uint pad1;
   uint pad2;
   uint enableAutoExposure;
@@ -87,30 +79,10 @@ struct BlendLaplacianArgs
   uvec2 resolution;
   uint boostLocalContrast;
   uint debugView;
-};
-
-struct FinalCombineArgs
-{
-  vec4 mipPixelSize;
-
-  uvec2 resolution;
-  float exposure;
-  uint debugView;
-
-  uint finalizeWithACES;
-  uint enableAutoExposure;
-  uint useLegacyACES;
-  uint colorGradingEnabled;
-
-  // Color grading (rtx.tonemap.colorBalance, contrast and saturation), as in the global tonemapper.
-  vec3 colorBalance;
-  float contrast;
-
-  float saturation;
+  float coarsestBlend;
   uint pad0;
   uint pad1;
   uint pad2;
 };
-
 
 #endif  // LOCAL_TONEMAPPING_H

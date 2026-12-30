@@ -177,7 +177,7 @@ void main(uint linearIndex : SV_GroupIndex)
   // 0.18 maps most closely to kToneCurveSampleCount * (log2(0.18) - kToneCurveMinStops)/(kToneCurveMaxStops - kToneCurveMinStops) = 196.8.
   const uint kCrossover = kToneCurveSampleCount * (log2(0.18) - cb.toneCurveMinStops) / (cb.toneCurveMaxStops - cb.toneCurveMinStops);
   const float slopeLo = computeSlopes(originalHist, 0, kCrossover, min(-r, log2(0.17)), log2(0.18), linearIndex);
-  const float slopeHi = computeSlopes(originalHist, kCrossover, kToneCurveSampleCount, log2(0.18), 0.0f, linearIndex);
+  const float slopeHi = computeSlopes(originalHist, kCrossover, kToneCurveSampleCount, log2(0.18), log2(cb.outputPeak), linearIndex);
   float mySlope = linearIndex < kCrossover ? slopeLo : slopeHi;
     
   if (linearIndex < kCrossover) 
@@ -216,7 +216,7 @@ void main(uint linearIndex : SV_GroupIndex)
     myToneCurve = (hiSAT - loSAT) / max(float(highIndex - lowIndex), 1e-6);
 
     // Shift the entire curve up or down:
-    myToneCurve += cb.curveShift;
+    myToneCurve += cb.curveShift + log2(cb.outputPeak);
   }
     
   // Temporal filtering

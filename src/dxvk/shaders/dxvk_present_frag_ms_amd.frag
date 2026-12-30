@@ -1,4 +1,7 @@
 #version 450
+// NV-DXVK start: Shared HDR presentation encoding
+#extension GL_GOOGLE_include_directive: require
+// NV-DXVK end
 
 #extension GL_AMD_shader_fragment_mask: enable
 
@@ -14,7 +17,15 @@ layout(push_constant)
 uniform present_info_t {
   ivec2 src_offset;
   ivec2 dst_offset;
+  // NV-DXVK start: HDR output
+  uint  outputMode;
+  float paper_white_nits;
+  // NV-DXVK end
 };
+
+// NV-DXVK start: HDR output
+#include "dxvk_present_hdr.h"
+// NV-DXVK end
 
 void main() {
   ivec2 coord = ivec2(gl_FragCoord.xy) + src_offset - dst_offset;
@@ -41,6 +52,13 @@ void main() {
   }
 
   o_color /= float(c_samples);
+
+  // NV-DXVK start: HDR output
+  if (outputMode != 0u) {
+    o_color = vec4(encodeHdrOutput(o_color.rgb, outputMode, paper_white_nits, gl_FragCoord.xy), 1.0f);
+    return;
+  }
+  // NV-DXVK end
 
   if (s_gamma_bound) {
     o_color = vec4(

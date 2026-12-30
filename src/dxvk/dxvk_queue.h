@@ -80,6 +80,7 @@ namespace dxvk {
     VkImageLayout     motionVectorsLayout;
     Rc<DxvkImageView> depth;
     VkImageLayout     depthLayout;
+    Rc<DxvkImageView> hudless;
     bool              resetHistory;
     // number of requested interpolated frames; must be at least 1, actual count may be lower depending on hardware support for MFG
     uint32_t          interpolatedFrameCount = 0;
@@ -93,6 +94,7 @@ namespace dxvk {
     void reset() {
       motionVectors = nullptr;
       depth = nullptr;
+      hudless = nullptr;
       resetHistory = false;
       interpolatedFrameCount = 0;
     }

@@ -37,6 +37,6 @@ struct SRGBDitherArgs {
 
   uint inversionMode;
   float inversionThreshold;
-  uint pad0;
+  uint hdrOutput;  // Encode the signed gamma-2.2 working buffer for HDR presentation.
   uint pad1;
 };

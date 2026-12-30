@@ -312,7 +312,7 @@ shader_compile_script = join_paths(global_src_root_norm, 'scripts-common/compile
 
 # GLSL Compiler
 
-glsl_args = [ '-V', '--vn', '@BASENAME@', '@INPUT@', '-o', '@OUTPUT@', '--target-env', 'vulkan1.2', '@EXTRA_ARGS@' ]
+glsl_args = [ '-V', '--vn', '@BASENAME@', '@INPUT@', '-o', '@OUTPUT@', '--target-env', 'vulkan1.2', '--depfile', '@DEPFILE@', '@EXTRA_ARGS@' ]
 
 if run_command(glsl_compiler, [ '--quiet', '--version' ], check: false).returncode() == 0
   glsl_args += [ '--quiet' ]
@@ -325,6 +325,7 @@ endif
 glsl_generator = generator(
   glsl_compiler,
   output    : [ '@BASENAME@.h' ],
+  depfile   : '@BASENAME@.d',
   arguments : glsl_args
 )
 

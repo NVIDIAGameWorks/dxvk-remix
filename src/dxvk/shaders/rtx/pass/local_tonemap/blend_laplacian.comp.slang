@@ -57,9 +57,12 @@ void main(uint2 threadId : SV_DispatchThreadID)
 
   // Blend the Laplacians based on exposure weights.
   float accumSoFar = AccumulateTexture.SampleLevel(vUv, 0).x;
-  vec3 laplacians = ExposuresTexture.SampleLevel(vUv, 0).xyz - ExposuresCoarserTexture.SampleLevel(vUv, 0).xyz;
-  vec3 weights = WeightTexture.SampleLevel(vUv, 0).xyz * (cb.boostLocalContrast > 0 ? abs(laplacians) + 0.00001 : vec3(1.0));
+  vec3 exposures = ExposuresTexture.SampleLevel(vUv, 0).xyz;
+  vec3 laplacians = exposures - ExposuresCoarserTexture.SampleLevel(vUv, 0).xyz;
+  vec3 rawWeights = WeightTexture.SampleLevel(vUv, 0).xyz;
+  float directBlend = dot(exposures, rawWeights) / (dot(rawWeights, vec3(1.0)) + 0.0001);
+  vec3 weights = rawWeights * (cb.boostLocalContrast > 0 ? abs(laplacians) + 0.00001 : vec3(1.0));
   weights /= dot(weights, vec3(1.0)) + 0.00001;
   float laplac = dot(laplacians * weights, vec3(1.0));
-  OutputTexture[threadId] = vec4(vec3(accumSoFar + laplac), 1.0);
+  OutputTexture[threadId] = vec4(vec3(mix(directBlend, accumSoFar + laplac, cb.coarsestBlend)), 1.0);
 }
