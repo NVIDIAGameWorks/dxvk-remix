@@ -100,6 +100,9 @@ groupshared uint s_globalBaseOffset;
 #if COMPACT_ACTIVE_PIXELS_PIXELS_PER_THREAD > 32
   #error "PIXELS_PER_THREAD must be <= 32 to fit a thread's block in one uint of active bits."
 #endif
+#if (COMPACT_ACTIVE_PIXELS_GROUP_SIZE % 64) != 0
+  #error "COMPACT_ACTIVE_PIXELS_GROUP_SIZE must be a multiple of 64 for 64-lane ballot packing."
+#endif
 
 // These arrays hold one entry per thread block, indexed by the groupIndex of the thread that owns the block.
 // The blocks and their active bits follow screen-space Morton order.
@@ -433,11 +436,17 @@ void computeActiveLocalPixelCoordinates(
     }
 
     // WaveActiveBallot must be called by ALL lanes — hoisted out of the conditional.
-    // The result is wave-uniform, and all lanes map to the same word because linearPixel/32 is constant across the wave.
+    // Supports 32-lane (ballot.x) and 64-lane (ballot.x/.y) subgroups.
+    // Because GROUP_SIZE is a multiple of 64, lane 0's linearPixel is always aligned to WaveGetLaneCount().
     const uint4 activeBallot = WaveActiveBallot(active);
     if (WaveGetLaneIndex() == 0)
     {
-      s_isActiveBitmap[linearPixel / 32] = activeBallot.x;
+      const uint wordIndex = linearPixel / 32;
+      s_isActiveBitmap[wordIndex] = activeBallot.x;
+      if (WaveGetLaneCount() == 64)
+      {
+        s_isActiveBitmap[wordIndex + 1] = activeBallot.y;
+      }
     }
   }
 
