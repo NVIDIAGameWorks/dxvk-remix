@@ -1,5 +1,5 @@
 /*
-* Copyright (c) 2021-2023, NVIDIA CORPORATION. All rights reserved.
+* Copyright (c) 2021-2026, NVIDIA CORPORATION. All rights reserved.
 *
 * Permission is hereby granted, free of charge, to any person obtaining a
 * copy of this software and associated documentation files (the "Software"),
@@ -1005,7 +1005,13 @@ namespace dxvk {
 
       GeometryBufferData inputData(input);
 
-      // Don't need these in CPU path as GeometryBufferData handles the offset
+      // GeometryBufferData leaves out texcoords that cannot be read as Vector2, such as R16G16_SFLOAT.
+      // The interleaver decodes those formats itself, so it reads the mapped buffer directly.
+      const float* pTexcoordData = args.hasTexcoord
+        ? static_cast<const float*>(input.texcoordBuffer.mapPtr(input.texcoordBuffer.offsetFromSlice()))
+        : nullptr;
+
+      // The offsets are already applied to the pointers in the CPU path.
       args.positionOffset = 0;
       args.normalOffset = 0;
       args.texcoordOffset = 0;
@@ -1013,7 +1019,7 @@ namespace dxvk {
       args.texcoordBoundsOffset = 0;
 
       for (uint32_t i = 0; i < input.vertexCount; i++) {
-        interleaver::interleave(i, dst, inputData.positionData, inputData.normalData, inputData.texcoordData, inputData.vertexColorData, inputData.texcoordBoundsData, args);
+        interleaver::interleave(i, dst, inputData.positionData, inputData.normalData, pTexcoordData, inputData.vertexColorData, inputData.texcoordBoundsData, args);
       }
 
       ctx->writeToBuffer(output.buffer, 0, input.vertexCount * output.stride, dst);
